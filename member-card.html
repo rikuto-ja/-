@@ -227,6 +227,7 @@
 
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
           <button type="button" class="primary" onclick="printCurrentMemberCard()">会員カードを印刷</button>
+          <button type="button" onclick="printCurrentMemberLogsReceipt()">履歴をレシート印刷</button>
           <button type="button" id="btn-toggle-suspend" onclick="toggleSuspendCurrentMember()">一時停止</button>
           <button type="button" class="danger" onclick="deleteCurrentMember()">会員削除</button>
         </div>
@@ -290,6 +291,7 @@
   let storeName = "店舗";
   let members = [];
   let currentMember = null;
+  let currentMemberLogs = [];
 
   onAuthStateChanged(auth, async (user) => {
     if (user) {
@@ -417,10 +419,10 @@
     document.getElementById("edit-member-birthdate").value = found.birthdate || "";
 
     const logsSnap = await getDocs(query(collection(db, "stores", storeId, "members", memberId, "logs"), orderBy("createdAt", "desc")));
+    currentMemberLogs = logsSnap.docs.map(d => d.data());
     const logsBody = document.getElementById("detail-logs-body");
     logsBody.innerHTML = "";
-    logsSnap.forEach(d => {
-      const l = d.data();
+    currentMemberLogs.forEach(l => {
       const balDiff = Math.round(Number(l.balanceDelta || 0));
       const ptDiff = Math.round(Number(l.pointsDelta || 0));
       const tr = document.createElement("tr");
@@ -470,6 +472,49 @@
   window.printCurrentMemberCard = () => {
     if (!currentMember) return;
     printMemberCard(currentMember);
+  };
+
+  window.printCurrentMemberLogsReceipt = () => {
+    if (!currentMember) return;
+    const area = document.getElementById("print-area");
+    const bal = Math.round(Number(currentMember.balance || 0)).toLocaleString();
+    const pts = Math.round(Number(currentMember.points || 0)).toLocaleString();
+
+    const rowsHtml = currentMemberLogs.length
+      ? currentMemberLogs.map(l => {
+          const dt = l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : "";
+          const balDiff = Math.round(Number(l.balanceDelta || 0));
+          const ptDiff = Math.round(Number(l.pointsDelta || 0));
+          const balStr = balDiff === 0 ? "¥0" : (balDiff > 0 ? `+¥${balDiff.toLocaleString()}` : `-¥${Math.abs(balDiff).toLocaleString()}`);
+          const ptStr = ptDiff === 0 ? "0pt" : (ptDiff > 0 ? `+${ptDiff.toLocaleString()}pt` : `-${Math.abs(ptDiff).toLocaleString()}pt`);
+          return `
+            <div style="border-bottom:1px dashed #000; padding:4px 0; font-size:11px;">
+              <div>${escapeHtml(dt)}</div>
+              <div style="display:flex; justify-content:space-between; font-weight:bold;">
+                <span>${escapeHtml(l.type || "利用")}</span>
+                <span>残:${balStr} / P:${ptStr}</span>
+              </div>
+              <div>${escapeHtml(l.location || storeName)} ${l.detail ? `(${escapeHtml(l.detail)})` : ""}</div>
+            </div>
+          `;
+        }).join("")
+      : `<div style="text-align:center; font-size:12px; padding:8px 0;">履歴はありません</div>`;
+
+    area.innerHTML = `
+      <div style="width:74mm; font-family:monospace; color:#000;">
+        <div style="text-align:center; font-weight:bold; font-size:15px;">会員利用履歴レシート</div>
+        <div style="text-align:center; font-size:12px; margin-bottom:6px;">${escapeHtml(storeName)}</div>
+        <div style="text-align:center; font-weight:bold; font-size:13px;">${escapeHtml(currentMember.memberCode)} / ${escapeHtml(currentMember.name)} 様</div>
+        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:4px 0; margin:6px 0; font-size:12px;">
+          <div style="display:flex; justify-content:space-between;"><span>現在残高</span><strong>¥${bal}</strong></div>
+          <div style="display:flex; justify-content:space-between;"><span>現在ポイント</span><strong>${pts} pt</strong></div>
+        </div>
+        <div style="font-weight:bold; font-size:12px; margin-bottom:2px;">利用履歴</div>
+        ${rowsHtml}
+        <div style="text-align:center; font-size:10px; margin-top:8px;">発行: ${escapeHtml(new Date().toLocaleString("ja-JP"))}</div>
+      </div>
+    `;
+    window.print();
   };
 
   function printMemberCard(member) {
