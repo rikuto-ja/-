@@ -1109,6 +1109,7 @@
         <button type="button" id="sound-click-toggle-btn" onclick="toggleIndividualSound('buttonClick')">ボタン操作音: ON</button>
         <button type="button" id="sound-checkout-toggle-btn" onclick="toggleIndividualSound('checkoutDone')">会計完了音: ON</button>
         <button type="button" id="sound-staffcall-toggle-btn" onclick="toggleIndividualSound('staffCall')">店員呼出音: ON</button>
+        <button type="button" id="sound-barcode-toggle-btn" onclick="toggleIndividualSound('barcodeScan')">読取音: ON</button>
         <button type="button" id="admin-self-checkout-btn" onclick="enableSelfCheckoutFromAdmin()">セルフレジ</button>
         <button type="button" class="danger" id="admin-refund-mode-btn" onclick="toggleRefundMode()">払い戻し: OFF</button>
         <button type="button" id="admin-test-mode-btn" onclick="toggleTestMode()">テストモード: OFF</button>
@@ -1265,19 +1266,24 @@
   const SOUND_URLS = {
     buttonClick: "https://raw.githubusercontent.com/rikuto-ja/-/main/beep1.mp3",
     checkoutDone: "https://raw.githubusercontent.com/rikuto-ja/-/main/beep2.mp3",
-    staffCall: "https://raw.githubusercontent.com/rikuto-ja/-/main/beep3.mp3"
+    staffCall: "https://raw.githubusercontent.com/rikuto-ja/-/main/beep3.mp3",
+    barcodeScan: "https://raw.githubusercontent.com/rikuto-ja/-/main/beep4.mp3"
   };
 
   const audioClick = SOUND_URLS.buttonClick ? new Audio(SOUND_URLS.buttonClick) : null;
   const audioCheckout = SOUND_URLS.checkoutDone ? new Audio(SOUND_URLS.checkoutDone) : null;
   const audioStaffCall = SOUND_URLS.staffCall ? new Audio(SOUND_URLS.staffCall) : null;
+  const audioBarcodeScan = SOUND_URLS.barcodeScan ? new Audio(SOUND_URLS.barcodeScan) : null;
   function ensureSoundSettings() {
     if (!storeData.soundSettings || typeof storeData.soundSettings !== "object") {
       storeData.soundSettings = {
         buttonClick: true,
         checkoutDone: true,
-        staffCall: true
+        staffCall: true,
+        barcodeScan: true
       };
+    } else if (typeof storeData.soundSettings.barcodeScan !== "boolean") {
+      storeData.soundSettings.barcodeScan = true;
     }
     return storeData.soundSettings;
   }
@@ -1305,6 +1311,11 @@
       staffCallBtn.textContent = `店員呼出音: ${s.staffCall ? "ON" : "OFF"}`;
       staffCallBtn.classList.toggle("primary", Boolean(s.staffCall));
     }
+    const barcodeBtn = document.getElementById("sound-barcode-toggle-btn");
+    if (barcodeBtn) {
+      barcodeBtn.textContent = `読取音: ${s.barcodeScan ? "ON" : "OFF"}`;
+      barcodeBtn.classList.toggle("primary", Boolean(s.barcodeScan));
+    }
   }
 
   window.playClickSound = () => {
@@ -1325,6 +1336,12 @@
     audioStaffCall.play().catch(e => console.log("音声再生スキップ:", e));
   };
 
+  window.playBarcodeScanSound = () => {
+    if (!isSoundEnabled("barcodeScan") || !audioBarcodeScan) return;
+    audioBarcodeScan.currentTime = 0;
+    audioBarcodeScan.play().catch(e => console.log("音声再生スキップ:", e));
+  };
+
   window.toggleIndividualSound = async (key) => {
     const s = ensureSoundSettings();
     s[key] = !s[key];
@@ -1337,6 +1354,8 @@
       playCheckoutSound();
     } else if (key === "staffCall") {
       playStaffCallSound();
+    } else if (key === "barcodeScan") {
+      playBarcodeScanSound();
     }
   };
 
@@ -1404,7 +1423,8 @@
       sound: {
         buttonClick: Boolean(storeData.soundSettings?.buttonClick ?? true),
         checkoutDone: Boolean(storeData.soundSettings?.checkoutDone ?? true),
-        staffCall: Boolean(storeData.soundSettings?.staffCall ?? true)
+        staffCall: Boolean(storeData.soundSettings?.staffCall ?? true),
+        barcodeScan: Boolean(storeData.soundSettings?.barcodeScan ?? true)
       },
       isSelfCheckout: Boolean(isSelfCheckout),
       isRefundMode: Boolean(isRefundMode),
@@ -1434,11 +1454,13 @@
           ...(storeData.soundSettings || {}),
           buttonClick: data.sound.buttonClick ?? true,
           checkoutDone: data.sound.checkoutDone ?? true,
-          staffCall: data.sound.staffCall ?? true
+          staffCall: data.sound.staffCall ?? true,
+          barcodeScan: data.sound.barcodeScan ?? true
         };
       }
       if (typeof data.isRefundMode === "boolean") {
         isRefundMode = data.isRefundMode;
+        storeData.isRefundMode = isRefundMode;
       }
       if (typeof data.isTestMode === "boolean") {
         isTestMode = data.isTestMode;
@@ -1480,7 +1502,8 @@
       soundSettings: {
         buttonClick: true,
         checkoutDone: true,
-        staffCall: true
+        staffCall: true,
+        barcodeScan: true
       },
       isSelfCheckout: false,
       staffMembers: [],
@@ -1622,14 +1645,14 @@
       tokenEl.textContent = `現在のQRトークン: ${storeData.mobileOrderQrToken}`;
     }
     await loadAndApplyDeviceOpsSettings();
-    isSelfCheckout = Boolean(storeData.isSelfCheckout && String(storeData.staffPass || "").trim());
-    if (isSelfCheckout) {
-      document.getElementById("staff-header-controls").classList.add("hidden");
-      document.getElementById("self-header-controls").classList.remove("hidden");
-    } else {
-      document.getElementById("staff-header-controls").classList.remove("hidden");
-      document.getElementById("self-header-controls").classList.add("hidden");
+    if (typeof storeData.isSelfCheckout === "boolean" && !storeData.isSelfCheckout) {
+      isSelfCheckout = false;
+    } else if (!String(storeData.staffPass || "").trim()) {
+      isSelfCheckout = false;
     }
+    storeData.isSelfCheckout = isSelfCheckout;
+    document.getElementById("staff-header-controls").classList.toggle("hidden", isSelfCheckout);
+    document.getElementById("self-header-controls").classList.toggle("hidden", !isSelfCheckout);
     updateHeaderAndUI();
   }
 
@@ -1701,6 +1724,9 @@
     if (barcodeBtn) {
       barcodeBtn.classList.remove("hidden");
       barcodeBtn.disabled = false;
+      if (barcodeBtn.parentElement && barcodeBtn.parentElement.classList.contains("hidden")) {
+        barcodeBtn.parentElement.classList.remove("hidden");
+      }
     }
   }
 
@@ -1709,6 +1735,7 @@
     updateSelfCheckoutButtonState();
     updateCashierBadge();
     syncPosActionStatesForMode();
+    document.getElementById("toggle-left-camera-btn")?.classList.remove("hidden");
     document.getElementById("header-store-name").textContent = storeData.name;
     renderCategories();
     renderProducts();
@@ -2107,8 +2134,10 @@
     actionBtn.classList.toggle("solid", isRefundMode);
     actionBtn.classList.toggle("primary", !isRefundMode);
 
+    storeData.isRefundMode = isRefundMode;
     syncPosActionStatesForMode();
     saveDeviceOpsSettings();
+    saveStoreData();
     renderProducts();
     renderCart();
   };
@@ -2249,6 +2278,9 @@
     const selfControls = document.getElementById("self-header-controls");
     const barcodeBtn = document.getElementById("toggle-left-camera-btn");
     if (selfControls && barcodeBtn && barcodeBtn.parentElement !== selfControls) {
+      if (!barcodeBtn.dataset.origParentId && barcodeBtn.parentElement?.id) {
+        barcodeBtn.dataset.origParentId = barcodeBtn.parentElement.id;
+      }
       selfControls.prepend(barcodeBtn);
     }
     barcodeBtn?.classList.remove("hidden");
@@ -2300,10 +2332,24 @@
     document.getElementById("staff-call-overlay").classList.add("hidden");
     document.getElementById("staff-pass-box").classList.add("hidden");
     document.getElementById("staff-call-notice").classList.remove("hidden");
-    document.getElementById("staff-header-controls").classList.remove("hidden");
-    document.getElementById("self-header-controls").classList.add("hidden");
+    const staffControls = document.getElementById("staff-header-controls");
+    const selfControls = document.getElementById("self-header-controls");
+    const barcodeBtn = document.getElementById("toggle-left-camera-btn");
+    if (barcodeBtn) {
+      const origParent = barcodeBtn.dataset.origParentId
+        ? document.getElementById(barcodeBtn.dataset.origParentId)
+        : staffControls;
+      if (origParent && barcodeBtn.parentElement !== origParent) {
+        origParent.prepend(barcodeBtn);
+      }
+      barcodeBtn.classList.remove("hidden");
+      barcodeBtn.disabled = false;
+    }
+    staffControls?.classList.remove("hidden");
+    selfControls?.classList.add("hidden");
     syncPosActionStatesForMode();
     renderCart();
+    saveDeviceOpsSettings();
     await saveStoreData();
   }
 
@@ -4752,6 +4798,7 @@
   async function applyScannedBarcode(code) {
     const trimmed = String(code || "").trim();
     if (!trimmed) return;
+    if (typeof window.playBarcodeScanSound === "function") window.playBarcodeScanSound();
     const target = barcodeScanTarget;
     await window.closeBarcodeScannerModal();
     if (target === "product") {
@@ -4782,6 +4829,7 @@
   function handlePosBarcodeScan(rawCode) {
     const code = String(rawCode || "").trim();
     if (!code) return;
+    if (typeof window.playBarcodeScanSound === "function") window.playBarcodeScanSound();
 
     // 1. 担当者QR（STAFF:<担当者名/ID> または登録済み担当者名一致）→ セルフレジモードでも管理メニューを開く
     const staffMembers = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
@@ -4791,8 +4839,44 @@
       : staffMembers.find(n => String(n) === code);
 
     if (matchedStaff) {
+      if (typeof isPosLeftCameraActive !== "undefined" && isPosLeftCameraActive) {
+        isPosLeftCameraActive = false;
+        if (typeof syncPosLeftViewMode === "function") syncPosLeftViewMode();
+      }
+      if (typeof stopPosLeftCamera === "function") {
+        void stopPosLeftCamera();
+      }
+      if (typeof window.closeBarcodeScannerModal === "function") {
+        void window.closeBarcodeScannerModal();
+      }
+
       storeData.currentCashier = String(matchedStaff);
+      if (typeof isSelfCheckout !== "undefined") {
+        isSelfCheckout = false;
+      }
+      if (storeData && typeof storeData === "object") {
+        storeData.isSelfCheckout = false;
+      }
+      const staffControls = document.getElementById("staff-header-controls");
+      const selfControls = document.getElementById("self-header-controls");
+      const barcodeBtn = document.getElementById("toggle-left-camera-btn");
+      if (barcodeBtn) {
+        const origParent = barcodeBtn.dataset.origParentId
+          ? document.getElementById(barcodeBtn.dataset.origParentId)
+          : staffControls;
+        if (origParent && barcodeBtn.parentElement !== origParent) {
+          origParent.prepend(barcodeBtn);
+        }
+        barcodeBtn.classList.remove("hidden");
+        barcodeBtn.disabled = false;
+      }
+      staffControls?.classList.remove("hidden");
+      selfControls?.classList.add("hidden");
+
+      if (typeof syncPosActionStatesForMode === "function") syncPosActionStatesForMode();
+      if (typeof renderCart === "function") renderCart();
       if (typeof saveStoreData === "function") saveStoreData();
+      if (typeof saveDeviceOpsSettings === "function") saveDeviceOpsSettings();
       if (typeof renderStaffTabUI === "function") renderStaffTabUI();
       if (typeof window.openAdminModal === "function") {
         window.openAdminModal();
@@ -4802,8 +4886,6 @@
       return;
     }
 
-    // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
-    // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
     // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
     const memberMatch = code.match(/\bM\d{4,}\b/i) || code.match(/^M\d+$/i);
     if (memberMatch) {
