@@ -483,11 +483,28 @@
   /* スマホ等（幅768px以下）のモバイル注文画面：上に商品、下に予約リスト */
   @media (max-width: 768px) {
   #pos-screen #main-pos {
-    display: flex;
-    flex-direction: column;
-    height: auto;
+    display: flex !important;
+    flex-direction: column !important;
+    height: auto !important;
     min-height: calc(100dvh - 56px);
     overflow-y: auto;
+  }
+  #pos-screen #main-pos .product-area,
+  #pos-screen #main-pos .products-section {
+    order: 1;
+    width: 100% !important;
+    flex: none !important;
+    max-height: 52dvh;
+    overflow-y: auto;
+    border-right: none !important;
+    border-bottom: 2px solid var(--border);
+  }
+  #pos-screen #main-pos .cart-area,
+  #pos-screen #main-pos .cart-section {
+    order: 2;
+    width: 100% !important;
+    flex: 1 1 auto !important;
+    min-height: 44dvh;
   }
   #pos-screen #main-pos .product-area {
     width: 100%;
@@ -4010,10 +4027,15 @@
     ul.innerHTML = "";
     members.forEach((name, idx) => {
       const li = document.createElement("li");
-      li.style.cssText = "padding: 6px 0; border-bottom: 1px solid #ccc; display: flex; justify-content: space-between; align-items: center;";
+      li.style.cssText = "padding: 6px 0; border-bottom: 1px solid #ccc; display: flex; justify-content: space-between; align-items: center; gap: 8px;";
+      const safeName = escapeHtml(name);
+      const safeAttrName = safeName.replace(/'/g, "\\'");
       li.innerHTML = `
-        <span>${escapeHtml(name)}</span>
-        <button type="button" class="danger" style="padding: 2px 8px; font-size: 12px;" onclick="removeStaffMember(${idx})">削除</button>
+        <span>${safeName}</span>
+        <div style="display: flex; gap: 6px;">
+          <button type="button" style="padding: 2px 8px; font-size: 12px;" onclick="printStaffQr('${safeAttrName}', '${safeAttrName}')">QR印刷</button>
+          <button type="button" class="danger" style="padding: 2px 8px; font-size: 12px;" onclick="removeStaffMember(${idx})">削除</button>
+        </div>
       `;
       ul.appendChild(li);
     });
@@ -4029,6 +4051,49 @@
   window.togglePrintCashierOnReceipt = async () => {
     storeData.printCashierOnReceipt = document.getElementById("print-cashier-on-receipt").checked;
     await saveStoreData();
+  };
+
+  function buildStaffQrPayload(staffId) {
+    return `STAFF:${staffId}`;
+  }
+
+  window.printStaffQr = (staffId, staffName) => {
+    const area = document.getElementById("print-area");
+    if (!area) return;
+    const payload = buildStaffQrPayload(staffId);
+    area.innerHTML = `
+      <div class="receipt-center receipt-bold" style="font-size:16px;">レジ担当者ログインQR</div>
+      <div class="receipt-center" style="margin-top:4px;">${escapeHtml(storeData.name || "店舗")}</div>
+      <div class="receipt-line"></div>
+      <div class="receipt-center receipt-bold" style="font-size:15px; margin:6px 0;">${escapeHtml(staffName || staffId)}</div>
+      <div id="print-staff-qr-box" style="display:flex; justify-content:center; margin:10px 0;"></div>
+      <div class="receipt-center" style="font-size:11px;">${escapeHtml(payload)}</div>
+      <div class="receipt-line"></div>
+      <div class="receipt-center" style="font-size:11px;">バーコード読取で管理メニューを開きます</div>
+    `;
+    const box = document.getElementById("print-staff-qr-box");
+    box.innerHTML = "";
+    new QRCode(box, { text: payload, width: 150, height: 150 });
+    window.print();
+  };
+
+  window.printStaffQr = (staffId, staffName) => {
+    const area = document.getElementById("print-area");
+    if (!area) return;
+    const payload = `STAFF:${staffId || staffName}`;
+    area.innerHTML = `
+      <div class="receipt-center receipt-bold" style="font-size:16px;">レジ担当者ログインQR</div>
+      <div class="receipt-center" style="margin-top:4px;">${escapeHtml(storeData.name || "店舗")}</div>
+      <div class="receipt-line"></div>
+      <div class="receipt-center receipt-bold" style="font-size:15px; margin:6px 0;">${escapeHtml(staffName || staffId)}</div>
+      <div id="print-staff-qr-box" style="display:flex; justify-content:center; margin:10px 0;"></div>
+      <div class="receipt-center" style="font-size:11px;">${escapeHtml(payload)}</div>
+      <div class="receipt-line"></div>
+    `;
+    const box = document.getElementById("print-staff-qr-box");
+    box.innerHTML = "";
+    new QRCode(box, { text: payload, width: 150, height: 150 });
+    window.print();
   };
 
   window.addStaffMember = async () => {
@@ -4714,6 +4779,77 @@
   let lastPosScanTime = 0;
   let isPosLeftCameraActive = false;
 
+  function handlePosBarcodeScan(rawCode) {
+    const code = String(rawCode || "").trim();
+    if (!code) return;
+
+    // 1. 担当者QR（STAFF:<担当者名/ID> または登録済み担当者名一致）→ セルフレジモードでも管理メニューを開く
+    const staffMembers = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
+    const staffTarget = code.startsWith("STAFF:") ? code.slice(6).trim() : "";
+    const matchedStaff = staffTarget
+      ? (staffMembers.find(n => String(n) === staffTarget) || staffTarget)
+      : staffMembers.find(n => String(n) === code);
+
+    if (matchedStaff) {
+      storeData.currentCashier = String(matchedStaff);
+      if (typeof saveStoreData === "function") saveStoreData();
+      if (typeof renderStaffTabUI === "function") renderStaffTabUI();
+      if (typeof window.openAdminModal === "function") {
+        window.openAdminModal();
+      } else {
+        document.getElementById("admin-modal")?.classList.remove("hidden");
+      }
+      return;
+    }
+
+    // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
+    // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
+    // 2. 会員QR（M123456 などの会員番号）→ バーコード読取段階でも会員適用
+    const memberMatch = code.match(/\bM\d{4,}\b/i) || code.match(/^M\d+$/i);
+    if (memberMatch) {
+      const memberCode = memberMatch[0].toUpperCase();
+      console.log("[handlePosBarcodeScan] memberCode:", memberCode);
+
+      (async () => {
+        if (typeof loadMemberByCodeForPos === "function") {
+          await loadMemberByCodeForPos(memberCode);
+        } else if (typeof window.applyMemberByCode === "function") {
+          await window.applyMemberByCode(memberCode);
+        } else if (typeof window.lookupMemberByCode === "function") {
+          await window.lookupMemberByCode(memberCode);
+        } else if (typeof db !== "undefined" && typeof getDocs === "function" && typeof query === "function" && typeof collection === "function" && typeof where === "function") {
+          const currentStoreId = storeId || targetStoreId;
+          console.log("[handlePosBarcodeScan] firestore storeId:", currentStoreId, "memberCode:", memberCode);
+          if (currentStoreId) {
+            const snap = await getDocs(query(collection(db, "stores", currentStoreId, "members"), where("memberCode", "==", memberCode)));
+            const docSnap = snap.docs[0];
+            if (docSnap && typeof activeMember !== "undefined") {
+              activeMember = { id: docSnap.id, ...docSnap.data() };
+            }
+          }
+        }
+        if (typeof renderMemberCheckoutStatus === "function") renderMemberCheckoutStatus();
+        if (typeof renderPaymentMethods === "function") renderPaymentMethods();
+        alert(`会員QRを読み取りました: ${memberCode}`);
+      })();
+      return;
+    }
+
+    // 3. 通常商品バーコード
+    const matchedProduct = Array.isArray(storeData.products)
+      ? storeData.products.find(p => String(p.barcode || p.code || p.jan || "").trim() === code)
+      : null;
+
+    if (!matchedProduct) {
+      alert("一致する商品はありません");
+      return;
+    }
+
+    if (typeof window.addProductByBarcode === "function") {
+      window.addProductByBarcode(code);
+    }
+  }
+
   function syncPosLeftViewMode() {
     const camSection = document.getElementById("pos-left-camera-section");
     const catTabs = document.getElementById("category-tabs");
@@ -4757,7 +4893,7 @@
           const now = Date.now();
           if (now - lastPosScanTime < 1200) return;
           lastPosScanTime = now;
-          window.addProductByBarcode(decodedText);
+          handlePosBarcodeScan(decodedText);
         },
         () => {}
       );
