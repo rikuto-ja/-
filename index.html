@@ -808,7 +808,7 @@
 </div>
 
 <!-- 汎用テンキーモーダル（割引・パスワード・個数・注文番号等で使用） -->
-<div id="numpad-modal" class="modal-overlay hidden" style="z-index: 3000;">
+<div id="numpad-modal" class="modal-overlay hidden" style="z-index: 3200;">
   <div class="modal-content" style="max-width: 360px;">
     <div class="modal-header">
       <h3 id="numpad-modal-title">数値入力</h3>
@@ -1206,21 +1206,7 @@
       <button type="button" onclick="closeModal('member-charge-modal')">閉じる</button>
     </div>
     <p id="charge-member-info" style="font-weight:bold; margin-bottom:10px;"></p>
-    <input type="text" id="charge-amount-input" readonly placeholder="0" style="font-size:24px; font-weight:bold; text-align:right; margin-bottom:12px;">
-    <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:10px;">
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('7')">7</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('8')">8</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('9')">9</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('4')">4</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('5')">5</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('6')">6</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('1')">1</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('2')">2</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('3')">3</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="clearChargeDigit()">C</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="appendChargeDigit('0')">0</button>
-      <button type="button" style="padding:14px; font-size:18px;" onclick="backspaceChargeDigit()">←</button>
-    </div>
+    <input type="text" id="charge-amount-input" readonly placeholder="0" onclick="openNumpadForInput('charge-amount-input', 'チャージ金額')" style="font-size:24px; font-weight:bold; text-align:right; margin-bottom:12px;">
     <button type="button" class="primary" style="width:100%; padding:14px;" onclick="executeMemberCharge()">確定</button>
   </div>
 </div>
@@ -2996,6 +2982,19 @@
     if (chargeModal) {
       chargeModal.classList.remove("hidden");
       chargeModal.style.display = "flex";
+    }
+    if (typeof window.openNumpadForInput === "function") {
+      window.openNumpadForInput("charge-amount-input", "チャージ金額");
+    } else {
+      const numpadModal = document.getElementById("numpad-modal");
+      const numpadTitle = document.getElementById("numpad-modal-title");
+      const numpadDisp = document.getElementById("numpad-display");
+      if (numpadTitle) numpadTitle.textContent = "チャージ金額";
+      if (numpadDisp) numpadDisp.value = "";
+      if (numpadModal) {
+        numpadModal.classList.remove("hidden");
+        numpadModal.style.display = "flex";
+      }
     }
   };
 
