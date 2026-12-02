@@ -159,7 +159,16 @@
     gap: 8px;
     margin-bottom: 12px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-behavior: smooth;
     padding-bottom: 4px;
+    flex-shrink: 0;
+  }
+  .category-tabs button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 8px 12px;
+    font-size: 14px;
   }
   .category-tabs button.active {
     background: var(--fg);
@@ -208,10 +217,23 @@
     padding-bottom: 8px;
     border-bottom: 2px solid var(--border);
   }
+  .cart-area {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
   .cart-list {
-    flex: 1;
+    flex: 1 1 0;
+    min-height: 0;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
     border-bottom: 2px solid var(--border);
+  }
+  .cart-summary,
+  .action-buttons {
+    flex-shrink: 0;
   }
   .cart-item {
     display: flex;
@@ -480,58 +502,95 @@
     }
   }
 
-  /* スマホ等（幅768px以下）のモバイル注文画面：上に商品、下に予約リスト */
   @media (max-width: 768px) {
-  #pos-screen #main-pos {
-    display: flex !important;
-    flex-direction: column !important;
-    height: auto !important;
-    min-height: calc(100dvh - 56px);
-    overflow-y: auto;
-  }
-  #pos-screen #main-pos .product-area,
-  #pos-screen #main-pos .products-section {
-    order: 1;
-    width: 100% !important;
-    flex: none !important;
-    max-height: 52dvh;
-    overflow-y: auto;
-    border-right: none !important;
-    border-bottom: 2px solid var(--border);
-  }
-  #pos-screen #main-pos .cart-area,
-  #pos-screen #main-pos .cart-section {
-    order: 2;
-    width: 100% !important;
-    flex: 1 1 auto !important;
-    min-height: 44dvh;
-  }
-  #pos-screen #main-pos .product-area {
-    width: 100%;
-    flex: none;
-    max-height: 52dvh;
-    overflow-y: auto;
-    border-right: none;
-    border-bottom: 2px solid var(--border);
-  }
-  #pos-screen #main-pos .cart-area {
-    width: 100%;
-    flex: 1;
-    min-height: 44dvh;
-  }
-    #customer-order-screen #main-pos {
-      flex-direction: column;
+    body {
+      height: auto;
+      min-height: 100dvh;
       overflow-y: auto;
     }
-    #customer-order-screen .product-area {
-      flex: none;
-      border-right: none;
-      border-bottom: 2px solid var(--border);
-      max-height: 55vh;
+    #pos-app {
+      height: auto !important;
+      min-height: 100dvh;
     }
-    #customer-order-screen .cart-area {
-      flex: none;
-      min-height: 40vh;
+    #pos-app #main-pos,
+    #customer-order-screen #main-pos {
+      display: flex !important;
+      flex-direction: column !important;
+      flex: 1 1 auto;
+      height: auto !important;
+      overflow: visible !important;
+    }
+    #pos-app #main-pos .cart-header,
+    #customer-order-screen #main-pos .cart-header {
+      touch-action: none;
+      cursor: ns-resize;
+    }
+    #pos-app #main-pos .product-area,
+    #customer-order-screen #main-pos .product-area {
+      order: 1;
+      width: 100% !important;
+      flex: none !important;
+      height: var(--mobile-product-h, 36dvh);
+      min-height: 120px;
+      max-height: 75dvh;
+      padding: 8px;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      border-right: none !important;
+      border-bottom: 2px solid var(--border);
+    }
+    #pos-app #main-pos .product-grid,
+    #customer-order-screen #main-pos .product-grid {
+      grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+      gap: 6px;
+    }
+    #pos-app #main-pos .product-btn,
+    #customer-order-screen #main-pos .product-btn {
+      height: 58px;
+      padding: 5px 7px;
+    }
+    #pos-app #main-pos .product-btn .p-name,
+    #customer-order-screen #main-pos .product-btn .p-name {
+      font-size: 11px;
+      line-height: 1.15;
+    }
+    #pos-app #main-pos .product-btn .p-price,
+    #customer-order-screen #main-pos .product-btn .p-price {
+      font-size: 12px;
+    }
+    #pos-app #main-pos .product-btn .p-stock,
+    #customer-order-screen #main-pos .product-btn .p-stock {
+      font-size: 10px;
+    }
+    #pos-app #main-pos,
+    #customer-order-screen #main-pos {
+      display: flex !important;
+      flex-direction: column !important;
+      height: calc(100dvh - 56px) !important;
+      max-height: calc(100dvh - 56px) !important;
+      overflow: hidden !important;
+    }
+    #pos-app #main-pos .cart-area,
+    #customer-order-screen #main-pos .cart-area {
+      order: 2;
+      width: 100% !important;
+      flex: 1 1 0 !important;
+      min-height: 0 !important;
+      padding: 8px 10px;
+      overflow: hidden;
+      display: flex !important;
+      flex-direction: column !important;
+    }
+    #pos-app #main-pos .cart-list,
+    #customer-order-screen #main-pos .cart-list {
+      flex: 1 1 0 !important;
+      min-height: 0 !important;
+      overflow-y: auto;
+    }
+    #pos-app #main-pos .action-buttons button,
+    #customer-order-screen #main-pos .action-buttons button {
+      padding: 10px 8px;
+      font-size: 14px;
     }
   }
 
@@ -583,14 +642,14 @@
       <span class="header-sub-badge hidden" id="current-cashier-badge">担当: 未設定</span>
     </div>
     <div class="header-controls" id="staff-header-controls">
-      <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード読取</button>
-      <button type="button" onclick="openOrderLookupModal()">モバイル番号入力</button>
+      <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード</button>
+      <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
       <button type="button" onclick="openAdminModal()">メニュー</button>
       <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
     </div>
     <!-- セルフレジ時のヘッダーボタン -->
     <div class="header-controls hidden" id="self-header-controls">
-      <button type="button" onclick="openOrderLookupModal()">モバイル注文番号入力</button>
+      <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
       <button type="button" class="danger solid" style="font-size: 18px; padding: 10px 20px;" onclick="triggerStaffCall()">店員呼び出し</button>
     </div>
   </header>
@@ -613,8 +672,8 @@
     <div class="cart-area">
       <div class="cart-header">
         <span style="font-weight: bold;">お買上げ明細</span>
-        <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-          <button type="button" id="btn-issue-order-slip" style="padding: 4px 8px; font-size: 12px;" onclick="createMobileOrderFromPos()">番号発行・印刷</button>
+        <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
+          <button type="button" id="btn-issue-order-slip" style="padding: 4px 8px; font-size: 12px;" onclick="createMobileOrderFromPos()">番号発行</button>
           <button type="button" id="btn-save-mobile-order" disabled style="padding: 4px 8px; font-size: 12px;" onclick="saveLoadedMobileOrders()">番号編集保存</button>
           <button type="button" class="danger" style="padding: 4px 10px; font-size: 14px;" onclick="clearCart()">リセット</button>
         </div>
@@ -658,9 +717,6 @@
       <div class="cart-header">
         <span style="font-weight: bold;">リスト</span>
         <div style="display: flex; gap: 6px; align-items: center;">
-          <span id="drag-scroll-handle" style="border: 2px solid var(--border); padding: 4px 10px; font-size: 12px; font-weight: bold; border-radius: 4px; cursor: grab; touch-action: none; background: var(--gray);">
-            押しながらスクロール
-          </span>
           <button type="button" class="danger" style="padding: 4px 10px; font-size: 14px;" onclick="clearCustCart()">クリア</button>
         </div>
       </div>
@@ -1631,14 +1687,31 @@
       tokenEl.textContent = `現在のQRトークン: ${storeData.mobileOrderQrToken}`;
     }
     await loadAndApplyDeviceOpsSettings();
-    if (typeof storeData.isSelfCheckout === "boolean" && !storeData.isSelfCheckout) {
-      isSelfCheckout = false;
-    } else if (!String(storeData.staffPass || "").trim()) {
+    if (!String(storeData.staffPass || "").trim()) {
       isSelfCheckout = false;
     }
     storeData.isSelfCheckout = isSelfCheckout;
-    document.getElementById("staff-header-controls").classList.toggle("hidden", isSelfCheckout);
-    document.getElementById("self-header-controls").classList.toggle("hidden", !isSelfCheckout);
+
+    const staffCtrl = document.getElementById("staff-header-controls");
+    const selfCtrl = document.getElementById("self-header-controls");
+    const barcodeBtn = document.getElementById("toggle-left-camera-btn");
+    if (barcodeBtn) {
+      if (isSelfCheckout && selfCtrl) {
+        if (!barcodeBtn.dataset.origParentId && barcodeBtn.parentElement?.id) {
+          barcodeBtn.dataset.origParentId = barcodeBtn.parentElement.id;
+        }
+        if (barcodeBtn.parentElement !== selfCtrl) selfCtrl.prepend(barcodeBtn);
+      } else {
+        const origParent = barcodeBtn.dataset.origParentId
+          ? document.getElementById(barcodeBtn.dataset.origParentId)
+          : staffCtrl;
+        if (origParent && barcodeBtn.parentElement !== origParent) origParent.prepend(barcodeBtn);
+      }
+      barcodeBtn.classList.remove("hidden");
+      barcodeBtn.disabled = false;
+    }
+    staffCtrl?.classList.toggle("hidden", isSelfCheckout);
+    selfCtrl?.classList.toggle("hidden", !isSelfCheckout);
     updateHeaderAndUI();
   }
 
@@ -3656,7 +3729,7 @@
 
   window.switchAdminTab = (tabId, btnEl) => {
     const normalizedId = tabId?.startsWith("tab-") ? tabId : `tab-${tabId}`;
-    const sectionEl = document.getElementById(normalizedId);
+    const sectionEl = document.getElementById(normalizedId) || document.getElementById(tabId);
     if (!sectionEl) return;
 
     document.querySelectorAll(".admin-section").forEach(el => el.classList.remove("active"));
@@ -4115,25 +4188,6 @@
       <div class="receipt-center" style="font-size:11px;">${escapeHtml(payload)}</div>
       <div class="receipt-line"></div>
       <div class="receipt-center" style="font-size:11px;">バーコード読取で管理メニューを開きます</div>
-    `;
-    const box = document.getElementById("print-staff-qr-box");
-    box.innerHTML = "";
-    new QRCode(box, { text: payload, width: 150, height: 150 });
-    window.print();
-  };
-
-  window.printStaffQr = (staffId, staffName) => {
-    const area = document.getElementById("print-area");
-    if (!area) return;
-    const payload = `STAFF:${staffId || staffName}`;
-    area.innerHTML = `
-      <div class="receipt-center receipt-bold" style="font-size:16px;">レジ担当者ログインQR</div>
-      <div class="receipt-center" style="margin-top:4px;">${escapeHtml(storeData.name || "店舗")}</div>
-      <div class="receipt-line"></div>
-      <div class="receipt-center receipt-bold" style="font-size:15px; margin:6px 0;">${escapeHtml(staffName || staffId)}</div>
-      <div id="print-staff-qr-box" style="display:flex; justify-content:center; margin:10px 0;"></div>
-      <div class="receipt-center" style="font-size:11px;">${escapeHtml(payload)}</div>
-      <div class="receipt-line"></div>
     `;
     const box = document.getElementById("print-staff-qr-box");
     box.innerHTML = "";
@@ -4689,38 +4743,65 @@
   // 12. 押しながらスクロール＆ユーティリティ
   // =========================================================================
   (() => {
-    let isDraggingScroll = false;
+    if (window.matchMedia("(max-width: 768px)").matches) {
+      document.documentElement.style.setProperty("--mobile-product-h", "36dvh");
+    }
+
+    let isResizingCart = false;
     let startY = 0;
-    let startX = 0;
-    let startScrollTop = 0;
-    let startScrollLeft = 0;
+    let startProductHeight = 0;
+    let activeProductArea = null;
 
     document.addEventListener("pointerdown", (e) => {
-      const handle = e.target.closest("#drag-scroll-handle");
-      if (!handle) return;
-      const scrollTarget = document.getElementById("cust-cart-list") || document.querySelector("#customer-order-screen #main-pos");
-      if (!scrollTarget) return;
-      isDraggingScroll = true;
-      handle.setPointerCapture(e.pointerId);
+      if (!window.matchMedia("(max-width: 768px)").matches) return;
+      if (e.target.closest("button, input, select, textarea, a")) return;
+      const cartHeader = e.target.closest("#pos-app .cart-header, #customer-order-screen .cart-header");
+      if (!cartHeader) return;
+      const mainPos = cartHeader.closest("#main-pos");
+      const productArea = mainPos?.querySelector(".product-area");
+      if (!productArea) return;
+
+      isResizingCart = true;
+      activeProductArea = productArea;
       startY = e.clientY;
-      startX = e.clientX;
-      startScrollTop = scrollTarget.scrollTop;
-      startScrollLeft = scrollTarget.scrollLeft;
+      startProductHeight = productArea.getBoundingClientRect().height;
+      cartHeader.setPointerCapture?.(e.pointerId);
     });
+
+    let rafId = null;
+    let pendingHeight = null;
 
     document.addEventListener("pointermove", (e) => {
-      if (!isDraggingScroll) return;
-      const scrollTarget = document.getElementById("cust-cart-list") || document.querySelector("#customer-order-screen #main-pos");
-      if (!scrollTarget) return;
+      if (!isResizingCart || !activeProductArea) return;
       const dy = e.clientY - startY;
-      const dx = e.clientX - startX;
-      scrollTarget.scrollTop = startScrollTop - dy;
-      scrollTarget.scrollLeft = startScrollLeft - dx;
+      const minH = 80;
+      const maxH = Math.max(minH, window.innerHeight - 170);
+      pendingHeight = Math.round(Math.min(maxH, Math.max(minH, startProductHeight + dy)));
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          if (activeProductArea && pendingHeight !== null) {
+            activeProductArea.style.setProperty("--mobile-product-h", `${pendingHeight}px`);
+            activeProductArea.style.height = `${pendingHeight}px`;
+            activeProductArea.style.maxHeight = `${pendingHeight}px`;
+          }
+          rafId = null;
+        });
+      }
     });
 
-    document.addEventListener("pointerup", () => {
-      isDraggingScroll = false;
-    });
+    const stopResize = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingHeight = null;
+      if (!isResizingCart) return;
+      isResizingCart = false;
+      activeProductArea = null;
+    };
+
+    document.addEventListener("pointerup", stopResize);
+    document.addEventListener("pointercancel", stopResize);
   })();
 
   let lastTouchEndTime = 0;
