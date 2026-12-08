@@ -111,6 +111,61 @@
   .stat-value { font-size: 22px; font-weight: bold; margin-top: 4px; }
 
   /* 印刷用エリア */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 16px;
+    z-index: 1000;
+  }
+  .modal-box {
+    background: var(--bg);
+    color: var(--fg);
+    border: 3px solid var(--border);
+    border-radius: 8px;
+    max-width: 420px;
+    width: 100%;
+    padding: 20px;
+  }
+  .numpad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+    margin-bottom: 12px;
+  }
+  .numpad button {
+    font-size: 22px;
+    padding: 14px;
+  }
+  .pos-receipt-preview {
+    width: 100%;
+    max-width: 300px;
+    margin: 12px auto;
+    padding: 12px 10px;
+    border: 2px solid var(--border);
+    background: #ffffff;
+    color: #000000;
+    font-family: "Courier New", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  .receipt-center { text-align: center; }
+  .receipt-bold { font-weight: bold; }
+  .receipt-line {
+    border-top: 1px dashed #000000;
+    margin: 7px 0;
+  }
+  .receipt-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  /* 印刷用エリア */
   #print-area { display: none; }
   @media print {
     body * { visibility: hidden; }
@@ -119,10 +174,10 @@
       display: block !important;
       position: absolute;
       left: 0; top: 0;
-      width: 86mm;
-      padding: 6mm;
-      border: 2px solid #000;
+      width: 80mm;
+      padding: 4mm;
       color: #000;
+      background: #fff;
     }
   }
 </style>
@@ -228,6 +283,8 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
           <button type="button" class="primary" onclick="printCurrentMemberCard()">会員カードを印刷</button>
           <button type="button" onclick="printCurrentMemberLogsReceipt()">履歴をレシート印刷</button>
+          <button type="button" onclick="openMemberActionModal('charge')">チャージ</button>
+          <button type="button" onclick="openMemberActionModal('refund')">払い戻し</button>
           <button type="button" id="btn-toggle-suspend" onclick="toggleSuspendCurrentMember()">一時停止</button>
           <button type="button" class="danger" onclick="deleteCurrentMember()">会員削除</button>
         </div>
@@ -261,6 +318,48 @@
           </thead>
           <tbody id="detail-logs-body"></tbody>
         </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- チャージ / 払い戻し 入力モーダル -->
+  <div id="member-money-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <h3 id="member-money-modal-title" style="margin-bottom:10px;">残高チャージ</h3>
+      <div id="member-money-modal-info" style="font-size:13px; margin-bottom:12px; padding:8px; background:var(--gray); border:1px solid var(--border); border-radius:4px;"></div>
+      <div class="form-group">
+        <label id="member-money-amount-label">金額（円）</label>
+        <input type="number" id="member-money-amount" min="1" step="1" placeholder="例: 1000">
+      </div>
+      <div class="numpad">
+        <button type="button" onclick="pressMemberNum('7')">7</button>
+        <button type="button" onclick="pressMemberNum('8')">8</button>
+        <button type="button" onclick="pressMemberNum('9')">9</button>
+        <button type="button" onclick="pressMemberNum('4')">4</button>
+        <button type="button" onclick="pressMemberNum('5')">5</button>
+        <button type="button" onclick="pressMemberNum('6')">6</button>
+        <button type="button" onclick="pressMemberNum('1')">1</button>
+        <button type="button" onclick="pressMemberNum('2')">2</button>
+        <button type="button" onclick="pressMemberNum('3')">3</button>
+        <button type="button" onclick="pressMemberNum('0')">0</button>
+        <button type="button" onclick="pressMemberNum('00')">00</button>
+        <button type="button" class="danger" onclick="clearMemberNum()">C</button>
+      </div>
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button type="button" onclick="closeMemberMoneyModal()">キャンセル</button>
+        <button type="button" class="primary" id="member-money-submit-btn" onclick="executeMemberMoneyAction()">確定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- レシート印刷モーダル -->
+  <div id="pos-receipt-modal" class="modal-backdrop hidden">
+    <div class="modal-box" style="text-align:center; max-width:420px;">
+      <h3 style="margin-bottom:10px;">レシート発行</h3>
+      <p id="pos-receipt-summary-text" style="font-size:15px; font-weight:bold; margin:12px 0 18px;"></p>
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        <button type="button" class="primary" style="padding:12px;" onclick="printPosReceiptPreview()">レシートを印刷</button>
+        <button type="button" onclick="closePosReceiptModal()">閉じる</button>
       </div>
     </div>
   </div>
@@ -460,8 +559,173 @@
     await openMemberDetail(currentMember.id);
   };
 
+  let pendingMoneyMode = "charge"; // "charge" | "refund"
+  let deleteAfterRefund = false;
+  let lastReceiptHtml = "";
+
+  function renderPosReceiptHtml(title, rows, footerNote = "") {
+    const rowLines = rows.map(r => {
+      if (r.type === "line") return `<div class="receipt-line"></div>`;
+      if (r.type === "center") return `<div class="receipt-center ${r.bold ? "receipt-bold" : ""}">${escapeHtml(r.text || "")}</div>`;
+      return `<div class="receipt-row ${r.bold ? "receipt-bold" : ""}"><span>${escapeHtml(r.label || "")}</span><span>${escapeHtml(r.value || "")}</span></div>`;
+    }).join("");
+
+    return `
+      <div style="width:74mm; font-family:'Courier New',Consolas,monospace; font-size:12px; line-height:1.45; color:#000;">
+        <div class="receipt-center receipt-bold" style="font-size:15px;">${escapeHtml(title)}</div>
+        <div class="receipt-center" style="font-size:11px;">${escapeHtml(storeName)}</div>
+        <div class="receipt-line"></div>
+        ${rowLines}
+        <div class="receipt-line"></div>
+        <div class="receipt-center" style="font-size:10px;">発行: ${escapeHtml(new Date().toLocaleString("ja-JP"))}${footerNote ? ` / ${escapeHtml(footerNote)}` : ""}</div>
+      </div>
+    `;
+  }
+
+  window.pressMemberNum = (digit) => {
+    const inputEl = document.getElementById("member-money-amount");
+    if (!inputEl) return;
+    const current = String(inputEl.value || "").replace(/^0+(?=\d)/, "");
+    let nextNum = Number(`${current}${digit}`);
+    if (!Number.isFinite(nextNum)) nextNum = 0;
+    if (pendingMoneyMode === "refund") {
+      const maxBal = Math.max(0, Math.round(Number(currentMember?.balance || 0)));
+      nextNum = Math.min(maxBal, nextNum);
+    }
+    inputEl.value = nextNum > 0 ? String(nextNum) : "";
+  };
+
+  window.clearMemberNum = () => {
+    const inputEl = document.getElementById("member-money-amount");
+    if (inputEl) inputEl.value = "";
+  };
+
+  function openPosReceiptModal(html, summaryText = "レシートを発行できます") {
+    lastReceiptHtml = html;
+    const summaryEl = document.getElementById("pos-receipt-summary-text");
+    if (summaryEl) summaryEl.textContent = summaryText;
+    document.getElementById("pos-receipt-modal")?.classList.remove("hidden");
+  }
+
+  window.closePosReceiptModal = () => {
+    lastReceiptHtml = "";
+    document.getElementById("pos-receipt-modal")?.classList.add("hidden");
+  };
+
+  window.printPosReceiptPreview = () => {
+    if (!lastReceiptHtml) return;
+    const area = document.getElementById("print-area");
+    area.innerHTML = lastReceiptHtml;
+    window.print();
+  };
+
+  window.openMemberActionModal = (mode, afterDelete = false) => {
+    if (!currentMember) return;
+    if (currentMember.suspended && mode === "charge") {
+      return alert("一時停止中の会員はチャージできません。");
+    }
+    pendingMoneyMode = mode;
+    deleteAfterRefund = Boolean(afterDelete);
+
+    const bal = Math.max(0, Math.round(Number(currentMember.balance || 0)));
+    const pts = Math.max(0, Math.round(Number(currentMember.points || 0)));
+    const isRefund = mode === "refund";
+
+    document.getElementById("member-money-modal-title").textContent = isRefund ? "残高払い戻し" : "残高チャージ";
+    document.getElementById("member-money-amount-label").textContent = isRefund ? "払い戻し金額（円）" : "チャージ金額（円）";
+    document.getElementById("member-money-submit-btn").textContent = isRefund ? "払い戻しを確定" : "チャージを確定";
+    document.getElementById("member-money-modal-info").innerHTML =
+      `会員: <strong>${escapeHtml(currentMember.name)}</strong> (${escapeHtml(currentMember.memberCode)})<br>` +
+      `現在残高: <strong>¥${bal.toLocaleString()}</strong> / ポイント: <strong>${pts.toLocaleString()} pt</strong>`;
+
+
+    const inputEl = document.getElementById("member-money-amount");
+    inputEl.value = isRefund && bal > 0 ? String(bal) : "";
+    inputEl.max = isRefund ? String(bal) : "";
+
+    document.getElementById("member-money-modal")?.classList.remove("hidden");
+    inputEl.focus();
+  };
+
+  window.closeMemberMoneyModal = () => {
+    deleteAfterRefund = false;
+    document.getElementById("member-money-modal")?.classList.add("hidden");
+  };
+
+  window.executeMemberMoneyAction = async () => {
+    if (!currentMember) return;
+    const amount = Math.floor(Number(document.getElementById("member-money-amount").value || 0));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return alert("1円以上の金額を入力してください。");
+    }
+
+    const curBal = Math.max(0, Math.round(Number(currentMember.balance || 0)));
+    const curPts = Math.max(0, Math.round(Number(currentMember.points || 0)));
+    const isRefund = pendingMoneyMode === "refund";
+
+    if (isRefund && amount > curBal) {
+      return alert(`払い戻し金額が残高（¥${curBal.toLocaleString()}）を超えています。`);
+    }
+
+    const nextBal = isRefund ? curBal - amount : curBal + amount;
+    const balanceDelta = isRefund ? -amount : amount;
+    const txType = isRefund ? "残高払い戻し" : "残高チャージ";
+    const nowIso = new Date().toISOString();
+
+    await updateDoc(doc(db, "stores", storeId, "members", currentMember.id), {
+      balance: nextBal
+    });
+    await addDoc(collection(db, "stores", storeId, "members", currentMember.id, "logs"), {
+      type: txType,
+      location: storeName,
+      detail: deleteAfterRefund ? "退会・削除時精算" : "会員管理画面",
+      balanceDelta,
+      pointsDelta: 0,
+      createdAt: nowIso
+    });
+
+    const receiptHtml = renderPosReceiptHtml(
+      isRefund ? "会員残高 払い戻しレシート" : "会員残高 チャージレシート",
+      [
+        { type: "center", text: `${currentMember.memberCode} / ${currentMember.name} 様`, bold: true },
+        { type: "line" },
+        { label: "取引種別", value: txType },
+        { label: isRefund ? "払い戻し額" : "チャージ額", value: `¥${amount.toLocaleString()}`, bold: true },
+        { type: "line" },
+        { label: "取引前残高", value: `¥${curBal.toLocaleString()}` },
+        { label: "取引後残高", value: `¥${nextBal.toLocaleString()}`, bold: true },
+        { label: "ポイント残高", value: `${curPts.toLocaleString()} pt` }
+      ],
+      txType
+    );
+
+    const shouldDeleteNow = isRefund && deleteAfterRefund && nextBal === 0;
+    document.getElementById("member-money-modal")?.classList.add("hidden");
+    deleteAfterRefund = false;
+
+    const doneSummary = `${txType}完了: ¥${amount.toLocaleString()}（残高: ¥${nextBal.toLocaleString()}）`;
+    if (shouldDeleteNow) {
+      await deleteDoc(doc(db, "stores", storeId, "members", currentMember.id));
+      currentMember = null;
+      await loadMembers();
+      showView("search-view");
+      openPosReceiptModal(receiptHtml, doneSummary);
+      return;
+    }
+
+    await loadMembers();
+    await openMemberDetail(currentMember.id);
+    openPosReceiptModal(receiptHtml, doneSummary);
+  };
+
   window.deleteCurrentMember = async () => {
     if (!currentMember) return;
+    const bal = Math.max(0, Math.round(Number(currentMember.balance || 0)));
+    if (bal > 0) {
+      alert(`残高が ¥${bal.toLocaleString()} 残っています。先に払い戻しを実行してください。`);
+      openMemberActionModal("refund", true);
+      return;
+    }
     if (!confirm(`会員「${currentMember.name}（${currentMember.memberCode}）」を削除しますか？`)) return;
     await deleteDoc(doc(db, "stores", storeId, "members", currentMember.id));
     currentMember = null;
@@ -476,45 +740,36 @@
 
   window.printCurrentMemberLogsReceipt = () => {
     if (!currentMember) return;
-    const area = document.getElementById("print-area");
     const bal = Math.round(Number(currentMember.balance || 0)).toLocaleString();
     const pts = Math.round(Number(currentMember.points || 0)).toLocaleString();
+    const rows = [
+      { type: "center", text: `${currentMember.memberCode} / ${currentMember.name} 様`, bold: true },
+      { type: "line" },
+      { label: "現在残高", value: `¥${bal}`, bold: true },
+      { label: "現在ポイント", value: `${pts} pt`, bold: true },
+      { type: "line" }
+    ];
 
-    const rowsHtml = currentMemberLogs.length
-      ? currentMemberLogs.map(l => {
-          const dt = l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : "";
-          const balDiff = Math.round(Number(l.balanceDelta || 0));
-          const ptDiff = Math.round(Number(l.pointsDelta || 0));
-          const balStr = balDiff === 0 ? "¥0" : (balDiff > 0 ? `+¥${balDiff.toLocaleString()}` : `-¥${Math.abs(balDiff).toLocaleString()}`);
-          const ptStr = ptDiff === 0 ? "0pt" : (ptDiff > 0 ? `+${ptDiff.toLocaleString()}pt` : `-${Math.abs(ptDiff).toLocaleString()}pt`);
-          return `
-            <div style="border-bottom:1px dashed #000; padding:4px 0; font-size:11px;">
-              <div>${escapeHtml(dt)}</div>
-              <div style="display:flex; justify-content:space-between; font-weight:bold;">
-                <span>${escapeHtml(l.type || "利用")}</span>
-                <span>残:${balStr} / P:${ptStr}</span>
-              </div>
-              <div>${escapeHtml(l.location || storeName)} ${l.detail ? `(${escapeHtml(l.detail)})` : ""}</div>
-            </div>
-          `;
-        }).join("")
-      : `<div style="text-align:center; font-size:12px; padding:8px 0;">履歴はありません</div>`;
+    if (!currentMemberLogs.length) {
+      rows.push({ type: "center", text: "履歴はありません" });
+    } else {
+      currentMemberLogs.slice(0, 20).forEach(l => {
+        const dt = l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : "";
+        const balDiff = Math.round(Number(l.balanceDelta || 0));
+        const ptDiff = Math.round(Number(l.pointsDelta || 0));
+        const balStr = balDiff === 0 ? "¥0" : (balDiff > 0 ? `+¥${balDiff.toLocaleString()}` : `-¥${Math.abs(balDiff).toLocaleString()}`);
+        const ptStr = ptDiff === 0 ? "0pt" : (ptDiff > 0 ? `+${ptDiff.toLocaleString()}pt` : `-${Math.abs(ptDiff).toLocaleString()}pt`);
+        rows.push({ label: l.type || "利用", value: `残:${balStr} / P:${ptStr}`, bold: true });
+        rows.push({ label: l.location || storeName, value: dt });
+        if (l.detail) rows.push({ label: "備考", value: l.detail });
+        rows.push({ type: "line" });
+      });
+    }
 
-    area.innerHTML = `
-      <div style="width:74mm; font-family:monospace; color:#000;">
-        <div style="text-align:center; font-weight:bold; font-size:15px;">会員利用履歴レシート</div>
-        <div style="text-align:center; font-size:12px; margin-bottom:6px;">${escapeHtml(storeName)}</div>
-        <div style="text-align:center; font-weight:bold; font-size:13px;">${escapeHtml(currentMember.memberCode)} / ${escapeHtml(currentMember.name)} 様</div>
-        <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; padding:4px 0; margin:6px 0; font-size:12px;">
-          <div style="display:flex; justify-content:space-between;"><span>現在残高</span><strong>¥${bal}</strong></div>
-          <div style="display:flex; justify-content:space-between;"><span>現在ポイント</span><strong>${pts} pt</strong></div>
-        </div>
-        <div style="font-weight:bold; font-size:12px; margin-bottom:2px;">利用履歴</div>
-        ${rowsHtml}
-        <div style="text-align:center; font-size:10px; margin-top:8px;">発行: ${escapeHtml(new Date().toLocaleString("ja-JP"))}</div>
-      </div>
-    `;
-    window.print();
+    openPosReceiptModal(
+      renderPosReceiptHtml("会員利用履歴レシート", rows),
+      `${currentMember.memberCode} / ${currentMember.name} 様 利用履歴`
+    );
   };
 
   function printMemberCard(member) {
