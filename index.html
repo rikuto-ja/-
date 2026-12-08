@@ -2504,6 +2504,14 @@
       document.getElementById("split-payment-amount-input").value = "";
     }
     updateCheckoutDisplay();
+    if (getRemainingTotal() === 0 && splitPayments.length > 0) {
+      const payModal = document.getElementById("payment-modal");
+      if (payModal) {
+        payModal.classList.add("hidden");
+        payModal.style.display = "";
+      }
+      void window.completeCheckout();
+    }
   };
 
   window.removeSplitPayment = (idx) => {
@@ -2550,6 +2558,12 @@
     }
     renderPaymentMethods();
     updateCheckoutDisplay();
+    const totals = typeof calculateTotals === "function" ? calculateTotals() : null;
+    if (totals && Math.round(Number(totals.grandTotal || 0)) <= 0) {
+      document.getElementById("checkout-modal")?.classList.add("hidden");
+      void window.completeCheckout();
+      return;
+    }
     document.getElementById("checkout-modal").classList.remove("hidden");
   };
 
@@ -2707,6 +2721,11 @@
         if (cashDeposit < remaining) {
           return alert("お預かり金額が不足しています");
         }
+        if (cashDeposit - remaining >= 10000) {
+          if (!window.confirm(`お預かり金額（¥${Number(cashDeposit).toLocaleString()}）が支払額（¥${Number(remaining).toLocaleString()}）より1万円以上多いです。合っていますか？`)) {
+            return;
+          }
+        }
         const chg = cashDeposit - remaining;
         finalPayments.push({
           method: "現金",
@@ -2728,7 +2747,18 @@
         });
         totalDeposit += remaining;
       }
+    } else if (finalPayments.length === 0) {
+      finalPayments.push({
+        method: selectedPayment || "割引・ポイント適用",
+        amount: 0,
+        tendered: 0,
+        change: 0
+      });
     }
+
+    const attachedCharge = (activeMember && lastChargeReceipt && lastChargeReceipt.memberCode === activeMember.memberCode)
+      ? { ...lastChargeReceipt }
+      : null;
 
     playCheckoutSound();
 
@@ -2784,6 +2814,7 @@
       totalPointsAfter: nextPoints,
       balanceUsed,
       totalBalanceAfter: nextBalance,
+      chargeInfo: attachedCharge,
       cashier: cashierName,
       isTest: isTestMode,
       addressee: (document.getElementById("receipt-addressee")?.value || "").trim() || "上様",
@@ -2838,6 +2869,7 @@
     }
 
     clearCart();
+    lastChargeReceipt = null;
 
     if (!isTestMode && activeMember) {
       try {
@@ -2931,6 +2963,13 @@
         ${sale.balanceCardEnabled ? `
           <div>カード残高: ¥${Number(sale.totalBalanceAfter || 0).toLocaleString()}${sale.balanceUsed ? ` (今回利用: -¥${Number(sale.balanceUsed).toLocaleString()})` : ""}</div>
         ` : ""}
+      ` : ""}
+      ${sale.chargeInfo ? `
+        <div class="receipt-line"></div>
+        <div class="receipt-bold">【チャージ明細】</div>
+        <div class="receipt-row"><span>チャージ金額</span><span>¥${Number(sale.chargeInfo.chargeAmount || 0).toLocaleString()}</span></div>
+        <div class="receipt-row"><span>チャージ後残高</span><span>¥${Number(sale.chargeInfo.nextBalance || 0).toLocaleString()}</span></div>
+        <div>チャージ処理ID: ${escapeHtml(sale.chargeInfo.transactionId || "")}</div>
       ` : ""}
       <div class="receipt-line"></div>
       <div class="receipt-center">${escapeHtml(storeData.receiptFooter)}</div>
@@ -3130,44 +3169,10 @@
       chargeModal.classList.add("hidden");
       chargeModal.style.display = "";
     }
-    lastCompletedSale = {
-      transactionId: txId,
-      items: [{ name: `会員残高チャージ (${activeMember.memberCode})`, price: amt, qty: 1, taxRate: 0 }],
-      subtotal: amt,
-      totalDiscount: 0,
-      grandTotal: amt,
-      tax: 0,
-      taxBreakdown: {},
-      paymentMethod: "現金",
-      payments: [{ method: "現金", amount: amt, tendered: amt, change: 0 }],
-      deposit: amt,
-      change: 0,
-      memberCode: activeMember.memberCode,
-      memberName: activeMember.name,
-      earnedPoints: 0,
-      cashier: getActiveCashierName(),
-      isTest: isTestMode,
-      addressee: "上様",
-      proviso: "チャージ代として",
-      refunded: false,
-      createdAt: new Date().toISOString()
-    };
-    const summaryEl = document.getElementById("complete-summary-text");
-    if (summaryEl) {
-      summaryEl.textContent = `${isTestMode ? "[テストモード] " : ""}チャージ完了: ¥${amt.toLocaleString()} / お釣り: ¥0`;
-    }
-    const changeDispEl = document.getElementById("complete-change-display");
-    if (changeDispEl) {
-      changeDispEl.textContent = "¥0";
-    }
-    isChargeCompleteFlow = true;
-    const nextBtn = document.getElementById("complete-next-action-btn");
-    if (nextBtn) nextBtn.textContent = "商品の会計へ";
-    const completeModal = document.getElementById("checkout-complete-modal");
-    if (completeModal) {
-      completeModal.classList.remove("hidden");
-      completeModal.style.display = "flex";
-    }
+    renderMemberCheckoutStatus();
+    renderPaymentMethods();
+    updateCheckoutDisplay();
+    alert(`${isTestMode ? "[テストモード] " : ""}¥${amt.toLocaleString()}チャージしました（残高: ¥${nextBal.toLocaleString()}）`);
   };
 
   function printChargeDocument(chargeData, docType) {
@@ -4126,7 +4131,7 @@
     const printChk = document.getElementById("print-cashier-on-receipt");
     if (printChk) printChk.checked = storeData.printCashierOnReceipt !== false;
     const controls = document.getElementById("staff-tracking-controls");
-    if (controls) controls.classList.toggle("hidden", !enabled);
+    if (controls) controls.classList.remove("hidden");
 
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
     const sel = document.getElementById("current-cashier-select");
