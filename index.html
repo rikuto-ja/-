@@ -1081,6 +1081,20 @@
         <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-point-card-enabled"> ポイントカード機能</label>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-balance-card-enabled"> 残高カード機能</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-revenue-stamp-enabled" onchange="syncRevenueStampSettingsUI()"> 収入印紙表記</label>
+        </div>
+        <div id="revenue-stamp-options" class="hidden" style="display:grid; gap:8px; padding:10px; border:1px solid var(--border); border-radius:4px;">
+          <div>
+            <label>印紙表記の種類</label>
+            <select id="set-revenue-stamp-mode" onchange="syncRevenueStampSettingsUI()">
+              <option value="box">収入印紙貼付欄</option>
+              <option value="approved">印紙税申告納付につき○○税務署承認済</option>
+            </select>
+          </div>
+          <div id="revenue-stamp-office-row">
+            <label>税務署名（○○の部分）</label>
+            <input type="text" id="set-revenue-stamp-office" placeholder="例: 渋谷">
+          </div>
         </div>
         <div><label>セルフレジ解除用パスワード（未入力時はセルフレジ切替不可）</label><input type="text" id="set-staff-pass" placeholder="例: 1234"></div>
         <button type="button" class="primary" style="padding: 14px;" onclick="saveStoreSettings()">設定を保存する</button>
@@ -1228,6 +1242,7 @@
       <h2>お会計完了</h2>
     </div>
     <p id="complete-summary-text" style="font-size: 18px; font-weight: bold; margin: 16px 0;"></p>
+    <p id="complete-stamp-notice" class="hidden" style="color: var(--red, #d32f2f); font-weight: bold; font-size: 15px; margin: 8px 0 12px;">※収入印紙を貼付してください。</p>
     <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 20px;">
       <button type="button" onclick="printCompletedReceipt()">レシート印刷</button>
       <button type="button" onclick="openReceiptInputFromComplete()">領収書印刷</button>
@@ -2858,6 +2873,13 @@
       summaryEl.textContent =
         `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / お釣り: ¥${Math.max(0, totalChange).toLocaleString()}`;
     }
+    const cashPaidForStamp = finalPayments
+      .filter(p => p.method === "現金")
+      .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
+    const needsStampNow = (storeData.revenueStampEnabled !== false)
+      && cashPaidForStamp >= 50000
+      && (storeData.revenueStampMode || "box") !== "approved";
+    document.getElementById("complete-stamp-notice")?.classList.toggle("hidden", !needsStampNow);
     const changeDispEl = document.getElementById("complete-change-display");
     if (changeDispEl) {
       changeDispEl.textContent = `¥${Math.max(0, totalChange).toLocaleString()}`;
@@ -2930,6 +2952,29 @@
       : "";
 
     const txIdHtml = sale.transactionId ? `<div>処理ID: ${escapeHtml(sale.transactionId)}</div>` : "";
+    const cashPaidAmount = Array.isArray(sale.payments)
+      ? sale.payments
+          .filter(p => p.method === "現金")
+          .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0)
+      : (sale.paymentMethod === "現金" ? Math.round(Number(sale.grandTotal || 0)) : 0);
+
+    let revenueStampHtml = "";
+    if ((storeData.revenueStampEnabled !== false) && cashPaidAmount >= 50000) {
+      if ((storeData.revenueStampMode || "box") === "approved") {
+        const officeName = escapeHtml(storeData.revenueStampOffice || "○○");
+        revenueStampHtml = `
+          <div class="receipt-line"></div>
+          <div class="receipt-center">印紙税申告納付につき${officeName}税務署承認済</div>
+        `;
+      } else {
+        revenueStampHtml = `
+          <div class="receipt-line"></div>
+          <div style="border: 1px solid #000; height: 54px; display: flex; align-items: center; justify-content: center; margin: 4px 0;">
+            収入印紙
+          </div>
+        `;
+      }
+    }
     area.innerHTML = `
       ${testBanner}
       <div class="receipt-center receipt-bold" style="font-size: 16px;">${title}</div>
@@ -2971,6 +3016,7 @@
         <div class="receipt-row"><span>チャージ後残高</span><span>¥${Number(sale.chargeInfo.nextBalance || 0).toLocaleString()}</span></div>
         <div>チャージ処理ID: ${escapeHtml(sale.chargeInfo.transactionId || "")}</div>
       ` : ""}
+      ${revenueStampHtml}
       <div class="receipt-line"></div>
       <div class="receipt-center">${escapeHtml(storeData.receiptFooter)}</div>
       ${testBanner}
@@ -3174,25 +3220,6 @@
     updateCheckoutDisplay();
     alert(`${isTestMode ? "[テストモード] " : ""}¥${amt.toLocaleString()}チャージしました（残高: ¥${nextBal.toLocaleString()}）`);
   };
-
-  function printChargeDocument(chargeData, docType) {
-    const area = document.getElementById("print-area");
-    const title = docType === "invoice" ? "チャージ領収書" : "チャージレシート";
-    area.innerHTML = `
-      <div class="receipt-center receipt-bold" style="font-size:16px;">${title}</div>
-      <div class="receipt-center receipt-bold">${escapeHtml(storeData.name)}</div>
-      <div class="receipt-line"></div>
-      <div>処理ID: ${escapeHtml(chargeData.transactionId)}</div>
-      <div>日時: ${new Date(chargeData.createdAt).toLocaleString("ja-JP")}</div>
-      <div>会員: ${escapeHtml(chargeData.memberName)} (${escapeHtml(chargeData.memberCode)})</div>
-      <div class="receipt-line"></div>
-      <div class="receipt-row receipt-bold"><span>チャージ金額</span><span>¥${Number(chargeData.chargeAmount).toLocaleString()}</span></div>
-      <div class="receipt-row"><span>チャージ後残高</span><span>¥${Number(chargeData.nextBalance).toLocaleString()}</span></div>
-      <div class="receipt-line"></div>
-      <div class="receipt-center">※商品代金とは別発行です</div>
-    `;
-    window.print();
-  }
 
   // =========================================================================
   // 10. 外部QRコード予約システム（お客様側＆レジ側連携）
@@ -4716,6 +4743,13 @@
     document.getElementById("refund-complete-modal").classList.remove("hidden");
   };
 
+  window.syncRevenueStampSettingsUI = () => {
+    const enabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
+    const mode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
+    document.getElementById("revenue-stamp-options")?.classList.toggle("hidden", !enabled);
+    document.getElementById("revenue-stamp-office-row")?.classList.toggle("hidden", !enabled || mode !== "approved");
+  };
+
   function loadStoreSettingsToForm() {
     document.getElementById("set-store-name").value = storeData.name || "";
     document.getElementById("set-store-address").value = storeData.address || "";
@@ -4725,6 +4759,13 @@
     document.getElementById("set-point-rate").value = storeData.pointRatePercent ?? 1;
     document.getElementById("set-point-card-enabled").checked = Boolean(storeData.pointCardEnabled);
     document.getElementById("set-balance-card-enabled").checked = Boolean(storeData.balanceCardEnabled);
+    const stampChk = document.getElementById("set-revenue-stamp-enabled");
+    if (stampChk) stampChk.checked = storeData.revenueStampEnabled !== false;
+    const stampMode = document.getElementById("set-revenue-stamp-mode");
+    if (stampMode) stampMode.value = storeData.revenueStampMode || "box";
+    const stampOffice = document.getElementById("set-revenue-stamp-office");
+    if (stampOffice) stampOffice.value = storeData.revenueStampOffice || "";
+    syncRevenueStampSettingsUI();
     document.getElementById("set-staff-pass").value = storeData.staffPass || "";
   }
 
@@ -4738,6 +4779,9 @@
     storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? rateVal : 1;
     storeData.pointCardEnabled = Boolean(document.getElementById("set-point-card-enabled")?.checked);
     storeData.balanceCardEnabled = Boolean(document.getElementById("set-balance-card-enabled")?.checked);
+    storeData.revenueStampEnabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
+    storeData.revenueStampMode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
+    storeData.revenueStampOffice = (document.getElementById("set-revenue-stamp-office")?.value || "").trim();
     renderMemberCheckoutStatus();
     storeData.staffPass = document.getElementById("set-staff-pass").value.trim();
     await saveStoreData();
