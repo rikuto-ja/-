@@ -356,7 +356,8 @@
   <div id="pos-receipt-modal" class="modal-backdrop hidden">
     <div class="modal-box" style="text-align:center; max-width:420px;">
       <h3 style="margin-bottom:10px;">レシート発行</h3>
-      <p id="pos-receipt-summary-text" style="font-size:15px; font-weight:bold; margin:12px 0 18px;"></p>
+      <p id="pos-receipt-summary-text" style="font-size:15px; font-weight:bold; margin:12px 0 10px;"></p>
+      <p id="pos-receipt-stamp-notice" class="hidden" style="color:var(--red); font-weight:bold; font-size:14px; margin:0 0 14px;">※収入印紙を貼付してください。</p>
       <div style="display:flex; flex-direction:column; gap:10px;">
         <button type="button" class="primary" style="padding:12px;" onclick="printPosReceiptPreview()">レシートを印刷</button>
         <button type="button" onclick="closePosReceiptModal()">閉じる</button>
@@ -388,6 +389,7 @@
 
   let storeId = null;
   let storeName = "店舗";
+  let storeData = {};
   let members = [];
   let currentMember = null;
   let currentMemberLogs = [];
@@ -398,9 +400,12 @@
       document.getElementById("login-screen").classList.add("hidden");
       document.getElementById("app-screen").classList.remove("hidden");
       const snap = await getDoc(doc(db, "stores", storeId));
-      if (snap.exists() && snap.data().name) {
-        storeName = snap.data().name;
-        document.getElementById("header-store-name").textContent = `${storeName} - 会員カード管理`;
+      if (snap.exists()) {
+        storeData = snap.data() || {};
+        if (storeData.name) {
+          storeName = storeData.name;
+          document.getElementById("header-store-name").textContent = `${storeName} - 会員カード管理`;
+        }
       }
       await loadMembers();
       showView("search-view");
@@ -563,12 +568,31 @@
   let deleteAfterRefund = false;
   let lastReceiptHtml = "";
 
-  function renderPosReceiptHtml(title, rows, footerNote = "") {
+  function renderPosReceiptHtml(title, rows, footerNote = "", stampCashAmount = 0) {
     const rowLines = rows.map(r => {
       if (r.type === "line") return `<div class="receipt-line"></div>`;
       if (r.type === "center") return `<div class="receipt-center ${r.bold ? "receipt-bold" : ""}">${escapeHtml(r.text || "")}</div>`;
       return `<div class="receipt-row ${r.bold ? "receipt-bold" : ""}"><span>${escapeHtml(r.label || "")}</span><span>${escapeHtml(r.value || "")}</span></div>`;
     }).join("");
+
+    const isStampEnabled = storeData.revenueStampEnabled !== false;
+    let revenueStampHtml = "";
+    if (isStampEnabled && Math.round(Number(stampCashAmount || 0)) >= 50000) {
+      if ((storeData.revenueStampMode || "box") === "approved") {
+        const officeName = escapeHtml(storeData.revenueStampOffice || "○○");
+        revenueStampHtml = `
+          <div class="receipt-line"></div>
+          <div class="receipt-center">印紙税申告納付につき${officeName}税務署承認済</div>
+        `;
+      } else {
+        revenueStampHtml = `
+          <div class="receipt-line"></div>
+          <div style="border: 1px solid #000; height: 54px; display: flex; align-items: center; justify-content: center; margin: 4px 0;">
+            収入印紙
+          </div>
+        `;
+      }
+    }
 
     return `
       <div style="width:74mm; font-family:'Courier New',Consolas,monospace; font-size:12px; line-height:1.45; color:#000;">
@@ -576,6 +600,7 @@
         <div class="receipt-center" style="font-size:11px;">${escapeHtml(storeName)}</div>
         <div class="receipt-line"></div>
         ${rowLines}
+        ${revenueStampHtml}
         <div class="receipt-line"></div>
         <div class="receipt-center" style="font-size:10px;">発行: ${escapeHtml(new Date().toLocaleString("ja-JP"))}${footerNote ? ` / ${escapeHtml(footerNote)}` : ""}</div>
       </div>
@@ -600,15 +625,17 @@
     if (inputEl) inputEl.value = "";
   };
 
-  function openPosReceiptModal(html, summaryText = "レシートを発行できます") {
+  function openPosReceiptModal(html, summaryText = "レシートを発行できます", needsStampNow = false) {
     lastReceiptHtml = html;
     const summaryEl = document.getElementById("pos-receipt-summary-text");
     if (summaryEl) summaryEl.textContent = summaryText;
+    document.getElementById("pos-receipt-stamp-notice")?.classList.toggle("hidden", !needsStampNow);
     document.getElementById("pos-receipt-modal")?.classList.remove("hidden");
   }
 
   window.closePosReceiptModal = () => {
     lastReceiptHtml = "";
+    document.getElementById("pos-receipt-stamp-notice")?.classList.add("hidden");
     document.getElementById("pos-receipt-modal")?.classList.add("hidden");
   };
 
@@ -684,6 +711,11 @@
       createdAt: nowIso
     });
 
+    const stampCashAmount = isRefund ? 0 : amount;
+    const needsStampNow = (storeData.revenueStampEnabled !== false)
+      && stampCashAmount >= 50000
+      && (storeData.revenueStampMode || "box") !== "approved";
+
     const receiptHtml = renderPosReceiptHtml(
       isRefund ? "会員残高 払い戻しレシート" : "会員残高 チャージレシート",
       [
@@ -696,7 +728,8 @@
         { label: "取引後残高", value: `¥${nextBal.toLocaleString()}`, bold: true },
         { label: "ポイント残高", value: `${curPts.toLocaleString()} pt` }
       ],
-      txType
+      txType,
+      stampCashAmount
     );
 
     const shouldDeleteNow = isRefund && deleteAfterRefund && nextBal === 0;
@@ -709,13 +742,13 @@
       currentMember = null;
       await loadMembers();
       showView("search-view");
-      openPosReceiptModal(receiptHtml, doneSummary);
+      openPosReceiptModal(receiptHtml, doneSummary, needsStampNow);
       return;
     }
 
     await loadMembers();
     await openMemberDetail(currentMember.id);
-    openPosReceiptModal(receiptHtml, doneSummary);
+    openPosReceiptModal(receiptHtml, doneSummary, needsStampNow);
   };
 
   window.deleteCurrentMember = async () => {
