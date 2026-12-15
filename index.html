@@ -1290,10 +1290,12 @@
       <button type="button" onclick="closeBarcodeScannerModal()">閉じる</button>
     </div>
     <div id="barcode-reader-box" style="width: 100%; min-height: 240px; border: 2px solid var(--border); margin-bottom: 12px;"></div>
-    <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">カメラで読み取れない場合は手入力またはスキャナ入力してください。</p>
-    <div style="display: flex; gap: 8px;">
-      <input type="text" id="manual-barcode-input" placeholder="バーコード番号" onkeydown="handleManualBarcodeKeydown(event)">
-      <button type="button" class="primary" onclick="confirmManualBarcode()">確定</button>
+    <div id="barcode-manual-input-area">
+      <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">カメラで読み取れない場合は手入力またはスキャナ入力してください。</p>
+      <div style="display: flex; gap: 8px;">
+        <input type="text" id="manual-barcode-input" placeholder="バーコード番号" onkeydown="handleManualBarcodeKeydown(event)">
+        <button type="button" class="primary" onclick="confirmManualBarcode()">確定</button>
+      </div>
     </div>
   </div>
 </div>
@@ -4884,8 +4886,18 @@
 
   window.openBarcodeScannerModal = async (target) => {
     barcodeScanTarget = target;
+    const isSelf = Boolean(
+      (typeof isSelfCheckout !== "undefined" && isSelfCheckout) ||
+      (typeof window.isSelfCheckout !== "undefined" && window.isSelfCheckout) ||
+      (typeof storeData !== "undefined" && storeData && storeData.isSelfCheckout)
+    );
+    console.log("[openBarcodeScannerModal]", { target, isSelf });
+    const hideManualForSelfMember = target === "member" && isSelf;
+
     document.getElementById("barcode-scanner-title").textContent =
-      target === "product" ? "商品バーコード読み取り" : "POSバーコード読み取り";
+      target === "product" ? "商品バーコード読み取り" :
+      target === "member" ? "会員カード読み取り" : "POSバーコード読み取り";
+    document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
 
