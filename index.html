@@ -958,6 +958,21 @@ tr.prod-drag-over {
 </div>
 
 <!-- 販売履歴詳細モーダル -->
+<div id="auto-discount-toggle-modal" class="modal-overlay hidden" style="z-index: 2600;">
+  <div class="modal-content" style="max-width: 380px;">
+    <div class="modal-header">
+      <h3>自動割引の適用設定</h3>
+      <button type="button" onclick="closeModal('auto-discount-toggle-modal')">閉じる</button>
+    </div>
+    <p id="auto-discount-toggle-target-label" style="margin: 12px 0; font-weight: bold;"></p>
+    <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px;">
+      <button type="button" class="danger" onclick="setAutoDiscountDisabledState(true)">適用しない</button>
+      <button type="button" class="primary" onclick="setAutoDiscountDisabledState(false)">適用する</button>
+    </div>
+  </div>
+</div>
+
+<!-- 販売履歴詳細モーダル -->
 <div id="sale-detail-modal" class="modal-overlay hidden" style="z-index: 2500;">
   <div class="modal-content" style="max-width: 540px;">
     <div class="modal-header">
@@ -975,7 +990,6 @@ tr.prod-drag-over {
       <h2>払い戻し完了</h2>
     </div>
     <p id="refund-complete-summary" style="font-size: 18px; font-weight: bold; margin: 16px 0;"></p>
-    <p style="font-size: 14px; color: var(--dark-gray); margin-bottom: 16px;">払い戻し伝票を印刷しますか？</p>
     <div style="display: flex; flex-direction: column; gap: 10px;">
       <button type="button" class="primary" style="padding: 14px; font-size: 16px;" onclick="printCompletedRefundSlip()">払い戻し伝票を印刷する</button>
       <button type="button" style="padding: 12px;" onclick="closeRefundCompleteModal()">印刷せずに閉じる</button>
@@ -1091,7 +1105,7 @@ tr.prod-drag-over {
       </div>
       <table>
         <thead>
-          <tr><th>種別</th><th>対象条件</th><th>計算方式</th><th>割引内容</th><th>削除</th></tr>
+          <tr><th>有効</th><th>種別</th><th>対象条件</th><th>計算方式</th><th>割引内容</th><th>削除</th></tr>
         </thead>
         <tbody id="admin-auto-disc-list"></tbody>
       </table>
@@ -1666,6 +1680,8 @@ tr.prod-drag-over {
   let isChargeCompleteFlow = false;
   let activeMember = null;
   let lastCompletedSale = null;
+  let disabledAutoDiscountIds = new Set();
+  let editingAutoDiscountRuleId = null;
   let posOfflineQueueKey = "pos_offline_queue_default";
   let isSyncingOfflineQueue = false;
 
@@ -2108,6 +2124,7 @@ tr.prod-drag-over {
   window.clearCart = () => {
     console.log("[clearCart] before:", { cart, globalDiscount, loadedOrderDocIds });
     cart = [];
+    disabledAutoDiscountIds.clear();
     globalDiscount = null;
     loadedOrderDocIds = [];
     renderCart();
@@ -2147,6 +2164,7 @@ tr.prod-drag-over {
 
     let autoDiscountTotal = 0;
     const appliedAutoMessages = [];
+    const autoDiscountEntries = [];
     const calcDiscountFromBase = (baseAmount, rule) => {
       const safeBase = Math.max(0, Math.round(Number(baseAmount || 0)));
       const rawVal = Number(rule.discountAmount || 0);
@@ -2167,6 +2185,7 @@ tr.prod-drag-over {
     };
 
     (storeData.autoDiscounts || []).forEach(rule => {
+      if (rule.enabled === false) return;
       const kind = rule.kind || "product_qty";
       const calcMode = rule.calcMode || "per_set";
       const discType = rule.discountType || "yen";
@@ -2259,10 +2278,20 @@ tr.prod-drag-over {
       }
 
       if (disc > 0) {
+        const ruleId = String(rule.id || label);
+        const isDisabled = !isSelfCheckout && disabledAutoDiscountIds.has(ruleId);
         const cappedDisc = Math.min(Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal), disc);
-        if (cappedDisc > 0) {
+        const text = `自動割引(${label}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
+
+        autoDiscountEntries.push({
+          ruleId,
+          text,
+          disabled: isDisabled
+        });
+
+        if (!isDisabled && cappedDisc > 0) {
           autoDiscountTotal += cappedDisc;
-          appliedAutoMessages.push(`自動割引(${label}): -¥${cappedDisc.toLocaleString()}`);
+          appliedAutoMessages.push(text);
         }
       }
     });
@@ -2319,11 +2348,15 @@ tr.prod-drag-over {
       grandTotal,
       tax,
       taxBreakdown,
-      appliedAutoMessages
+      appliedAutoMessages,
+      autoDiscountEntries
     };
   }
 
   function renderCart() {
+    if (cart.length === 0) {
+      disabledAutoDiscountIds.clear();
+    }
     const list = document.getElementById("cart-list");
     list.innerHTML = "";
 
@@ -2355,7 +2388,20 @@ tr.prod-drag-over {
     });
 
     const totals = calculateTotals();
-    document.getElementById("auto-discount-info").innerHTML = totals.appliedAutoMessages.join("<br>");
+    const autoInfoEl = document.getElementById("auto-discount-info");
+    if (autoInfoEl) {
+      autoInfoEl.innerHTML = (totals.autoDiscountEntries || []).map(entry => {
+        const safeText = escapeHtml(entry.text);
+        const safeId = escapeHtml(entry.ruleId);
+        if (isSelfCheckout) {
+          return `<div>${safeText}</div>`;
+        }
+        const style = entry.disabled
+          ? "color: var(--red); text-decoration: line-through; cursor: pointer;"
+          : "color: var(--red); cursor: pointer;";
+        return `<div style="${style}" onclick="openAutoDiscountToggleModal('${safeId}', '${safeText}')">${safeText}</div>`;
+      }).join("");
+    }
     document.getElementById("subtotal-amount").textContent = `¥${totals.subtotal.toLocaleString()}`;
     document.getElementById("discount-amount").textContent = `-¥${totals.totalDiscount.toLocaleString()}`;
 
@@ -2368,6 +2414,27 @@ tr.prod-drag-over {
 
     document.getElementById("total-amount").textContent = `¥${totals.grandTotal.toLocaleString()}`;
   }
+
+  window.openAutoDiscountToggleModal = (ruleId, labelText) => {
+    if (isSelfCheckout) return;
+    editingAutoDiscountRuleId = ruleId;
+    const labelEl = document.getElementById("auto-discount-toggle-target-label");
+    if (labelEl) labelEl.textContent = labelText;
+    document.getElementById("auto-discount-toggle-modal")?.classList.remove("hidden");
+  };
+
+  window.setAutoDiscountDisabledState = (shouldDisable) => {
+    if (editingAutoDiscountRuleId) {
+      if (shouldDisable) {
+        disabledAutoDiscountIds.add(editingAutoDiscountRuleId);
+      } else {
+        disabledAutoDiscountIds.delete(editingAutoDiscountRuleId);
+      }
+    }
+    editingAutoDiscountRuleId = null;
+    closeModal("auto-discount-toggle-modal");
+    renderCart();
+  };
 
   // =========================================================================
   // 7. 割引・払い戻し・テストモード・テンキー処理
@@ -2492,6 +2559,7 @@ tr.prod-drag-over {
     }
 
     cart = [];
+    disabledAutoDiscountIds.clear();
     globalDiscount = null;
     const actionBtn = document.getElementById("main-action-btn");
     actionBtn.textContent = isRefundMode ? "選択した商品を払い戻し確定" : "お会計へ進む";
@@ -4543,6 +4611,7 @@ tr.prod-drag-over {
     storeData.products = [];
     storeData.autoDiscounts = [];
     cart = [];
+    disabledAutoDiscountIds.clear();
     await saveStoreData();
     renderAdminProducts();
     renderAdminInventory();
@@ -4901,8 +4970,15 @@ tr.prod-drag-over {
         conditionText = `${r.productName}（${r.minQty || 1}個以上）`;
       }
 
+      const isEnabled = r.enabled !== false;
       const tr = document.createElement("tr");
+      if (!isEnabled) tr.style.opacity = "0.55";
       tr.innerHTML = `
+        <td>
+          <button type="button" class="${isEnabled ? "primary" : ""}" style="padding:4px 8px; font-size:12px;" onclick="toggleAutoDiscountEnabled(${idx})">
+            ${isEnabled ? "ON" : "OFF"}
+          </button>
+        </td>
         <td>${escapeHtml(kindLabelMap[kind] || kind)}</td>
         <td>${escapeHtml(conditionText)}</td>
         <td>${escapeHtml(calcModeLabelMap[calcMode] || calcMode)}</td>
@@ -4981,6 +5057,7 @@ tr.prod-drag-over {
 
     const rule = {
       id: "auto_" + Date.now(),
+      enabled: true,
       kind,
       calcMode,
       discountType,
@@ -5036,6 +5113,15 @@ tr.prod-drag-over {
     storeData.autoDiscounts.splice(idx, 1);
     await saveStoreData();
     renderAdminDiscounts();
+  };
+
+  window.toggleAutoDiscountEnabled = async (idx) => {
+    const rule = storeData.autoDiscounts?.[idx];
+    if (!rule) return;
+    rule.enabled = rule.enabled === false ? true : false;
+    await saveStoreData();
+    renderAdminDiscounts();
+    renderCart();
   };
 
   function isPaymentAllowedInSelfCheckout(methodName) {
