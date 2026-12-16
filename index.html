@@ -402,6 +402,38 @@
   th, td { border: 1px solid var(--border); padding: 8px; text-align: left; font-size: 14px; }
   th { background: var(--gray); }
 
+  .prod-drag-handle {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 4px;
+  font-weight: bold;
+  background: var(--gray);
+  border: 1px solid var(--border);
+}
+
+.prod-drag-handle.is-armed {
+  cursor: grabbing;
+  background: var(--primary, #2563eb);
+  color: #fff;
+}
+
+tr.prod-dragging {
+  opacity: 0.55;
+  background: #eff6ff;
+}
+
+tr.prod-drag-over {
+  border-top: 2px solid var(--primary, #2563eb);
+}
+
   /* 店員呼び出しオーバーレイ（セルフレジ用） */
   #staff-call-overlay {
     position: fixed;
@@ -1001,9 +1033,16 @@
         <input type="number" id="prod-tax-custom" class="hidden" step="0.1" min="0" max="100" placeholder="税率(例: 5)">
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
       </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px;">
+        <select id="prod-filter-cat" onchange="renderAdminProducts()" style="width: auto; min-width: 140px;">
+          <option value="">すべてのカテゴリ</option>
+        </select>
+        <input type="text" id="prod-filter-query" placeholder="商品名・バーコードで検索" oninput="renderAdminProducts()" style="flex: 1; min-width: 180px;">
+        <button type="button" onclick="resetAdminProductFilter()">絞り込み解除</button>
+      </div>
       <table>
         <thead>
-          <tr><th>商品名</th><th>カテゴリ</th><th>価格</th><th>税率</th><th>在庫</th><th>操作</th></tr>
+          <tr><th style="width: 44px;">順序</th><th>商品名</th><th>カテゴリ</th><th>価格</th><th>税率</th><th>在庫</th><th>操作</th></tr>
         </thead>
         <tbody id="admin-product-list"></tbody>
       </table>
@@ -4167,27 +4206,202 @@
       }
     }
   }
-    function renderAdminProducts() {
+    let prodLongPressTimer = null;
+  let prodDraggingIdx = null;
+  let prodDragOverIdx = null;
+  let prodDragArmed = false;
+
+  function syncAdminProductFilterOptions() {
+    const filterSel = document.getElementById("prod-filter-cat");
+    if (!filterSel) return;
+    const prev = filterSel.value;
+    const categories = getAvailableCategories();
+    filterSel.innerHTML = '<option value="">すべてのカテゴリ</option>';
+    categories.forEach(cat => {
+      const opt = document.createElement("option");
+      opt.value = cat;
+      opt.textContent = cat;
+      filterSel.appendChild(opt);
+    });
+    if (prev && categories.includes(prev)) {
+      filterSel.value = prev;
+    }
+  }
+
+  window.resetAdminProductFilter = () => {
+    const catSel = document.getElementById("prod-filter-cat");
+    const qInput = document.getElementById("prod-filter-query");
+    if (catSel) catSel.value = "";
+    if (qInput) qInput.value = "";
+    renderAdminProducts();
+  };
+
+  function clearProdLongPressState() {
+    if (prodLongPressTimer) {
+      clearTimeout(prodLongPressTimer);
+      prodLongPressTimer = null;
+    }
+    prodDragArmed = false;
+    document.querySelectorAll(".prod-drag-handle.is-armed").forEach(el => el.classList.remove("is-armed"));
+    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
+  }
+
+  function attachLongPressDragToRow(tr, realIdx, canReorder) {
+    const handle = tr.querySelector(".prod-drag-handle");
+    if (!handle) return;
+
+    handle.addEventListener("pointerdown", (e) => {
+      if (!canReorder) {
+        alert("並び順を変更するには、カテゴリ・検索の絞り込みを解除してください。");
+        return;
+      }
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+
+      clearProdLongPressState();
+      prodDraggingIdx = realIdx;
+
+      prodLongPressTimer = setTimeout(() => {
+        prodDragArmed = true;
+        handle.classList.add("is-armed");
+        tr.classList.add("prod-dragging");
+      }, 250);
+    });
+
+    const cancelBeforeArm = () => {
+      if (!prodDragArmed && prodLongPressTimer) {
+        clearTimeout(prodLongPressTimer);
+        prodLongPressTimer = null;
+        prodDraggingIdx = null;
+      }
+    };
+
+    handle.addEventListener("pointerup", cancelBeforeArm);
+    handle.addEventListener("pointercancel", cancelBeforeArm);
+  }
+
+  document.addEventListener("pointermove", (e) => {
+    if (!prodDragArmed || prodDraggingIdx === null) return;
+    const tbody = document.getElementById("admin-product-list");
+    if (!tbody) return;
+
+    const targetEl = document.elementFromPoint(e.clientX, e.clientY);
+    const overTr = targetEl?.closest("tr[data-prod-idx]");
+    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
+
+    if (overTr && tbody.contains(overTr)) {
+      const overIdx = Number(overTr.dataset.prodIdx);
+      if (Number.isFinite(overIdx) && overIdx !== prodDraggingIdx) {
+        overTr.classList.add("prod-drag-over");
+        prodDragOverIdx = overIdx;
+      } else {
+        prodDragOverIdx = null;
+      }
+    }
+  });
+
+  async function finishProdLongPressDrag() {
+    if (prodLongPressTimer) {
+      clearTimeout(prodLongPressTimer);
+      prodLongPressTimer = null;
+    }
+
+    const fromIdx = prodDraggingIdx;
+    const toIdx = prodDragOverIdx;
+    const wasArmed = prodDragArmed;
+
+    prodDraggingIdx = null;
+    prodDragOverIdx = null;
+    prodDragArmed = false;
+
+    document.querySelectorAll(".prod-drag-handle.is-armed").forEach(el => el.classList.remove("is-armed"));
+    document.querySelectorAll("tr.prod-dragging").forEach(el => el.classList.remove("prod-dragging"));
+    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
+
+    if (!wasArmed || fromIdx === null || toIdx === null || fromIdx === toIdx) return;
+
+    const list = storeData.products || [];
+    if (fromIdx < 0 || fromIdx >= list.length || toIdx < 0 || toIdx >= list.length) return;
+
+    const selectedCat = (document.getElementById("prod-filter-cat")?.value || "").trim();
+    const [moved] = list.splice(fromIdx, 1);
+
+    if (selectedCat) {
+      const targetItem = list[toIdx];
+      let insertAt = list.length;
+      if (targetItem) {
+        const baseIdx = list.indexOf(targetItem);
+        insertAt = fromIdx < toIdx ? baseIdx + 1 : baseIdx;
+      }
+      list.splice(Math.max(0, Math.min(list.length, insertAt)), 0, moved);
+    } else {
+      list.splice(toIdx, 0, moved);
+    }
+
+    renderAdminProducts();
+    await saveStoreData();
+  }
+
+  document.addEventListener("pointerup", () => {
+    void finishProdLongPressDrag();
+  });
+  document.addEventListener("pointercancel", () => {
+    void finishProdLongPressDrag();
+  });
+
+  function renderAdminProducts() {
+    syncAdminProductFilterOptions();
     const tbody = document.getElementById("admin-product-list");
     tbody.innerHTML = "";
-    storeData.products.forEach((p, idx) => {
+
+    const selectedCat = (document.getElementById("prod-filter-cat")?.value || "").trim();
+    const keyword = (document.getElementById("prod-filter-query")?.value || "").trim().toLowerCase();
+    const canReorder = !keyword;
+
+    const indexedProducts = (storeData.products || []).map((p, idx) => ({ p, idx }));
+    const filtered = indexedProducts.filter(({ p }) => {
+      const catMatch = !selectedCat || String(p.category || "").trim() === selectedCat;
+      const nameHit = String(p.name || "").toLowerCase().includes(keyword);
+      const barcodeHit = String(p.barcode || "").toLowerCase().includes(keyword);
+      const queryMatch = !keyword || nameHit || barcodeHit;
+      return catMatch && queryMatch;
+    });
+
+    filtered.forEach(({ p, idx }) => {
       const rate = normalizeTaxRate(p.taxRate);
       const tr = document.createElement("tr");
+      tr.dataset.prodIdx = String(idx);
       tr.innerHTML = `
+        <td><span class="prod-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span></td>
         <td>${escapeHtml(p.name)}</td>
         <td>${escapeHtml(p.category || "")}</td>
         <td>¥${Number(p.price || 0).toLocaleString()}</td>
         <td>${rate}%</td>
         <td>${p.stock}</td>
         <td>
-          <button type="button" style="padding:4px 8px; font-size:12px;" onclick="editProduct(${idx})">編集</button>
-          <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteProduct(${idx})">削除</button>
+          <button type="button" style="padding:4px 8px; font-size:12px;" onclick="editProductById('${p.id}')">編集</button>
+          <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteProductById('${p.id}')">削除</button>
         </td>
       `;
+      attachLongPressDragToRow(tr, idx, canReorder);
       tbody.appendChild(tr);
     });
     renderCategorySelectOptions();
   }
+  window.renderAdminProducts = renderAdminProducts;
+
+  window.editProductById = (prodId) => {
+    const idx = (storeData.products || []).findIndex(p => p.id === prodId);
+    if (idx >= 0 && typeof window.editProduct === "function") {
+      window.editProduct(idx);
+    }
+  };
+
+  window.deleteProductById = async (prodId) => {
+    const idx = (storeData.products || []).findIndex(p => p.id === prodId);
+    if (idx >= 0 && typeof window.deleteProduct === "function") {
+      await window.deleteProduct(idx);
+    }
+  };
 
   window.saveProduct = async () => {
     const id = document.getElementById("edit-prod-id").value;
