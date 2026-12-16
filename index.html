@@ -642,11 +642,10 @@
       <span class="header-sub-badge hidden" id="current-cashier-badge">担当: 未設定</span>
     </div>
     <div class="header-controls" id="staff-header-controls">
+      <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
       <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード</button>
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
-      <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
       <button type="button" onclick="openAdminModal()">メニュー</button>
-      <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
     </div>
     <!-- セルフレジ時のヘッダーボタン -->
     <div class="header-controls hidden" id="self-header-controls">
@@ -981,7 +980,13 @@
         <input type="hidden" id="edit-prod-id">
         <input type="text" id="prod-name" placeholder="商品名">
         <input type="number" id="prod-price" placeholder="価格(税込)">
-        <input type="text" id="prod-cat" placeholder="カテゴリ(例: 飲料)">
+        <div style="display: flex; flex-direction: column; gap: 4px;">
+          <select id="prod-cat-select" onchange="handleProdCategorySelectChange()">
+            <option value="">カテゴリを選択</option>
+            <option value="__new__">+ 新規カテゴリを追加</option>
+          </select>
+          <input type="text" id="prod-cat-new" class="hidden" placeholder="新規カテゴリ名(例: 飲料)">
+        </div>
         <input type="number" id="prod-stock" placeholder="在庫数">
         <div style="display: flex; gap: 4px; align-items: center;">
           <input type="text" id="prod-barcode" placeholder="バーコード番号">
@@ -1018,16 +1023,36 @@
       </div>
       <div id="admin-preset-list" style="margin-bottom: 20px;"></div>
 
-      <h3>2. 自動割引ルール（特定の商品をN個買うと自動割引）</h3>
+      <h3>2. 自動割引ルール</h3>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0;">
+        <select id="auto-disc-kind" onchange="syncAutoDiscountFormUI()">
+          <option value="product_qty">商品個数条件</option>
+          <option value="combo">コラボ割引（2商品同時）</option>
+          <option value="category_qty">カテゴリ個数条件</option>
+          <option value="subtotal">小計金額条件</option>
+        </select>
         <select id="auto-disc-prod"></select>
+        <select id="auto-disc-combo-prod" class="hidden"></select>
+        <select id="auto-disc-cat" class="hidden">
+          <option value="">カテゴリを選択</option>
+        </select>
         <input type="number" id="auto-disc-qty" placeholder="必要個数(例: 3)">
-        <input type="number" id="auto-disc-val" placeholder="割引額(円)">
+        <input type="number" id="auto-disc-min-subtotal" class="hidden" placeholder="最低小計(円 例: 2000)">
+        <select id="auto-disc-calc-mode">
+          <option value="per_set">条件達成セット数ごと</option>
+          <option value="per_item">対象個数ごと</option>
+          <option value="flat_total">合計額から</option>
+        </select>
+        <select id="auto-disc-val-type" style="width: 90px;" onchange="syncAutoDiscountFormUI()">
+          <option value="yen">円</option>
+          <option value="percent">%</option>
+        </select>
+        <input type="number" id="auto-disc-val" placeholder="割引額/率" step="any">
         <button type="button" class="primary" onclick="addAutoDiscount()">ルール追加</button>
       </div>
       <table>
         <thead>
-          <tr><th>対象商品</th><th>条件個数</th><th>自動割引額</th><th>削除</th></tr>
+          <tr><th>種別</th><th>対象条件</th><th>計算方式</th><th>割引内容</th><th>削除</th></tr>
         </thead>
         <tbody id="admin-auto-disc-list"></tbody>
       </table>
@@ -1181,6 +1206,7 @@
         <button type="button" id="sound-checkout-toggle-btn" onclick="toggleIndividualSound('checkoutDone')">会計完了音: ON</button>
         <button type="button" id="sound-staffcall-toggle-btn" onclick="toggleIndividualSound('staffCall')">店員呼出音: ON</button>
         <button type="button" id="sound-barcode-toggle-btn" onclick="toggleIndividualSound('barcodeScan')">読取音: ON</button>
+        <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
         <button type="button" id="admin-self-checkout-btn" onclick="enableSelfCheckoutFromAdmin()">セルフレジ</button>
         <button type="button" class="danger" id="admin-refund-mode-btn" onclick="toggleRefundMode()">払い戻し: OFF</button>
         <button type="button" id="admin-test-mode-btn" onclick="toggleTestMode()">テストモード: OFF</button>
@@ -1780,6 +1806,11 @@
 
   window.handleLogout = async () => {
     if (!confirm("ログアウトしますか？")) return;
+    if (typeof closeModal === "function") {
+      closeModal("admin-modal");
+    } else {
+      document.getElementById("admin-modal")?.classList.add("hidden");
+    }
     await signOut(auth);
   };
 
@@ -2076,15 +2107,123 @@
 
     let autoDiscountTotal = 0;
     const appliedAutoMessages = [];
-    storeData.autoDiscounts.forEach(rule => {
-      const targetItem = cart.find(c => c.productId === rule.productId);
+    const calcDiscountFromBase = (baseAmount, rule) => {
+      const safeBase = Math.max(0, Math.round(Number(baseAmount || 0)));
+      const rawVal = Number(rule.discountAmount || 0);
+      if (safeBase <= 0 || !Number.isFinite(rawVal) || rawVal <= 0) return 0;
+      if ((rule.discountType || "yen") === "percent") {
+        const pct = Math.min(100, rawVal);
+        return Math.floor((safeBase * pct) / 100);
+      }
+      return Math.round(rawVal);
+    };
+
+    const getLineNetAmount = (cartItem) => {
+      const detail = lineDetails.find(d => d.item === cartItem);
+      if (detail) return detail.netAfterItemDisc;
+      const unitPrice = Math.round(Number(cartItem.price || 0));
+      const qty = Math.max(0, Math.floor(Number(cartItem.qty || 0)));
+      return unitPrice * qty;
+    };
+
+    (storeData.autoDiscounts || []).forEach(rule => {
+      const kind = rule.kind || "product_qty";
+      const calcMode = rule.calcMode || "per_set";
+      const discType = rule.discountType || "yen";
+      const rawVal = Number(rule.discountAmount || 0);
       const minQty = Math.max(1, Math.floor(Number(rule.minQty || 1)));
-      const discAmt = Math.round(Number(rule.discountAmount || 0));
-      if (targetItem && targetItem.qty >= minQty) {
-        const sets = Math.floor(targetItem.qty / minQty);
-        const disc = sets * discAmt;
-        autoDiscountTotal += disc;
-        appliedAutoMessages.push(`自動割引(${rule.productName} ${minQty}個毎): -¥${disc.toLocaleString()}`);
+      if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+
+      let disc = 0;
+      let label = "";
+
+      if (kind === "product_qty") {
+        const targetItem = cart.find(c => c.productId === rule.productId);
+        const qty = targetItem ? Math.max(0, Math.floor(Number(targetItem.qty || 0))) : 0;
+        if (qty >= minQty) {
+          const sets = Math.floor(qty / minQty);
+          const itemNet = getLineNetAmount(targetItem);
+          const unitNet = qty > 0 ? Math.floor(itemNet / qty) : 0;
+          if (discType === "percent") {
+            const targetBase = calcMode === "per_item"
+              ? itemNet
+              : calcMode === "flat_total"
+                ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
+                : Math.min(itemNet, sets * minQty * unitNet);
+            disc = calcDiscountFromBase(targetBase, rule);
+          } else {
+            const discAmt = Math.round(rawVal);
+            if (calcMode === "per_item") disc = qty * discAmt;
+            else if (calcMode === "flat_total") disc = discAmt;
+            else disc = sets * discAmt;
+          }
+          label = `${rule.productName} ${minQty}個以上`;
+        }
+      } else if (kind === "combo") {
+        const itemA = cart.find(c => c.productId === rule.productId);
+        const itemB = cart.find(c => c.productId === rule.comboProductId);
+        const qtyA = itemA ? Math.max(0, Math.floor(Number(itemA.qty || 0))) : 0;
+        const qtyB = itemB ? Math.max(0, Math.floor(Number(itemB.qty || 0))) : 0;
+        const pairs = Math.min(qtyA, qtyB);
+        if (pairs >= minQty) {
+          const sets = Math.floor(pairs / minQty);
+          const unitA = qtyA > 0 ? Math.floor(getLineNetAmount(itemA) / qtyA) : 0;
+          const unitB = qtyB > 0 ? Math.floor(getLineNetAmount(itemB) / qtyB) : 0;
+          if (discType === "percent") {
+            const pairCount = calcMode === "per_item" ? pairs : sets * minQty;
+            const targetBase = calcMode === "flat_total"
+              ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
+              : pairCount * (unitA + unitB);
+            disc = calcDiscountFromBase(targetBase, rule);
+          } else {
+            const discAmt = Math.round(rawVal);
+            if (calcMode === "per_item") disc = pairs * discAmt;
+            else if (calcMode === "flat_total") disc = discAmt;
+            else disc = sets * discAmt;
+          }
+          label = `コラボ(${rule.productName}＋${rule.comboProductName})`;
+        }
+      } else if (kind === "category_qty") {
+        const matchedItems = cart.filter(c => {
+          const prod = storeData.products.find(p => p.id === c.productId);
+          return String(prod?.category || c.category || "").trim() === String(rule.category || "").trim();
+        });
+        const catQty = matchedItems.reduce((sum, c) => sum + Math.max(0, Math.floor(Number(c.qty || 0))), 0);
+        if (catQty >= minQty) {
+          const sets = Math.floor(catQty / minQty);
+          const catNet = matchedItems.reduce((sum, c) => sum + getLineNetAmount(c), 0);
+          if (discType === "percent") {
+            const targetBase = calcMode === "per_item"
+              ? catNet
+              : calcMode === "flat_total"
+                ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
+                : Math.floor((catNet * Math.min(catQty, sets * minQty)) / catQty);
+            disc = calcDiscountFromBase(targetBase, rule);
+          } else {
+            const discAmt = Math.round(rawVal);
+            if (calcMode === "per_item") disc = catQty * discAmt;
+            else if (calcMode === "flat_total") disc = discAmt;
+            else disc = sets * discAmt;
+          }
+          label = `カテゴリ[${rule.category}] ${minQty}個以上`;
+        }
+      } else if (kind === "subtotal") {
+        const minSub = Math.max(0, Math.round(Number(rule.minSubtotal || 0)));
+        if (subtotal >= minSub) {
+          const base = discType === "percent"
+            ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
+            : rawVal;
+          disc = discType === "percent" ? calcDiscountFromBase(base, rule) : Math.round(rawVal);
+          label = `小計¥${minSub.toLocaleString()}以上`;
+        }
+      }
+
+      if (disc > 0) {
+        const cappedDisc = Math.min(Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal), disc);
+        if (cappedDisc > 0) {
+          autoDiscountTotal += cappedDisc;
+          appliedAutoMessages.push(`自動割引(${label}): -¥${cappedDisc.toLocaleString()}`);
+        }
       }
     });
 
@@ -3951,7 +4090,84 @@
     }
   }
 
-  function renderAdminProducts() {
+  function getAvailableCategories() {
+    const set = new Set(["一般"]);
+    if (Array.isArray(storeData.categories)) {
+      storeData.categories.forEach(c => {
+        const name = typeof c === "string" ? c : c?.name;
+        if (name && String(name).trim()) set.add(String(name).trim());
+      });
+    }
+    if (Array.isArray(storeData.products)) {
+      storeData.products.forEach(p => {
+        if (p?.category && String(p.category).trim()) set.add(String(p.category).trim());
+      });
+    }
+    return Array.from(set);
+  }
+
+  window.handleProdCategorySelectChange = () => {
+    const sel = document.getElementById("prod-cat-select");
+    const newInput = document.getElementById("prod-cat-new");
+    if (!sel || !newInput) return;
+    const isNew = sel.value === "__new__";
+    newInput.classList.toggle("hidden", !isNew);
+    if (isNew) {
+      newInput.focus();
+    } else {
+      newInput.value = "";
+    }
+  };
+
+  function renderCategorySelectOptions(selectedCategory = "") {
+    const categories = getAvailableCategories();
+    const prodCatSel = document.getElementById("prod-cat-select");
+    const prodCatNew = document.getElementById("prod-cat-new");
+
+    if (prodCatSel) {
+      const prevVal = selectedCategory || prodCatSel.value;
+      prodCatSel.innerHTML = "";
+      categories.forEach(cat => {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = cat;
+        prodCatSel.appendChild(opt);
+      });
+      const newOpt = document.createElement("option");
+      newOpt.value = "__new__";
+      newOpt.textContent = "+ 新規カテゴリを追加";
+      prodCatSel.appendChild(newOpt);
+
+      if (prevVal && categories.includes(prevVal)) {
+        prodCatSel.value = prevVal;
+        prodCatNew?.classList.add("hidden");
+        if (prodCatNew) prodCatNew.value = "";
+      } else if (prevVal === "__new__") {
+        prodCatSel.value = "__new__";
+        prodCatNew?.classList.remove("hidden");
+      } else {
+        prodCatSel.value = categories.includes("一般") ? "一般" : (categories[0] || "__new__");
+        prodCatNew?.classList.add("hidden");
+        if (prodCatNew) prodCatNew.value = "";
+      }
+    }
+
+    const autoCatSel = document.getElementById("auto-disc-cat");
+    if (autoCatSel) {
+      const prevAutoCat = autoCatSel.value;
+      autoCatSel.innerHTML = '<option value="">カテゴリを選択</option>';
+      categories.forEach(cat => {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = cat;
+        autoCatSel.appendChild(opt);
+      });
+      if (prevAutoCat && categories.includes(prevAutoCat)) {
+        autoCatSel.value = prevAutoCat;
+      }
+    }
+  }
+    function renderAdminProducts() {
     const tbody = document.getElementById("admin-product-list");
     tbody.innerHTML = "";
     storeData.products.forEach((p, idx) => {
@@ -3970,18 +4186,29 @@
       `;
       tbody.appendChild(tr);
     });
+    renderCategorySelectOptions();
   }
 
   window.saveProduct = async () => {
     const id = document.getElementById("edit-prod-id").value;
     const name = document.getElementById("prod-name").value.trim();
     const price = Math.round(Number(document.getElementById("prod-price").value));
-    const category = document.getElementById("prod-cat").value.trim() || "一般";
+    const catSelVal = document.getElementById("prod-cat-select")?.value || "一般";
+    const catNewVal = (document.getElementById("prod-cat-new")?.value || "").trim();
+    const category = catSelVal === "__new__" ? catNewVal : (catSelVal.trim() || "一般");
     const stock = Math.floor(Number(document.getElementById("prod-stock").value));
     const taxRate = getSelectedProductTaxRate();
 
+    if (catSelVal === "__new__" && !catNewVal) {
+      return alert("新規カテゴリ名を入力してください");
+    }
     if (!name || !Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || taxRate === null || taxRate > 100) {
       return alert("商品名・価格・在庫数・消費税率（0〜100%）を正しく入力してください");
+    }
+
+    if (!Array.isArray(storeData.categories)) storeData.categories = [];
+    if (!storeData.categories.includes(category)) {
+      storeData.categories.push(category);
     }
 
     const barcode = (document.getElementById("prod-barcode")?.value || "").trim();
@@ -3998,7 +4225,11 @@
     document.getElementById("edit-prod-id").value = "";
     document.getElementById("prod-name").value = "";
     document.getElementById("prod-price").value = "";
-    document.getElementById("prod-cat").value = "";
+    if (document.getElementById("prod-cat-select")) document.getElementById("prod-cat-select").value = "一般";
+    if (document.getElementById("prod-cat-new")) {
+      document.getElementById("prod-cat-new").value = "";
+      document.getElementById("prod-cat-new").classList.add("hidden");
+    }
     document.getElementById("prod-stock").value = "";
     if (document.getElementById("prod-barcode")) document.getElementById("prod-barcode").value = "";
     setProductTaxFormValue(10);
@@ -4013,7 +4244,7 @@
     document.getElementById("edit-prod-id").value = p.id;
     document.getElementById("prod-name").value = p.name;
     document.getElementById("prod-price").value = p.price;
-    document.getElementById("prod-cat").value = p.category;
+    renderCategorySelectOptions(p.category || "一般");
     document.getElementById("prod-stock").value = p.stock;
     if (document.getElementById("prod-barcode")) document.getElementById("prod-barcode").value = p.barcode || "";
     setProductTaxFormValue(p.taxRate);
@@ -4410,26 +4641,69 @@
     });
 
     const sel = document.getElementById("auto-disc-prod");
+    const comboSel = document.getElementById("auto-disc-combo-prod");
     sel.innerHTML = "";
+    if (comboSel) comboSel.innerHTML = "";
     storeData.products.forEach(p => {
       const opt = document.createElement("option");
       opt.value = p.id;
       opt.textContent = p.name;
       sel.appendChild(opt);
+
+      if (comboSel) {
+        const comboOpt = document.createElement("option");
+        comboOpt.value = p.id;
+        comboOpt.textContent = p.name;
+        comboSel.appendChild(comboOpt);
+      }
     });
+
+    const kindLabelMap = {
+      product_qty: "商品個数条件",
+      combo: "コラボ割引",
+      category_qty: "カテゴリ個数条件",
+      subtotal: "小計金額条件"
+    };
+    const calcModeLabelMap = {
+      per_set: "セット数ごと",
+      per_item: "対象個数ごと",
+      flat_total: "合計額から固定"
+    };
 
     const tbody = document.getElementById("admin-auto-disc-list");
     tbody.innerHTML = "";
-    storeData.autoDiscounts.forEach((r, idx) => {
+    (storeData.autoDiscounts || []).forEach((r, idx) => {
+      const kind = r.kind || "product_qty";
+      const calcMode = r.calcMode || "per_set";
+      let conditionText = `${r.minQty || 1}個以上`;
+      if (kind === "combo") {
+        conditionText = `${r.productName || ""} ＋ ${r.comboProductName || ""}（${r.minQty || 1}組以上）`;
+      } else if (kind === "category_qty") {
+        conditionText = `[${r.category || ""}] ${r.minQty || 1}個以上`;
+      } else if (kind === "subtotal") {
+        conditionText = `小計 ¥${Math.round(Number(r.minSubtotal || 0)).toLocaleString()}以上`;
+      } else if (r.productName) {
+        conditionText = `${r.productName}（${r.minQty || 1}個以上）`;
+      }
+
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td>${escapeHtml(r.productName)}</td>
-        <td>${r.minQty}個以上</td>
-        <td>${r.discountAmount}円引き</td>
+        <td>${escapeHtml(kindLabelMap[kind] || kind)}</td>
+        <td>${escapeHtml(conditionText)}</td>
+        <td>${escapeHtml(calcModeLabelMap[calcMode] || calcMode)}</td>
+        <td>${
+          (r.discountType || "yen") === "percent"
+            ? `${Number(r.discountAmount || 0)}%OFF`
+            : `${Math.round(Number(r.discountAmount || 0)).toLocaleString()}円引き`
+        }</td>
         <td><button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteAutoDiscount(${idx})">削除</button></td>
       `;
       tbody.appendChild(tr);
     });
+
+    if (typeof window.syncAutoDiscountFormUI === "function") {
+      window.syncAutoDiscountFormUI();
+    }
   }
 
   window.addPresetDiscount = async () => {
@@ -4450,22 +4724,95 @@
     renderAdminDiscounts();
   };
 
-  window.addAutoDiscount = async () => {
-    const prodId = document.getElementById("auto-disc-prod").value;
-    const minQty = Number(document.getElementById("auto-disc-qty").value);
-    const discountAmount = Number(document.getElementById("auto-disc-val").value);
-    const prod = storeData.products.find(p => p.id === prodId);
-    if (!prod || minQty < 2 || discountAmount <= 0) return alert("対象商品・2個以上の条件・割引額を入力してください");
+  window.syncAutoDiscountFormUI = () => {
+    const kind = document.getElementById("auto-disc-kind")?.value || "product_qty";
+    const valType = document.getElementById("auto-disc-val-type")?.value || "yen";
+    const valInput = document.getElementById("auto-disc-val");
+    const comboSelect = document.getElementById("auto-disc-combo-prod");
+    const catInput = document.getElementById("auto-disc-cat");
+    const qtyInput = document.getElementById("auto-disc-qty");
+    const subInput = document.getElementById("auto-disc-min-subtotal");
+    const prodSelect = document.getElementById("auto-disc-prod");
 
-    storeData.autoDiscounts.push({
+    if (comboSelect && prodSelect && comboSelect.options.length === 0) {
+      comboSelect.innerHTML = prodSelect.innerHTML;
+    }
+
+    if (valInput) {
+      valInput.placeholder = valType === "percent" ? "割引率(例: 10)" : "割引額(円)";
+      valInput.max = valType === "percent" ? "100" : "";
+    }
+
+    prodSelect?.classList.toggle("hidden", kind === "category_qty" || kind === "subtotal");
+    comboSelect?.classList.toggle("hidden", kind !== "combo");
+    catInput?.classList.toggle("hidden", kind !== "category_qty");
+    qtyInput?.classList.toggle("hidden", kind === "subtotal");
+    subInput?.classList.toggle("hidden", kind !== "subtotal");
+  };
+
+  window.addAutoDiscount = async () => {
+    const kind = document.getElementById("auto-disc-kind")?.value || "product_qty";
+    const calcMode = document.getElementById("auto-disc-calc-mode")?.value || "per_set";
+    const discountType = document.getElementById("auto-disc-val-type")?.value === "percent" ? "percent" : "yen";
+    const rawVal = Number(document.getElementById("auto-disc-val").value);
+    const discountAmount = discountType === "percent" ? rawVal : Math.round(rawVal);
+
+    if (!Number.isFinite(discountAmount) || discountAmount <= 0) {
+      return alert(discountType === "percent" ? "割引率を入力してください" : "割引額を入力してください");
+    }
+    if (discountType === "percent" && discountAmount > 100) {
+      return alert("割引率は100%以下で入力してください");
+    }
+
+    const rule = {
       id: "auto_" + Date.now(),
-      productId: prod.id,
-      productName: prod.name,
-      minQty,
+      kind,
+      calcMode,
+      discountType,
       discountAmount
-    });
+    };
+
+    if (kind === "product_qty") {
+      const prodId = document.getElementById("auto-disc-prod").value;
+      const minQty = Math.max(1, Math.floor(Number(document.getElementById("auto-disc-qty").value)));
+      const prod = storeData.products.find(p => p.id === prodId);
+      if (!prod || minQty < 1) return alert("対象商品と必要個数を入力してください");
+      rule.productId = prod.id;
+      rule.productName = prod.name;
+      rule.minQty = minQty;
+    } else if (kind === "combo") {
+      const prodAId = document.getElementById("auto-disc-prod").value;
+      const prodBId = document.getElementById("auto-disc-combo-prod").value;
+      const minQty = Math.max(1, Math.floor(Number(document.getElementById("auto-disc-qty").value || 1)));
+      const prodA = storeData.products.find(p => p.id === prodAId);
+      const prodB = storeData.products.find(p => p.id === prodBId);
+      if (!prodA || !prodB || prodA.id === prodB.id) {
+        return alert("異なる2つのコラボ対象商品を選択してください");
+      }
+      rule.productId = prodA.id;
+      rule.productName = prodA.name;
+      rule.comboProductId = prodB.id;
+      rule.comboProductName = prodB.name;
+      rule.minQty = minQty;
+    } else if (kind === "category_qty") {
+      const category = (document.getElementById("auto-disc-cat").value || "").trim();
+      const minQty = Math.max(1, Math.floor(Number(document.getElementById("auto-disc-qty").value)));
+      if (!category || minQty < 1) return alert("カテゴリ名と必要個数を入力してください");
+      rule.category = category;
+      rule.minQty = minQty;
+    } else if (kind === "subtotal") {
+      const minSubtotal = Math.max(1, Math.round(Number(document.getElementById("auto-disc-min-subtotal").value)));
+      if (!Number.isFinite(minSubtotal) || minSubtotal <= 0) {
+        return alert("最低小計金額を入力してください");
+      }
+      rule.minSubtotal = minSubtotal;
+    }
+
+    storeData.autoDiscounts.push(rule);
     document.getElementById("auto-disc-qty").value = "";
     document.getElementById("auto-disc-val").value = "";
+    if (document.getElementById("auto-disc-cat")) document.getElementById("auto-disc-cat").value = "";
+    if (document.getElementById("auto-disc-min-subtotal")) document.getElementById("auto-disc-min-subtotal").value = "";
     await saveStoreData();
     renderAdminDiscounts();
   };
@@ -4781,12 +5128,96 @@
     }
   };
 
-  window.exportSalesToExcel = () => {
+  function calcAgeFromBirthDate(birthDateVal) {
+    if (!birthDateVal) return null;
+    const b = new Date(birthDateVal);
+    if (Number.isNaN(b.getTime())) return null;
+    const now = new Date();
+    let age = now.getFullYear() - b.getFullYear();
+    const mDiff = now.getMonth() - b.getMonth();
+    if (mDiff < 0 || (mDiff === 0 && now.getDate() < b.getDate())) age -= 1;
+    return age >= 0 && age <= 130 ? age : null;
+  }
+
+  function formatAgeGroup(age) {
+    if (age === null || age === undefined || !Number.isFinite(Number(age)) || Number(age) < 0) {
+      return "不明";
+    }
+    const n = Math.floor(Number(age));
+    if (n < 10) return "10歳未満";
+    if (n >= 70) return "70代以上";
+    const decade = Math.floor(n / 10) * 10;
+    return `${decade}代`;
+  }
+
+  function formatGenderLabel(rawGender) {
+    const g = String(rawGender || "").trim();
+    if (!g) return "不明";
+    if (g === "male" || g === "man" || g === "男" || g === "男性") return "男性";
+    if (g === "female" || g === "woman" || g === "女" || g === "女性") return "女性";
+    return g;
+  }
+
+  async function fetchMembersLookupMap() {
+    const mapByDocId = new Map();
+    const mapByCode = new Map();
+    if (!storeId || typeof getDocs !== "function" || typeof collection !== "function") {
+      return { mapByDocId, mapByCode };
+    }
+    try {
+      const snap = await getDocs(collection(db, "stores", storeId, "members"));
+      snap.forEach((docSnap) => {
+        const d = docSnap.data() || {};
+        const age = Number.isFinite(Number(d.age)) && d.age !== ""
+          ? Math.floor(Number(d.age))
+          : calcAgeFromBirthDate(d.birthDate || d.birthday);
+        const info = {
+          memberId: docSnap.id,
+          memberCode: String(d.memberCode || d.code || d.cardId || docSnap.id).trim(),
+          gender: formatGenderLabel(d.gender || d.sex),
+          age,
+          ageGroup: formatAgeGroup(age)
+        };
+        mapByDocId.set(docSnap.id, info);
+        if (info.memberCode) {
+          mapByCode.set(info.memberCode.toUpperCase(), info);
+        }
+      });
+    } catch (err) {
+      console.error("[exportSalesToExcel] members fetch error:", err);
+    }
+    return { mapByDocId, mapByCode };
+  }
+
+  function resolveSaleMemberInfo(sale, lookupMaps) {
+    const { mapByDocId, mapByCode } = lookupMaps;
+    const mObj = sale.member && typeof sale.member === "object" ? sale.member : null;
+    const docId = sale.memberId || mObj?.id || "";
+    const codeRaw = sale.memberCode || mObj?.memberCode || mObj?.code || "";
+    const matched = (docId && mapByDocId.get(docId)) || (codeRaw && mapByCode.get(String(codeRaw).trim().toUpperCase()));
+
+    const ageVal = matched?.age ?? (
+      Number.isFinite(Number(sale.memberAge ?? mObj?.age)) && (sale.memberAge ?? mObj?.age) !== ""
+        ? Math.floor(Number(sale.memberAge ?? mObj?.age))
+        : null
+    );
+
+    return {
+      memberCode: matched?.memberCode || String(codeRaw || "").trim() || (sale.memberId ? "会員あり" : "非会員/不明"),
+      gender: matched?.gender || formatGenderLabel(sale.memberGender ?? mObj?.gender),
+      age: ageVal,
+      ageGroup: matched?.ageGroup || formatAgeGroup(ageVal)
+    };
+  }
+
+  window.exportSalesToExcel = async () => {
     const targetRows = filteredSales.length > 0 || document.getElementById("sales-filter-start").value || document.getElementById("sales-filter-end").value
       ? filteredSales
       : loadedSales;
 
     if (targetRows.length === 0) return alert("出力する売上データがありません");
+
+    const lookupMaps = await fetchMembersLookupMap();
 
     const allRatesSet = new Set([0, 8, 10]);
     targetRows.forEach(s => {
@@ -4798,8 +5229,13 @@
     const salesSheetData = targetRows.map(s => {
       const rateMap = calcSaleTaxByRate(s);
       const sign = s.refunded ? -1 : 1;
+      const memberInfo = resolveSaleMemberInfo(s, lookupMaps);
       const row = {
         "日時": new Date(s.createdAt).toLocaleString("ja-JP"),
+        "会員番号": memberInfo.memberCode,
+        "性別": memberInfo.gender,
+        "年齢": memberInfo.age !== null ? memberInfo.age : "",
+        "年齢層": memberInfo.ageGroup,
         "担当者": storeData.staffTrackingEnabled ? (s.cashier || "未設定") : "記録OFF",
         "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
         "小計": Math.round(Number(s.subtotal || 0)),
@@ -4830,6 +5266,7 @@
     });
 
     const hourlyMap = new Map();
+    const demoProductMap = new Map();
     const rateSummaryMap = new Map();
     sortedRates.forEach(r => rateSummaryMap.set(r, { rate: r, validTaxable: 0, validTax: 0 }));
 
@@ -4863,8 +5300,12 @@
       const hour = d.getHours();
       const timeSlot = `${String(hour).padStart(2, "0")}:00〜${String(hour).padStart(2, "0")}:59`;
 
+      const memberInfo = resolveSaleMemberInfo(s, lookupMaps);
       (s.items || []).forEach(item => {
         const rate = normalizeTaxRate(item.taxRate);
+        const qtyVal = Math.round(Number(item.qty || 0)) * sign;
+        const amtVal = Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0)) * sign;
+
         const key = `${timeSlot}__${item.name}__${rate}`;
         if (!hourlyMap.has(key)) {
           hourlyMap.set(key, {
@@ -4876,14 +5317,47 @@
           });
         }
         const entry = hourlyMap.get(key);
-        entry["販売数量"] += Math.round(Number(item.qty || 0)) * sign;
-        entry["商品売上金額(税込)"] += Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0)) * sign;
+        entry["販売数量"] += qtyVal;
+        entry["商品売上金額(税込)"] += amtVal;
+
+        const demoKey = `${memberInfo.gender}__${memberInfo.ageGroup}__${item.name}__${rate}`;
+        if (!demoProductMap.has(demoKey)) {
+          demoProductMap.set(demoKey, {
+            "性別": memberInfo.gender,
+            "年齢層": memberInfo.ageGroup,
+            "商品名": item.name,
+            "税率(%)": rate,
+            "販売数量": 0,
+            "商品売上金額(税込)": 0
+          });
+        }
+        const demoEntry = demoProductMap.get(demoKey);
+        demoEntry["販売数量"] += qtyVal;
+        demoEntry["商品売上金額(税込)"] += amtVal;
       });
     });
 
     const hourlyProductData = Array.from(hourlyMap.values()).sort((a, b) =>
       a["時間帯"].localeCompare(b["時間帯"]) || a["商品名"].localeCompare(b["商品名"]) || (a["税率(%)"] - b["税率(%)"])
     );
+
+    const demoProductData = Array.from(demoProductMap.values())
+      .sort((a, b) =>
+        a["性別"].localeCompare(b["性別"]) ||
+        a["年齢層"].localeCompare(b["年齢層"]) ||
+        (b["販売数量"] - a["販売数量"]) ||
+        a["商品名"].localeCompare(b["商品名"])
+      )
+      .map((row, _, arr) => {
+        const groupTotalQty = arr
+          .filter(r => r["性別"] === row["性別"] && r["年齢層"] === row["年齢層"])
+          .reduce((sum, r) => sum + r["販売数量"], 0);
+        const sharePct = groupTotalQty > 0 ? Math.round((row["販売数量"] / groupTotalQty) * 1000) / 10 : 0;
+        return {
+          ...row,
+          "同層内数量構成比(%)": sharePct
+        };
+      });
 
     const taxRateSheetData = Array.from(rateSummaryMap.values()).map(r => ({
       "税率(%)": r.rate,
@@ -4921,6 +5395,7 @@
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesSheetData), "売上履歴");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hourlyProductData), "時間帯別_商品別売上");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(demoProductData), "性別_年齢層_商品別");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(taxRateSheetData), "税率別集計");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), "集計サマリー");
 
