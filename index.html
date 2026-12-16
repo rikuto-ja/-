@@ -644,6 +644,7 @@
     <div class="header-controls" id="staff-header-controls">
       <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード</button>
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
+      <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
       <button type="button" onclick="openAdminModal()">メニュー</button>
       <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
     </div>
@@ -1062,7 +1063,7 @@
       </div>
       <table>
         <thead>
-          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>担当者</th><th>状態</th><th>操作</th></tr>
+          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>決済内訳・入金</th><th>担当者</th><th>状態</th><th>操作</th></tr>
         </thead>
         <tbody id="admin-sales-list"></tbody>
       </table>
@@ -1599,6 +1600,113 @@
   let isChargeCompleteFlow = false;
   let activeMember = null;
   let lastCompletedSale = null;
+  let posOfflineQueueKey = "pos_offline_queue_default";
+  let isSyncingOfflineQueue = false;
+
+  function getPosOfflineQueueKey() {
+    const activeId = (typeof storeId !== "undefined" && storeId)
+      ? storeId
+      : ((typeof targetStoreId !== "undefined" && targetStoreId) ? targetStoreId : "default");
+    posOfflineQueueKey = `pos_offline_queue_${activeId}`;
+    return posOfflineQueueKey;
+  }
+
+  function loadPosOfflineQueue() {
+    try {
+      const raw = localStorage.getItem(getPosOfflineQueueKey());
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      console.error("[offlineQueue] load error:", e);
+      return [];
+    }
+  }
+
+  function savePosOfflineQueue(queue) {
+    try {
+      localStorage.setItem(getPosOfflineQueueKey(), JSON.stringify(queue));
+    } catch (e) {
+      console.error("[offlineQueue] save error:", e);
+    }
+    updatePosOfflineQueueUI();
+  }
+
+  function enqueuePosOfflineTask(task) {
+    const queue = loadPosOfflineQueue();
+    queue.push({
+      id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      createdAt: new Date().toISOString(),
+      ...task
+    });
+    savePosOfflineQueue(queue);
+  }
+
+  function updatePosOfflineQueueUI() {
+    const count = loadPosOfflineQueue().length;
+    const btn = document.getElementById("offline-queue-sync-btn");
+    if (!btn) return;
+    btn.textContent = `未送信同期 (${count})`;
+    btn.classList.toggle("hidden", count === 0);
+  }
+
+  async function applyOfflineTaskToFirestore(task) {
+    if (task.kind === "sale") {
+      const salesCol = collection(db, "stores", storeId, "sales");
+      await addDoc(salesCol, task.saleRecord);
+
+      if (Array.isArray(task.orderIds)) {
+        for (const orderId of task.orderIds) {
+          const orderRef = doc(db, "stores", storeId, "orders", orderId);
+          await updateDoc(orderRef, { status: "completed", completedAt: new Date().toISOString() });
+        }
+      }
+      return;
+    }
+
+    if (task.kind === "memberUpdate" && task.memberId) {
+      await updateDoc(doc(db, "stores", storeId, "members", task.memberId), {
+        balance: task.nextBalance,
+        points: task.nextPoints
+      });
+      await addDoc(collection(db, "stores", storeId, "members", task.memberId, "logs"), task.logEntry);
+    }
+  }
+
+  window.syncPosOfflineQueue = async (silent = false) => {
+    if (isSyncingOfflineQueue || !navigator.onLine) return;
+    const queue = loadPosOfflineQueue();
+    if (queue.length === 0) {
+      updatePosOfflineQueueUI();
+      return;
+    }
+
+    isSyncingOfflineQueue = true;
+    const remaining = [];
+    let syncedCount = 0;
+
+    try {
+      for (const task of queue) {
+        try {
+          await applyOfflineTaskToFirestore(task);
+          syncedCount += 1;
+        } catch (err) {
+          console.error("[offlineQueue] task sync failed:", task.id, err);
+          remaining.push(task);
+        }
+      }
+      savePosOfflineQueue(remaining);
+      if (!silent && syncedCount > 0) {
+        alert(`未送信データ ${syncedCount} 件を同期しました。${remaining.length > 0 ? `（残り ${remaining.length} 件）` : ""}`);
+      }
+    } finally {
+      isSyncingOfflineQueue = false;
+      updatePosOfflineQueueUI();
+    }
+  };
+
+  window.addEventListener("online", () => {
+    void window.syncPosOfflineQueue(true);
+  });
   let lastCompletedRefund = null;
   let lastChargeReceipt = null;
 
@@ -1729,6 +1837,8 @@
     }
     staffCtrl?.classList.toggle("hidden", isSelfCheckout);
     selfCtrl?.classList.toggle("hidden", !isSelfCheckout);
+    updatePosOfflineQueueUI();
+    void window.syncPosOfflineQueue(true);
     updateHeaderAndUI();
   }
 
@@ -2842,6 +2952,7 @@
 
     lastCompletedSale = saleRecord;
 
+    const pendingOrderIds = [...loadedOrderDocIds];
     try {
       if (!isTestMode && storeData.stockEnabled) {
         cart.forEach(item => {
@@ -2854,17 +2965,24 @@
       }
 
       if (!isTestMode) {
-        const salesCol = collection(db, "stores", storeId, "sales");
-        const docRef = await addDoc(salesCol, saleRecord);
-        saleRecord.id = docRef.id;
+        if (!navigator.onLine) {
+          enqueuePosOfflineTask({ kind: "sale", saleRecord, orderIds: pendingOrderIds });
+        } else {
+          const salesCol = collection(db, "stores", storeId, "sales");
+          const docRef = await addDoc(salesCol, saleRecord);
+          saleRecord.id = docRef.id;
 
-        for (const orderId of loadedOrderDocIds) {
-          const orderRef = doc(db, "stores", storeId, "orders", orderId);
-          await updateDoc(orderRef, { status: "completed", completedAt: new Date().toISOString() });
+          for (const orderId of pendingOrderIds) {
+            const orderRef = doc(db, "stores", storeId, "orders", orderId);
+            await updateDoc(orderRef, { status: "completed", completedAt: new Date().toISOString() });
+          }
         }
       }
     } catch (err) {
-      console.error("[completeCheckout] sales save error:", err);
+      console.error("[completeCheckout] sales save error (queued):", err);
+      if (!isTestMode) {
+        enqueuePosOfflineTask({ kind: "sale", saleRecord, orderIds: pendingOrderIds });
+      }
     }
 
     const checkoutModal = document.getElementById("checkout-modal");
@@ -2896,23 +3014,43 @@
     lastChargeReceipt = null;
 
     if (!isTestMode && activeMember) {
+      const memberLogEntry = {
+        location: storeData.name,
+        detail: `会計 (${transactionId})`,
+        type: "商品会計",
+        balanceDelta: -balanceUsed,
+        pointsDelta: earnedPoints - pointsUsed,
+        createdAt: new Date().toISOString()
+      };
       try {
-        await updateDoc(doc(db, "stores", storeId, "members", activeMember.id), {
-          balance: nextBalance,
-          points: nextPoints
-        });
-        await addDoc(collection(db, "stores", storeId, "members", activeMember.id, "logs"), {
-          location: storeData.name,
-          detail: `会計 (${transactionId})`,
-          type: "商品会計",
-          balanceDelta: -balanceUsed,
-          pointsDelta: earnedPoints - pointsUsed,
-          createdAt: new Date().toISOString()
-        });
+        if (!navigator.onLine) {
+          enqueuePosOfflineTask({
+            kind: "memberUpdate",
+            memberId: activeMember.id,
+            nextBalance,
+            nextPoints,
+            logEntry: memberLogEntry
+          });
+        } else {
+          await updateDoc(doc(db, "stores", storeId, "members", activeMember.id), {
+            balance: nextBalance,
+            points: nextPoints
+          });
+          await addDoc(collection(db, "stores", storeId, "members", activeMember.id, "logs"), memberLogEntry);
+        }
         activeMember.balance = nextBalance;
         activeMember.points = nextPoints;
       } catch (err) {
-        console.error("[completeCheckout] member update error:", err);
+        console.error("[completeCheckout] member update error (queued):", err);
+        activeMember.balance = nextBalance;
+        activeMember.points = nextPoints;
+        enqueuePosOfflineTask({
+          kind: "memberUpdate",
+          memberId: activeMember.id,
+          nextBalance,
+          nextPoints,
+          logEntry: memberLogEntry
+        });
       }
     }
   };
@@ -4466,10 +4604,16 @@
           <button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="refundSale(${originalIdx})">払戻</button>
         `;
 
+      const cashlessBreakdownText = formatCashlessBreakdownText(s);
+      const settlementStatusText = formatCashlessSettlementStatus(s);
       tr.innerHTML = `
         <td>${dateStr}</td>
         <td>¥${Math.round(Number(s.grandTotal || 0)).toLocaleString()}</td>
         <td>${escapeHtml(s.paymentMethod)}</td>
+        <td>
+          <div>${escapeHtml(cashlessBreakdownText)}</div>
+          <div style="font-size: 12px;">状態: ${escapeHtml(settlementStatusText)}</div>
+        </td>
         <td>${cashierDisplay}</td>
         <td style="color:${s.refunded ? 'var(--red)' : 'inherit'}; font-weight:bold;">${s.refunded ? "払戻" : "完了"}</td>
         <td>${actionButtonsHtml}</td>
@@ -4509,12 +4653,24 @@
       ? `<div><strong>処理ID:</strong> ${escapeHtml(sale.transactionId)}</div>`
       : `<div><strong>処理ID:</strong> -</div>`;
 
+    const cashlessList = getCashlessPayments(sale);
+    const cashlessDetailHtml = cashlessList.length > 0
+      ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${Math.round(Number(p.amount || 0)).toLocaleString()}</li>`).join("")
+      : "<li>該当なし</li>";
+    const settlementStatus = formatCashlessSettlementStatus(sale);
+    const canToggleSettlement = !sale.refunded && cashlessList.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
+    const settlementBtnHtml = canToggleSettlement
+      ? `<button type="button" style="margin-left: 8px; padding: 2px 8px; font-size: 12px;" onclick="toggleCashlessSettlement(${idx}); openSaleDetailModal(${idx});">入金状態切替</button>`
+      : "";
+
     document.getElementById("sale-detail-body").innerHTML = `
       <div style="margin-bottom: 10px;">
         ${txIdLine}
         <div><strong>日時:</strong> ${new Date(sale.createdAt).toLocaleString("ja-JP")}</div>
         ${cashierLine}
         <div><strong>支払方法:</strong> ${escapeHtml(sale.paymentMethod)}</div>
+        <div><strong>キャッシュレス内訳:</strong><ul style="margin: 4px 0 6px 18px;">${cashlessDetailHtml}</ul></div>
+        <div><strong>入金確認ステータス:</strong> ${escapeHtml(settlementStatus)}${settlementBtnHtml}</div>
         <div><strong>状態:</strong> ${sale.refunded ? "払戻/取消" : "完了"}</div>
       </div>
       <table style="margin-bottom: 12px;">
@@ -4589,6 +4745,42 @@
     return map;
   }
 
+  function getCashlessPayments(sale) {
+    if (!Array.isArray(sale.payments)) return [];
+    return sale.payments.filter(p => p && p.method && p.method !== "現金" && Math.round(Number(p.amount || 0)) > 0);
+  }
+
+  function formatCashlessBreakdownText(sale) {
+    const list = getCashlessPayments(sale);
+    if (list.length === 0) return "-";
+    return list.map(p => `${p.method}: ¥${Math.round(Number(p.amount || 0)).toLocaleString()}`).join(" / ");
+  }
+
+  function formatCashlessSettlementStatus(sale) {
+    if (sale.refunded) return "払戻済";
+    const list = getCashlessPayments(sale);
+    if (list.length === 0) return "対象外(現金等)";
+    if (sale.cashlessSettlementStatus === "settled") return "入金確認済";
+    if (sale.cashlessSettlementStatus === "pending") return "入金待ち";
+    // カード残高・ポイントは即時確定、外部決済（クレジット・電子マネー・QR等）は未確認(要確認)扱い
+    const hasExternal = list.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
+    return hasExternal ? "未確認" : "即時反映";
+  }
+
+  window.toggleCashlessSettlement = async (idx) => {
+    const sale = loadedSales[idx];
+    if (!sale || !sale.id) return;
+    const current = formatCashlessSettlementStatus(sale);
+    const nextStatus = current === "入金確認済" ? "unconfirmed" : "settled";
+    await updateDoc(doc(db, "stores", storeId, "sales", sale.id), {
+      cashlessSettlementStatus: nextStatus
+    });
+    sale.cashlessSettlementStatus = nextStatus;
+    if (typeof renderAdminSales === "function") {
+      await renderAdminSales();
+    }
+  };
+
   window.exportSalesToExcel = () => {
     const targetRows = filteredSales.length > 0 || document.getElementById("sales-filter-start").value || document.getElementById("sales-filter-end").value
       ? filteredSales
@@ -4620,7 +4812,19 @@
         row[`税率${r}%対象額`] = Math.round(Number(entry.taxableAmount || 0)) * sign;
         row[`税率${r}%内消費税`] = Math.round(Number(entry.taxAmount || 0)) * sign;
       });
+      const cashlessList = getCashlessPayments(s);
+      const cashlessByMethod = {};
+      cashlessList.forEach(p => {
+        const m = p.method;
+        cashlessByMethod[m] = (cashlessByMethod[m] || 0) + Math.round(Number(p.amount || 0)) * sign;
+      });
       row["支払方法"] = s.paymentMethod;
+      row["キャッシュレス内訳"] = formatCashlessBreakdownText(s);
+      row["キャッシュレス合計"] = cashlessList.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0) * sign;
+      row["入金確認ステータス"] = formatCashlessSettlementStatus(s);
+      Object.entries(cashlessByMethod).forEach(([method, amt]) => {
+        row[`決済内訳_${method}`] = amt;
+      });
       row["状態"] = s.refunded ? "払戻/取消" : "完了";
       return row;
     });
@@ -4698,6 +4902,18 @@
       }),
       ...Object.entries(paymentTotals).map(([method, amt]) => ({
         "項目": `支払方法別売上（${method}）`,
+        "値": amt
+      })),
+      ...Object.entries(
+        targetRows.reduce((acc, s) => {
+          if (s.refunded) return acc;
+          getCashlessPayments(s).forEach(p => {
+            acc[p.method] = (acc[p.method] || 0) + Math.round(Number(p.amount || 0));
+          });
+          return acc;
+        }, {})
+      ).map(([method, amt]) => ({
+        "項目": `キャッシュレス内訳（${method}）`,
         "値": amt
       }))
     ];
