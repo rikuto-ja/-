@@ -3416,15 +3416,28 @@ tr.prod-drag-over {
     const area = document.getElementById("print-area");
     const dateStr = new Date(sale.createdAt).toLocaleString("ja-JP");
     const testBanner = sale.isTest ? `<div class="receipt-center receipt-bold" style="font-size:15px; margin-bottom:4px;">*** テストモード ***</div>` : "";
+    const rawItemsTotal = (sale.items || []).reduce((sum, i) => {
+      return sum + Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0));
+    }, 0);
     const itemsHtml = (sale.items || []).map(i => {
       const rate = normalizeTaxRate(i.taxRate);
+      const lineAmt = Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0));
       return `
         <div class="receipt-row">
           <span>${escapeHtml(i.name)} (${rate}%) ×${i.qty}</span>
-          <span>-¥${(Number(i.price || 0) * Number(i.qty || 0)).toLocaleString()}</span>
+          <span>-¥${Math.abs(lineAmt).toLocaleString()}</span>
         </div>
       `;
     }).join("");
+
+    const refundTotalAbs = Math.abs(Math.round(Number(sale.grandTotal || 0)));
+    const itemsTotalAbs = Math.abs(Math.round(rawItemsTotal));
+    // 明細合計より払戻合計が少ない場合（割引適用など）は、払戻額を戻す方向に +¥ で表示
+    const adjustmentSigned = itemsTotalAbs - refundTotalAbs;
+    const adjustmentHtml = adjustmentSigned !== 0
+      ? `<div class="receipt-row"><span>金額調整</span><span>${adjustmentSigned > 0 ? "+" : "-"}¥${Math.abs(adjustmentSigned).toLocaleString()}</span></div>`
+      : "";
+
     const cashierHtml = sale.cashier && sale.cashier !== "記録OFF"
       ? `<div>担当: ${escapeHtml(sale.cashier)}</div>`
       : "";
@@ -3440,8 +3453,9 @@ tr.prod-drag-over {
       ${cashierHtml}
       <div class="receipt-line"></div>
       ${itemsHtml}
+      ${adjustmentHtml}
       <div class="receipt-line"></div>
-      <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>払戻合計</span><span>-¥${Math.abs(Number(sale.grandTotal || 0)).toLocaleString()}</span></div>
+      <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>払戻合計</span><span>-¥${refundTotalAbs.toLocaleString()}</span></div>
       <div class="receipt-line"></div>
       <div class="receipt-center">払い戻しを確認いたしました</div>
       ${testBanner}
