@@ -1558,12 +1558,9 @@ tr.prod-drag-over {
           </div>
         </section>
         <section class="feature-panel" style="text-align:center;">
-          <h3>呼び出し画面QR</h3>
-          <div id="admin-display-qrcode-container" style="display:inline-block; background:#fff; padding:10px; border:1px solid var(--border); border-radius:4px;"></div>
-          <div id="admin-display-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
+          <h3>番号呼び出し画面</h3>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" onclick="openCallDisplay()">この端末で開く</button>
-            <button type="button" onclick="renewDisplayToken()">表示QRを更新</button>
           </div>
         </section>
       </div>
@@ -2002,7 +1999,6 @@ tr.prod-drag-over {
   const isCallDisplayMode = urlParams.get("mode") === "display";
   const targetStoreId = urlParams.get("store");
   const initialQrToken = urlParams.get("qr") || "";
-  const initialDisplayToken = urlParams.get("token") || "";
   let isMobileQrInvalidated = false;
 
   async function applyMobileQrLockState(currentStoreTokenHash) {
@@ -2339,7 +2335,6 @@ tr.prod-drag-over {
   let submittedOrderCode = null;
   let submittedOrderItems = [];
   let submittedOrderData = null;
-  let initialDisplayTokenHash = "";
   let loadedOrdersMeta = {};
   let appliedCoupon = null;
   let customerPaymentChoice = "local";
@@ -2375,19 +2370,33 @@ tr.prod-drag-over {
     document.getElementById("customer-order-screen").classList.remove("hidden");
     storeId = targetStoreId;
     loadStoreDataForCustomer();
-  } else if (isCallDisplayMode && targetStoreId) {
-    document.getElementById("login-screen").classList.add("hidden");
-    storeId = targetStoreId;
-    document.getElementById("call-display-screen").classList.remove("hidden");
-    queueMicrotask(() => loadCallDisplay());
   } else {
     onAuthStateChanged(auth, async (user) => {
       if (user) {
+        if (isCallDisplayMode && targetStoreId && user.uid !== targetStoreId) {
+          currentUser = null;
+          document.getElementById("login-screen").classList.remove("hidden");
+          document.getElementById("pos-app").classList.add("hidden");
+          document.getElementById("call-display-screen").classList.add("hidden");
+          document.getElementById("login-error").textContent = "この店舗のアカウントでログインしてください。";
+          await signOut(auth).catch(() => {});
+          return;
+        }
         currentUser = user;
         storeId = user.uid;
         document.getElementById("login-screen").classList.add("hidden");
-        document.getElementById("pos-app").classList.remove("hidden");
-        await loadStoreData();
+        if (isCallDisplayMode) {
+          document.getElementById("pos-app").classList.add("hidden");
+          document.getElementById("call-display-screen").classList.remove("hidden");
+          await loadStoreData();
+          document.getElementById("pos-app").classList.add("hidden");
+          document.getElementById("call-display-screen").classList.remove("hidden");
+          loadCallDisplay();
+        } else {
+          document.getElementById("call-display-screen").classList.add("hidden");
+          document.getElementById("pos-app").classList.remove("hidden");
+          await loadStoreData();
+        }
       } else {
         currentUser = null;
         activeMember = null;
@@ -2398,6 +2407,7 @@ tr.prod-drag-over {
         document.getElementById("member-receipt-modal")?.classList.add("hidden");
         document.getElementById("login-screen").classList.remove("hidden");
         document.getElementById("pos-app").classList.add("hidden");
+        document.getElementById("call-display-screen").classList.add("hidden");
       }
     });
   }
@@ -2436,11 +2446,14 @@ tr.prod-drag-over {
       storeData.auditLogEnabled = true;
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
+      storeData.displayToken = "";
       if (snap.data().productOptionsEnabled !== true
-        || snap.data().memberWalletEnabled !== false) {
+        || snap.data().memberWalletEnabled !== false
+        || snap.data().displayToken) {
         await setDoc(docRef, {
           productOptionsEnabled: true,
-          memberWalletEnabled: false
+          memberWalletEnabled: false,
+          displayToken: ""
         }, { merge: true });
       }
       if (Number(snap.data().featureDefaultsVersion || 0) < 1) {
@@ -2966,6 +2979,12 @@ tr.prod-drag-over {
     const taxBreakdown = Array.from(taxByRateMap.values()).sort((a, b) => a.rate - b.rate);
     const tax = taxBreakdown.reduce((sum, entry) => sum + entry.taxAmount, 0);
 
+    const prepaidTotals = typeof loadedPrepaidTotals === "function"
+      ? loadedPrepaidTotals()
+      : { balance: 0, points: 0 };
+    const prepaidAmount = Math.max(0, Math.round(Number(prepaidTotals.balance || 0)))
+      + Math.max(0, Math.round(Number(prepaidTotals.points || 0)));
+    const payableTotal = Math.max(0, grandTotal - prepaidAmount);
     return {
       subtotal,
       itemDiscountTotal,
@@ -2973,6 +2992,8 @@ tr.prod-drag-over {
       globalDiscountAmount,
       totalDiscount,
       grandTotal,
+      prepaidAmount,
+      payableTotal,
       tax,
       taxBreakdown,
       appliedAutoMessages,
@@ -3045,7 +3066,7 @@ tr.prod-drag-over {
       taxSummaryEl.innerHTML = `<span>内消費税 (${totals.taxBreakdown.map(t => `${t.rate}%:¥${t.taxAmount.toLocaleString()}`).join(" / ")})</span><span>¥${totals.tax.toLocaleString()}</span>`;
     }
 
-    document.getElementById("total-amount").textContent = `¥${totals.grandTotal.toLocaleString()}`;
+    document.getElementById("total-amount").textContent = `¥${totals.payableTotal.toLocaleString()}`;
   }
 
   window.openAutoDiscountToggleModal = (ruleId, labelText) => {
@@ -3594,7 +3615,7 @@ tr.prod-drag-over {
     document.getElementById("checkout-coupon-panel")?.classList.toggle("hidden", !storeData.couponsEnabled);
     updateCheckoutDisplay();
     const totals = typeof calculateTotals === "function" ? calculateTotals() : null;
-    if (totals && Math.round(Number(totals.grandTotal || 0)) <= 0) {
+    if (totals && Math.round(Number(totals.payableTotal ?? totals.grandTotal ?? 0)) <= 0) {
       document.getElementById("checkout-modal")?.classList.add("hidden");
       void window.completeCheckout();
       return;
@@ -3714,7 +3735,7 @@ tr.prod-drag-over {
     const remaining = Math.max(0, totals.grandTotal - splitPaid);
     const splitChangeTotal = splitPayments.reduce((sum, p) => sum + Math.round(Number(p.change || 0)), 0);
 
-    document.getElementById("pay-modal-total").textContent = `¥${totals.grandTotal.toLocaleString()}`;
+    document.getElementById("pay-modal-total").textContent = `¥${totals.payableTotal.toLocaleString()}`;
     document.getElementById("pay-modal-split-paid").textContent = `¥${splitPaid.toLocaleString()}`;
     document.getElementById("pay-modal-remaining").textContent = `¥${remaining.toLocaleString()}`;
 
@@ -4011,8 +4032,9 @@ tr.prod-drag-over {
 
     const summaryEl = document.getElementById("complete-summary-text");
     if (summaryEl) {
-      summaryEl.textContent =
-        `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / お釣り: ¥${Math.max(0, totalChange).toLocaleString()}`;
+      summaryEl.textContent = totals.prepaidAmount > 0
+        ? `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / 事前支払い済み: ¥${totals.prepaidAmount.toLocaleString()} / お支払い: ¥${totals.payableTotal.toLocaleString()}`
+        : `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / お釣り: ¥${Math.max(0, totalChange).toLocaleString()}`;
     }
     const cashPaidForStamp = finalPayments
       .filter(p => p.method === "現金")
@@ -8176,7 +8198,13 @@ tr.prod-drag-over {
     const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
     const points = Math.max(0, Math.round(Number(member?.points || 0)));
     const balanceSufficient = balance >= totalAmount;
-    const pointsUsed = balanceSufficient && usePoints ? Math.min(points, totalAmount) : 0;
+    const maxPointsUsable = Math.min(points, totalAmount);
+    const requestedPoints = usePoints === true
+      ? maxPointsUsable
+      : Math.max(0, Math.floor(Number(usePoints || 0)));
+    const pointsUsed = balanceSufficient && store.pointCardEnabled
+      ? Math.min(maxPointsUsable, requestedPoints)
+      : 0;
     const balanceUsed = balanceSufficient ? totalAmount - pointsUsed : 0;
     const paidAmount = balanceUsed + pointsUsed;
     const earnedPoints = balanceSufficient && store.pointCardEnabled
@@ -8199,6 +8227,7 @@ tr.prod-drag-over {
       localAmount: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       balanceUsed,
       pointsUsed,
+      maxPointsUsable,
       paidAmount,
       amountDue: balanceSufficient ? 0 : Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       earnedPoints,
@@ -8247,8 +8276,8 @@ tr.prod-drag-over {
         : `<div class="customer-payment-panel"><h3>事前支払い済み</h3>
             <p style="text-align:center; font-weight:bold;">${total <= 0 ? "お支払いは不要です。" : "会員カードで事前にお支払い済みです。"}</p>
             ${order.balanceUsed || order.pointsUsed ? `<p class="feature-muted" style="text-align:center;">残高利用 ${yen(order.balanceUsed)} / ポイント利用 ${Number(order.pointsUsed || 0).toLocaleString()} pt</p>` : ""}
-            ${customerCommentSectionHtml()}
-          </div>`;
+          </div>
+          <div style="margin-top:12px;">${customerCommentSectionHtml()}</div>`;
       return;
     }
     if (order.paymentStatus === "partial") {
@@ -8309,12 +8338,19 @@ tr.prod-drag-over {
           ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格適用後の小計</span><strong>${yen(preview.subtotal)}</strong></div>` : ""}
           ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
-          <div class="row"><span>カード残高で支払う</span><strong>${yen(preview.balanceUsed)}</strong></div>
-          <div class="row"><span>ポイントで支払う</span><strong>${preview.pointsUsed.toLocaleString()} pt</strong></div>
+          <div class="row"><span>カード残高で支払う</span><strong id="customer-balance-use-amount">${yen(preview.balanceUsed)}</strong></div>
+          <div class="row"><span>ポイントで支払う</span><strong id="customer-points-use-amount">${preview.pointsUsed.toLocaleString()} pt</strong></div>
           ${preview.earnedPoints ? `<div class="row"><span>付与予定ポイント</span><strong>${preview.earnedPoints.toLocaleString()} pt</strong></div>` : ""}
         </div>
         <div style="display:grid; gap:8px;">
-          <button type="button" aria-pressed="${pendingMemberPayment.usePoints}" onclick="togglePendingMemberPaymentUse('points')">ポイントも使う：${pendingMemberPayment.usePoints ? "ON" : "OFF"}</button>
+          ${storeData.pointCardEnabled && preview.maxPointsUsable > 0 ? `
+          <label style="font-weight:bold; text-align:left;">使うポイント
+            <span style="display:flex; gap:8px; margin-top:6px;">
+              <input type="number" id="customer-points-use-input" min="0" max="${preview.maxPointsUsable}" step="1" inputmode="numeric" value="${preview.pointsUsed}" oninput="updatePendingMemberPaymentPoints(this.value)" onchange="updatePendingMemberPaymentPoints(this.value, true)" style="flex:1;">
+              <button type="button" onclick="updatePendingMemberPaymentPoints(${preview.maxPointsUsable}, true)">最大</button>
+            </span>
+            <span class="feature-muted" style="font-weight:normal;">利用可能 ${preview.maxPointsUsable.toLocaleString()} ptまで</span>
+          </label>` : ""}
           <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="confirmPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>${isPayingCustomerOrder ? "処理中…" : `会員カードで全額 ${yen(preview.totalAmount)} 支払う`}</button>
           ${customerCommentButtonHtml()}
           <button type="button" onclick="cancelPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>やめる</button>
@@ -8396,14 +8432,31 @@ tr.prod-drag-over {
     customerMemberQrPayload = "";
     renderCustomerPaymentPanel();
   };
-  window.togglePendingMemberPaymentUse = (kind) => {
+  window.updatePendingMemberPaymentPoints = (value, rerender = false) => {
     if (!pendingMemberPayment || isPayingCustomerOrder) return;
-    if (kind === "points") pendingMemberPayment.usePoints = !pendingMemberPayment.usePoints;
+    const max = Math.max(0, Math.round(Number(pendingMemberPayment.preview.maxPointsUsable || 0)));
+    const amount = Math.max(0, Math.min(max, Math.floor(Number(value || 0))));
+    pendingMemberPayment.pointsUseAmount = amount;
+    pendingMemberPayment.usePoints = amount;
     pendingMemberPayment.preview = calculateMemberPaymentPreview(
       submittedOrderData, pendingMemberPayment.member,
-      pendingMemberPayment.useBalance, pendingMemberPayment.usePoints
+      pendingMemberPayment.useBalance, amount
     );
-    renderCustomerPaymentPanel();
+    if (rerender) {
+      renderCustomerPaymentPanel();
+      return;
+    }
+    const balanceEl = byId("customer-balance-use-amount");
+    const pointsEl = byId("customer-points-use-amount");
+    if (balanceEl) balanceEl.textContent = yen(pendingMemberPayment.preview.balanceUsed);
+    if (pointsEl) pointsEl.textContent = `${pendingMemberPayment.preview.pointsUsed.toLocaleString()} pt`;
+  };
+  window.togglePendingMemberPaymentUse = (kind) => {
+    if (!pendingMemberPayment || isPayingCustomerOrder) return;
+    if (kind === "points") {
+      const max = Math.max(0, Math.round(Number(pendingMemberPayment.preview.maxPointsUsable || 0)));
+      window.updatePendingMemberPaymentPoints(pendingMemberPayment.preview.pointsUsed > 0 ? 0 : max, true);
+    }
   };
 
   async function loadCustomerMemberByQr(raw) {
@@ -8427,8 +8480,9 @@ tr.prod-drag-over {
         member,
         payload: customerMemberQrPayload,
         useBalance: true,
-        usePoints: false,
-        preview: calculateMemberPaymentPreview(order, member, true, false)
+        usePoints: 0,
+        pointsUseAmount: 0,
+        preview: calculateMemberPaymentPreview(order, member, true, 0)
       };
       showCustomerOrderCompleteView();
     } catch (e) {
@@ -8449,6 +8503,8 @@ tr.prod-drag-over {
 
   window.confirmPendingMemberPayment = async () => {
     if (!pendingMemberPayment || !submittedOrderDocId || isPayingCustomerOrder) return;
+    const pointsInput = byId("customer-points-use-input");
+    if (pointsInput) window.updatePendingMemberPaymentPoints(pointsInput.value);
     if (!pendingMemberPayment.preview.balanceSufficient) {
       alert("残高不足のため会員カードでは支払えません。全額を現地でお支払いください。");
       window.chooseCustomerLocalPayment();
@@ -9175,6 +9231,15 @@ tr.prod-drag-over {
       const payments = [];
       if (order.balanceUsed) payments.push({ method: "カード残高利用", amount: order.balanceUsed, tendered: order.balanceUsed, change: 0, prepaid: true });
       if (order.pointsUsed) payments.push({ method: "ポイント利用", amount: order.pointsUsed, tendered: order.pointsUsed, change: 0, prepaid: true });
+      let memberForReceipt = null;
+      if (order.memberId) {
+        try {
+          const memberSnap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
+          if (memberSnap.exists()) memberForReceipt = { id: memberSnap.id, ...memberSnap.data() };
+        } catch (e) {
+          console.error("[handoverOrder] member load error", e);
+        }
+      }
       const saleRecord = {
         transactionId,
         items,
@@ -9183,13 +9248,15 @@ tr.prod-drag-over {
         grandTotal: total,
         tax: [...taxBreakdownMap.values()].reduce((s, t) => s + t.taxAmount, 0),
         taxBreakdown: [...taxBreakdownMap.values()],
-        paymentMethod: payments.map(p => `${p.method}(¥${Number(p.amount).toLocaleString()})`).join(" + ") || "会員カード払い",
+        paymentMethod: payments.length > 1
+          ? payments.map(p => `${p.method}(¥${Number(p.amount).toLocaleString()})`).join(" + ")
+          : (payments[0]?.method || "会員カード払い"),
         payments,
         deposit: total,
         change: 0,
         memberId: order.memberId || "",
-        memberCode: order.memberCode || "",
-        memberName: order.memberName || "",
+        memberCode: order.memberCode || memberForReceipt?.memberCode || "",
+        memberName: memberForReceipt?.name || order.memberName || "",
         orderIds: [order.id],
         orderCodes: [order.orderCode],
         couponCode: order.couponCode || "",
@@ -9198,7 +9265,11 @@ tr.prod-drag-over {
         balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
         earnedPoints: Math.round(Number(order.earnedPoints || 0)),
         pointsUsed: Math.round(Number(order.pointsUsed || 0)),
+        totalPointsAfter: Math.round(Number(memberForReceipt?.points || 0)),
         balanceUsed: Math.round(Number(order.balanceUsed || 0)),
+        totalBalanceAfter: Math.round(Number(memberForReceipt?.balance || 0)),
+        prepaidBalanceUsed: Math.round(Number(order.balanceUsed || 0)),
+        prepaidPointsUsed: Math.round(Number(order.pointsUsed || 0)),
         stampDelta: order.stampAwarded ? 1 : 0,
         cashier: getActiveCashierName(),
         isTest: false,
@@ -9310,9 +9381,7 @@ tr.prod-drag-over {
 
 
   function renderCallDisplayOrders() {
-    if (!storeData.orderCallDisplayEnabled
-      || !initialDisplayTokenHash
-      || initialDisplayTokenHash !== storeData.displayTokenHash) return;
+    if (!currentUser || !storeData.orderCallDisplayEnabled) return;
     const orders = displayOrders;
     const ready = orders.filter(o => o.status === "ready");
     byId("display-ready-list").innerHTML = ready.length
@@ -9332,7 +9401,10 @@ tr.prod-drag-over {
     lastDisplayReadyKey = readyKey;
   }
 
+  let callDisplayLoaded = false;
   function loadCallDisplay() {
+    if (!currentUser || callDisplayLoaded) return;
+    callDisplayLoaded = true;
     setupDisplayControls();
     updateDisplayControls();
     const statusEl = byId("display-status-text");
@@ -9341,23 +9413,16 @@ tr.prod-drag-over {
     };
     updateClock();
     setInterval(updateClock, 1000);
-    hashText(initialDisplayToken).then(hash => {
-      initialDisplayTokenHash = hash;
-      renderCallDisplayOrders();
-    });
-    onSnapshot(doc(db, "publicStores", storeId), async (snap) => {
+    onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
-      storeData = { ...createDefaultStoreData(), ...snap.data() };
+      storeData = { ...createDefaultStoreData(), ...snap.data(), displayToken: "" };
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
       byId("display-store-name").textContent = `${storeData.name} 呼び出し画面`;
-      if (!initialDisplayTokenHash) initialDisplayTokenHash = await hashText(initialDisplayToken);
-      const valid = storeData.orderCallDisplayEnabled
-        && storeData.displayTokenHash
-        && initialDisplayTokenHash === storeData.displayTokenHash;
+      const valid = Boolean(currentUser && storeData.orderCallDisplayEnabled);
       statusEl.textContent = valid
         ? "番号が表示されたら受渡口へお越しください"
-        : "呼び出し画面はOFF、またはQRコードが無効です。店舗で新しいQRを読み込んでください。";
+        : "呼び出し画面はOFFです。";
       if (!valid) {
         byId("display-ready-list").innerHTML = "";
         byId("display-preparing-list").textContent = "";
@@ -9632,27 +9697,7 @@ tr.prod-drag-over {
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 0;
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
-    renderDisplayQrSettings();
     syncFeatureUi();
-  }
-
-  function displayUrl() {
-    const base = window.location.href.split("?")[0];
-    return `${base}?mode=display&store=${encodeURIComponent(storeId || "")}&token=${encodeURIComponent(storeData.displayToken || "")}`;
-  }
-
-  function renderDisplayQrSettings() {
-    const container = byId("admin-display-qrcode-container");
-    const urlEl = byId("admin-display-url-text");
-    if (!container || !urlEl) return;
-    const url = displayUrl();
-    urlEl.textContent = storeData.orderCallDisplayEnabled ? url : "呼び出し画面はOFFです。ONにして保存するとQRが有効になります。";
-    container.innerHTML = "";
-    if (storeData.orderCallDisplayEnabled && storeData.displayToken && window.QRCode) {
-      new QRCode(container, { text: url, width: 200, height: 200 });
-    } else {
-      container.textContent = "OFF";
-    }
   }
 
   window.saveFeatureSettings = async () => {
@@ -9670,9 +9715,7 @@ tr.prod-drag-over {
       .map(line => line.trim().slice(0, 80)).filter(Boolean).slice(0, 10).join("\n");
     storeData.orderNoteExamples = normalizeExamples(byId("feature-order-note-examples")?.value);
     storeData.productNoteExamples = normalizeExamples(byId("feature-product-note-examples")?.value);
-    if (storeData.orderCallDisplayEnabled && !storeData.displayToken) {
-      storeData.displayToken = randomToken(24);
-    }
+    storeData.displayToken = "";
     await saveStoreData();
     renderAdminMobileQrTab();
     renderFeatureSettings();
@@ -9696,16 +9739,10 @@ tr.prod-drag-over {
   };
 
   window.openCallDisplay = () => {
+    if (!currentUser) return alert("ログインしてください。");
     if (!storeData.orderCallDisplayEnabled) return alert("先に呼び出し画面をONにして保存してください");
-    window.open(displayUrl(), "_blank");
-  };
-  window.renewDisplayToken = async () => {
-    if (!requirePermission("admin", "呼び出し画面QRの更新")) return;
-    if (!confirm("呼び出し画面のQRを更新しますか？古いQRでは表示できなくなります。")) return;
-    storeData.displayToken = randomToken(24);
-    await saveStoreData();
-    renderDisplayQrSettings();
-    writeAuditLog("display_token_renew", "呼び出し画面QRを更新");
+    const base = window.location.href.split("?")[0];
+    window.open(`${base}?mode=display`, "_blank");
   };
 
   function renderCouponAdmin() {
@@ -10003,9 +10040,6 @@ tr.prod-drag-over {
     });
     data.mobileOrderQrTokenHash = storeData.mobileOrderQrToken
       ? await hashText(storeData.mobileOrderQrToken)
-      : "";
-    data.displayTokenHash = storeData.displayToken
-      ? await hashText(storeData.displayToken)
       : "";
     data.updatedAt = new Date().toISOString();
     return data;
