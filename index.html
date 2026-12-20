@@ -9492,7 +9492,7 @@ tr.prod-drag-over {
         }
         writeAuditLog("order_cancel", `${order.orderCode} 販売履歴払い戻し`);
         await refreshOrderBoard();
-        if (!byId("order-lookup-modal").classList.contains("hidden")) openOrderLookupModal();
+        closeModal("order-lookup-modal");
         // Go to the sales history and show the refunded record.
         window.closeOrderBoardToPos();
         if (typeof window.openAdminModal === "function") window.openAdminModal();
