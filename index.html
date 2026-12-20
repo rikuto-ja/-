@@ -1560,7 +1560,7 @@ tr.prod-drag-over {
         <section class="feature-panel" style="text-align:center;">
           <h3>番号呼び出し画面</h3>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
-            <button type="button" onclick="openCallDisplay()">この端末で開く</button>
+            <button type="button" id="open-call-display-btn" onclick="openCallDisplay()">この端末で開く</button>
           </div>
         </section>
       </div>
@@ -2247,12 +2247,26 @@ tr.prod-drag-over {
 
   async function applyOfflineTaskToFirestore(task) {
     if (task.kind === "sale") {
-      const salesCol = collection(db, "stores", storeId, "sales");
-      await addDoc(salesCol, task.saleRecord);
-
       const orderUpdates = Array.isArray(task.orderUpdates) && task.orderUpdates.length
         ? task.orderUpdates
         : (task.orderIds || []).map(orderId => ({ orderId, data: { status: "completed", completedAt: new Date().toISOString() } }));
+      if (Array.isArray(task.reservedOrders) && task.reservedOrders.length) {
+        await settleReservedOrdersAndSaveSale({
+          saleRecord: task.saleRecord,
+          orderUpdates,
+          orders: task.reservedOrders,
+          activeMemberSettlement: task.activeMemberSettlement || null
+        });
+        const reservedIds = new Set(task.reservedOrders.map(o => o.id));
+        for (const entry of orderUpdates) {
+          if (!reservedIds.has(entry.orderId)) {
+            await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data);
+          }
+        }
+        return;
+      }
+      const salesCol = collection(db, "stores", storeId, "sales");
+      await addDoc(salesCol, task.saleRecord);
       for (const entry of orderUpdates) {
         await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data);
       }
@@ -2772,10 +2786,130 @@ tr.prod-drag-over {
     console.log("[clearCart] after:", { cart });
   };
 
+  function calculateAutoDiscountForItems(items, store = storeData, options = {}) {
+    const lines = (items || []).map(item => {
+      const price = Math.max(0, Math.round(Number(item.price || 0)));
+      const qty = Math.max(0, Math.floor(Number(item.qty || 0)));
+      const lineTotal = price * qty;
+      let lineDisc = 0;
+      if (item.discount) {
+        const value = Math.round(Number(item.discount.value || 0));
+        lineDisc = item.discount.type === "yen"
+          ? Math.min(lineTotal, value * qty)
+          : Math.floor(lineTotal * value / 100);
+      }
+      return { item, qty, lineTotal, lineDisc, net: Math.max(0, lineTotal - lineDisc) };
+    });
+    const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+    const itemDiscountTotal = lines.reduce((sum, line) => sum + line.lineDisc, 0);
+    let autoDiscountTotal = 0;
+    const appliedAutoMessages = [];
+    const autoDiscountEntries = [];
+    const calcDiscountFromBase = (baseAmount, rule) => {
+      const base = Math.max(0, Math.round(Number(baseAmount || 0)));
+      const raw = Number(rule.discountAmount || 0);
+      if (base <= 0 || !Number.isFinite(raw) || raw <= 0) return 0;
+      return (rule.discountType || "yen") === "percent"
+        ? Math.floor(base * Math.min(100, raw) / 100)
+        : Math.round(raw);
+    };
+    const aggregate = (predicate) => lines.filter(line => predicate(line.item)).reduce((acc, line) => {
+      acc.qty += line.qty;
+      acc.net += line.net;
+      return acc;
+    }, { qty: 0, net: 0 });
+
+    (store.autoDiscounts || []).forEach(rule => {
+      if (rule.enabled === false) return;
+      const kind = rule.kind || "product_qty";
+      const calcMode = rule.calcMode || "per_set";
+      const discType = rule.discountType || "yen";
+      const rawVal = Number(rule.discountAmount || 0);
+      const minQty = Math.max(1, Math.floor(Number(rule.minQty || 1)));
+      if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+      let disc = 0;
+      let label = "";
+      const remainingBase = Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal);
+      if (kind === "product_qty") {
+        const target = aggregate(item => item.productId === rule.productId);
+        if (target.qty >= minQty) {
+          const sets = Math.floor(target.qty / minQty);
+          const unitNet = target.qty > 0 ? Math.floor(target.net / target.qty) : 0;
+          if (discType === "percent") {
+            const base = calcMode === "per_item" ? target.net
+              : calcMode === "flat_total" ? remainingBase
+              : Math.min(target.net, sets * minQty * unitNet);
+            disc = calcDiscountFromBase(base, rule);
+          } else {
+            const amount = Math.round(rawVal);
+            disc = calcMode === "per_item" ? target.qty * amount
+              : calcMode === "flat_total" ? amount : sets * amount;
+          }
+          label = `${rule.productName} ${minQty}個以上`;
+        }
+      } else if (kind === "combo") {
+        const a = aggregate(item => item.productId === rule.productId);
+        const b = aggregate(item => item.productId === rule.comboProductId);
+        const pairs = Math.min(a.qty, b.qty);
+        if (pairs >= minQty) {
+          const sets = Math.floor(pairs / minQty);
+          const unitA = a.qty > 0 ? Math.floor(a.net / a.qty) : 0;
+          const unitB = b.qty > 0 ? Math.floor(b.net / b.qty) : 0;
+          if (discType === "percent") {
+            const pairCount = calcMode === "per_item" ? pairs : sets * minQty;
+            const base = calcMode === "flat_total" ? remainingBase : pairCount * (unitA + unitB);
+            disc = calcDiscountFromBase(base, rule);
+          } else {
+            const amount = Math.round(rawVal);
+            disc = calcMode === "per_item" ? pairs * amount
+              : calcMode === "flat_total" ? amount : sets * amount;
+          }
+          label = `コラボ(${rule.productName}＋${rule.comboProductName})`;
+        }
+      } else if (kind === "category_qty") {
+        const target = aggregate(item => {
+          const product = (store.products || []).find(p => p.id === item.productId);
+          return String(product?.category || item.category || "").trim() === String(rule.category || "").trim();
+        });
+        if (target.qty >= minQty) {
+          const sets = Math.floor(target.qty / minQty);
+          if (discType === "percent") {
+            const base = calcMode === "per_item" ? target.net
+              : calcMode === "flat_total" ? remainingBase
+              : Math.floor(target.net * Math.min(target.qty, sets * minQty) / target.qty);
+            disc = calcDiscountFromBase(base, rule);
+          } else {
+            const amount = Math.round(rawVal);
+            disc = calcMode === "per_item" ? target.qty * amount
+              : calcMode === "flat_total" ? amount : sets * amount;
+          }
+          label = `カテゴリ[${rule.category}] ${minQty}個以上`;
+        }
+      } else if (kind === "subtotal") {
+        const minSub = Math.max(0, Math.round(Number(rule.minSubtotal || 0)));
+        if (subtotal >= minSub) {
+          disc = discType === "percent" ? calcDiscountFromBase(remainingBase, rule) : Math.round(rawVal);
+          label = `小計¥${minSub.toLocaleString()}以上`;
+        }
+      }
+      if (disc > 0) {
+        const ruleId = String(rule.id || label);
+        const isDisabled = Boolean(options.useDisabledIds && !isSelfCheckout && disabledAutoDiscountIds.has(ruleId));
+        const cappedDisc = Math.min(remainingBase, disc);
+        const text = `自動割引(${label}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
+        autoDiscountEntries.push({ ruleId, text, disabled: isDisabled });
+        if (!isDisabled && cappedDisc > 0) {
+          autoDiscountTotal += cappedDisc;
+          appliedAutoMessages.push(text);
+        }
+      }
+    });
+    return { subtotal, itemDiscountTotal, autoDiscountTotal, appliedAutoMessages, autoDiscountEntries };
+  }
+
   function calculateTotals() {
     let subtotal = 0;
     let itemDiscountTotal = 0;
-
     const lineDetails = cart.map(item => {
       const priceInt = Math.round(Number(item.price || 0));
       const qtyInt = Math.max(0, Math.floor(Number(item.qty || 0)));
@@ -2783,12 +2917,9 @@ tr.prod-drag-over {
       let lineDisc = 0;
       if (item.discount) {
         const dVal = Math.round(Number(item.discount.value || 0));
-        if (item.discount.type === "yen") {
-          lineDisc = Math.min(lineTotal, dVal * qtyInt);
-        } else {
-          // 整数演算: floor(lineTotal * dVal / 100)
-          lineDisc = Math.floor((lineTotal * dVal) / 100);
-        }
+        lineDisc = item.discount.type === "yen"
+          ? Math.min(lineTotal, dVal * qtyInt)
+          : Math.floor((lineTotal * dVal) / 100);
       }
       subtotal += lineTotal;
       itemDiscountTotal += lineDisc;
@@ -2801,141 +2932,10 @@ tr.prod-drag-over {
         tenths: taxRateTenths(item.taxRate)
       };
     });
-
-    let autoDiscountTotal = 0;
-    const appliedAutoMessages = [];
-    const autoDiscountEntries = [];
-    const calcDiscountFromBase = (baseAmount, rule) => {
-      const safeBase = Math.max(0, Math.round(Number(baseAmount || 0)));
-      const rawVal = Number(rule.discountAmount || 0);
-      if (safeBase <= 0 || !Number.isFinite(rawVal) || rawVal <= 0) return 0;
-      if ((rule.discountType || "yen") === "percent") {
-        const pct = Math.min(100, rawVal);
-        return Math.floor((safeBase * pct) / 100);
-      }
-      return Math.round(rawVal);
-    };
-
-    const getLineNetAmount = (cartItem) => {
-      const detail = lineDetails.find(d => d.item === cartItem);
-      if (detail) return detail.netAfterItemDisc;
-      const unitPrice = Math.round(Number(cartItem.price || 0));
-      const qty = Math.max(0, Math.floor(Number(cartItem.qty || 0)));
-      return unitPrice * qty;
-    };
-
-    (storeData.autoDiscounts || []).forEach(rule => {
-      if (rule.enabled === false) return;
-      const kind = rule.kind || "product_qty";
-      const calcMode = rule.calcMode || "per_set";
-      const discType = rule.discountType || "yen";
-      const rawVal = Number(rule.discountAmount || 0);
-      const minQty = Math.max(1, Math.floor(Number(rule.minQty || 1)));
-      if (!Number.isFinite(rawVal) || rawVal <= 0) return;
-
-      let disc = 0;
-      let label = "";
-
-      if (kind === "product_qty") {
-        const targetItem = cart.find(c => c.productId === rule.productId);
-        const qty = targetItem ? Math.max(0, Math.floor(Number(targetItem.qty || 0))) : 0;
-        if (qty >= minQty) {
-          const sets = Math.floor(qty / minQty);
-          const itemNet = getLineNetAmount(targetItem);
-          const unitNet = qty > 0 ? Math.floor(itemNet / qty) : 0;
-          if (discType === "percent") {
-            const targetBase = calcMode === "per_item"
-              ? itemNet
-              : calcMode === "flat_total"
-                ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
-                : Math.min(itemNet, sets * minQty * unitNet);
-            disc = calcDiscountFromBase(targetBase, rule);
-          } else {
-            const discAmt = Math.round(rawVal);
-            if (calcMode === "per_item") disc = qty * discAmt;
-            else if (calcMode === "flat_total") disc = discAmt;
-            else disc = sets * discAmt;
-          }
-          label = `${rule.productName} ${minQty}個以上`;
-        }
-      } else if (kind === "combo") {
-        const itemA = cart.find(c => c.productId === rule.productId);
-        const itemB = cart.find(c => c.productId === rule.comboProductId);
-        const qtyA = itemA ? Math.max(0, Math.floor(Number(itemA.qty || 0))) : 0;
-        const qtyB = itemB ? Math.max(0, Math.floor(Number(itemB.qty || 0))) : 0;
-        const pairs = Math.min(qtyA, qtyB);
-        if (pairs >= minQty) {
-          const sets = Math.floor(pairs / minQty);
-          const unitA = qtyA > 0 ? Math.floor(getLineNetAmount(itemA) / qtyA) : 0;
-          const unitB = qtyB > 0 ? Math.floor(getLineNetAmount(itemB) / qtyB) : 0;
-          if (discType === "percent") {
-            const pairCount = calcMode === "per_item" ? pairs : sets * minQty;
-            const targetBase = calcMode === "flat_total"
-              ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
-              : pairCount * (unitA + unitB);
-            disc = calcDiscountFromBase(targetBase, rule);
-          } else {
-            const discAmt = Math.round(rawVal);
-            if (calcMode === "per_item") disc = pairs * discAmt;
-            else if (calcMode === "flat_total") disc = discAmt;
-            else disc = sets * discAmt;
-          }
-          label = `コラボ(${rule.productName}＋${rule.comboProductName})`;
-        }
-      } else if (kind === "category_qty") {
-        const matchedItems = cart.filter(c => {
-          const prod = storeData.products.find(p => p.id === c.productId);
-          return String(prod?.category || c.category || "").trim() === String(rule.category || "").trim();
-        });
-        const catQty = matchedItems.reduce((sum, c) => sum + Math.max(0, Math.floor(Number(c.qty || 0))), 0);
-        if (catQty >= minQty) {
-          const sets = Math.floor(catQty / minQty);
-          const catNet = matchedItems.reduce((sum, c) => sum + getLineNetAmount(c), 0);
-          if (discType === "percent") {
-            const targetBase = calcMode === "per_item"
-              ? catNet
-              : calcMode === "flat_total"
-                ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
-                : Math.floor((catNet * Math.min(catQty, sets * minQty)) / catQty);
-            disc = calcDiscountFromBase(targetBase, rule);
-          } else {
-            const discAmt = Math.round(rawVal);
-            if (calcMode === "per_item") disc = catQty * discAmt;
-            else if (calcMode === "flat_total") disc = discAmt;
-            else disc = sets * discAmt;
-          }
-          label = `カテゴリ[${rule.category}] ${minQty}個以上`;
-        }
-      } else if (kind === "subtotal") {
-        const minSub = Math.max(0, Math.round(Number(rule.minSubtotal || 0)));
-        if (subtotal >= minSub) {
-          const base = discType === "percent"
-            ? Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal)
-            : rawVal;
-          disc = discType === "percent" ? calcDiscountFromBase(base, rule) : Math.round(rawVal);
-          label = `小計¥${minSub.toLocaleString()}以上`;
-        }
-      }
-
-      if (disc > 0) {
-        const ruleId = String(rule.id || label);
-        const isDisabled = !isSelfCheckout && disabledAutoDiscountIds.has(ruleId);
-        const cappedDisc = Math.min(Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal), disc);
-        const text = `自動割引(${label}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
-
-        autoDiscountEntries.push({
-          ruleId,
-          text,
-          disabled: isDisabled
-        });
-
-        if (!isDisabled && cappedDisc > 0) {
-          autoDiscountTotal += cappedDisc;
-          appliedAutoMessages.push(text);
-        }
-      }
-    });
-
+    const autoResult = calculateAutoDiscountForItems(cart, storeData, { useDisabledIds: true });
+    const autoDiscountTotal = autoResult.autoDiscountTotal;
+    const appliedAutoMessages = autoResult.appliedAutoMessages;
+    const autoDiscountEntries = autoResult.autoDiscountEntries;
     const afterItemAndAuto = Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal);
 
     let globalDiscountAmount = 0;
@@ -3891,7 +3891,8 @@ tr.prod-drag-over {
     const newBalanceUsed = Math.max(0, balanceUsed - prepaid.balance);
     const newPointsUsed = Math.max(0, pointsUsed - prepaid.points);
     const earnedPointsNow = Math.max(0, earnedPoints - prepaid.earnedPoints);
-    const stampDelta = activeMember && storeData.stampsEnabled && totals.grandTotal > 0 && !prepaid.stampAwarded ? 1 : 0;
+    const stampDeltaNew = activeMember && storeData.stampsEnabled && totals.grandTotal > 0 && !prepaid.stampAwarded ? 1 : 0;
+    const stampDelta = prepaid.stampCount + stampDeltaNew;
 
     if (!isTestMode && activeMember) {
       if (newBalanceUsed > Math.round(Number(activeMember.balance || 0))) {
@@ -3906,12 +3907,12 @@ tr.prod-drag-over {
           if (!freshSnap.exists()) return alert("会員情報が見つかりません");
           const fresh = { id: freshSnap.id, ...freshSnap.data() };
           if (fresh.suspended || fresh.qrEnabled === false) return alert("この会員カードは現在利用できません");
-          if (newBalanceUsed > Math.max(0, Math.round(Number(fresh.balance || 0)))) {
+          if (newBalanceUsed > Math.max(0, Math.round(Number(fresh.balance || 0)) - Math.round(Number(fresh.reservedBalance || 0)))) {
             activeMember = fresh;
             renderMemberCheckoutStatus();
             return alert("カード残高が不足しています。最新の残高で再確認してください。");
           }
-          if (newPointsUsed > Math.max(0, Math.round(Number(fresh.points || 0)))) {
+          if (newPointsUsed > Math.max(0, Math.round(Number(fresh.points || 0)) - Math.round(Number(fresh.reservedPoints || 0)))) {
             activeMember = fresh;
             renderMemberCheckoutStatus();
             return alert("ポイント残高が不足しています。最新のポイントで再確認してください。");
@@ -3926,8 +3927,10 @@ tr.prod-drag-over {
 
     const prevBalance = activeMember ? Math.round(Number(activeMember.balance || 0)) : 0;
     const prevPoints = activeMember ? Math.round(Number(activeMember.points || 0)) : 0;
-    const nextBalance = activeMember ? (prevBalance - newBalanceUsed) : 0;
-    const nextPoints = activeMember ? (prevPoints - newPointsUsed + earnedPointsNow) : 0;
+    const nextBalance = activeMember ? (prevBalance - newBalanceUsed - prepaid.reservedBalance) : 0;
+    const nextPoints = activeMember
+      ? (prevPoints - newPointsUsed - prepaid.reservedPoints + earnedPointsNow + prepaid.reservedEarnedPoints)
+      : 0;
 
     const saleRecord = {
       transactionId,
@@ -3948,6 +3951,7 @@ tr.prod-drag-over {
       orderCodes: Object.values(loadedOrdersMeta).map(o => o.orderCode).filter(Boolean),
       couponCode: appliedCoupon?.code || prepaid.couponCode || "",
       couponDiscount: appliedCoupon?.discountAmount || prepaid.couponDiscount || 0,
+      autoDiscountAmount: totals.autoDiscountTotal || 0,
       prepaidBalanceUsed: prepaid.balance,
       prepaidPointsUsed: prepaid.points,
       stampDelta,
@@ -3974,7 +3978,7 @@ tr.prod-drag-over {
     const orderUpdates = pendingOrderIds.map(orderId => {
       const meta = loadedOrdersMeta[orderId] || {};
       const nextStatus = storeData.orderBoardEnabled
-        ? (["preparing", "ready"].includes(meta.status) ? meta.status : "preparing")
+        ? (["pending", "preparing", "ready"].includes(meta.status) ? meta.status : "pending")
         : "completed";
       return {
         orderId,
@@ -3994,6 +3998,8 @@ tr.prod-drag-over {
         }
       };
     });
+    let reservedSettlementDone = false;
+    let reservedSettlementQueued = false;
     try {
       if (!isTestMode && storeData.stockEnabled) {
         const alreadyDeducted = loadedStockDeductedQuantities();
@@ -4009,8 +4015,35 @@ tr.prod-drag-over {
       }
 
       if (!isTestMode) {
+        const activeMemberSettlement = activeMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDeltaNew > 0 || appliedCoupon)
+          ? {
+              memberId: activeMember.id,
+              newBalanceUsed,
+              newPointsUsed,
+              earnedPointsNow,
+              stampDelta: stampDeltaNew,
+              couponCode: appliedCoupon?.code || ""
+            }
+          : null;
         if (!navigator.onLine) {
-          enqueuePosOfflineTask({ kind: "sale", saleRecord, orderIds: pendingOrderIds, orderUpdates });
+          enqueuePosOfflineTask({
+            kind: "sale",
+            saleRecord,
+            orderIds: pendingOrderIds,
+            orderUpdates,
+            reservedOrderIds: prepaid.reservedOrderIds,
+            reservedOrders: Object.values(loadedOrdersMeta).filter(isReservedMemberPayment),
+            activeMemberSettlement
+          });
+          reservedSettlementQueued = prepaid.reservedOrderIds.length > 0;
+        } else if (prepaid.reservedOrderIds.length) {
+          await settleReservedOrdersAndSaveSale({
+            saleRecord,
+            orderUpdates,
+            orders: Object.values(loadedOrdersMeta),
+            activeMemberSettlement
+          });
+          reservedSettlementDone = true;
         } else {
           const salesCol = collection(db, "stores", storeId, "sales");
           const docRef = await addDoc(salesCol, saleRecord);
@@ -4023,7 +4056,18 @@ tr.prod-drag-over {
     } catch (err) {
       console.error("[completeCheckout] sales save error (queued):", err);
       if (!isTestMode) {
-        enqueuePosOfflineTask({ kind: "sale", saleRecord, orderIds: pendingOrderIds, orderUpdates });
+        enqueuePosOfflineTask({
+          kind: "sale",
+          saleRecord,
+          orderIds: pendingOrderIds,
+          orderUpdates,
+          reservedOrderIds: prepaid.reservedOrderIds,
+          reservedOrders: Object.values(loadedOrdersMeta).filter(isReservedMemberPayment),
+          activeMemberSettlement: activeMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDeltaNew > 0 || appliedCoupon)
+            ? { memberId: activeMember.id, newBalanceUsed, newPointsUsed, earnedPointsNow, stampDelta: stampDeltaNew, couponCode: appliedCoupon?.code || "" }
+            : null
+        });
+        reservedSettlementQueued = prepaid.reservedOrderIds.length > 0;
       }
     }
 
@@ -4054,7 +4098,8 @@ tr.prod-drag-over {
     clearCart();
     lastChargeReceipt = null;
 
-    if (!isTestMode && activeMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDelta > 0 || appliedCoupon)) {
+    if (!isTestMode && !reservedSettlementDone && !reservedSettlementQueued
+      && activeMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDeltaNew > 0 || appliedCoupon)) {
       const memberLogEntry = {
         location: storeData.name,
         detail: `会計 (${transactionId})`,
@@ -4081,7 +4126,7 @@ tr.prod-drag-over {
             balanceUsed: newBalanceUsed,
             pointsUsed: newPointsUsed,
             earnedPoints: earnedPointsNow,
-            stampDelta,
+            stampDelta: stampDeltaNew,
             couponCode: appliedCoupon?.code || "",
             logEntry: memberLogEntry
           });
@@ -5151,7 +5196,8 @@ tr.prod-drag-over {
       `;
       list.appendChild(div);
     });
-    const discount = customerCouponDiscount(subtotal);
+    const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
+    const discount = autoDiscount + customerCouponDiscount(Math.max(0, subtotal - autoDiscount));
     document.getElementById("cust-subtotal-amount").textContent = `¥${subtotal.toLocaleString()}`;
     document.getElementById("cust-discount-amount").textContent = `-¥${discount.toLocaleString()}`;
     document.getElementById("cust-discount-row").classList.toggle("hidden", discount <= 0);
@@ -5209,7 +5255,7 @@ tr.prod-drag-over {
     document.getElementById("order-lookup-modal").classList.remove("hidden");
     const listDiv = document.getElementById("recent-orders-list");
     listDiv.innerHTML = "";
-    if (isSelfCheckout) return;
+    if (isSelfCheckout || storeData.orderBoardEnabled) return;
     const orders = await fetchActiveOrders();
     if (!orders.length) {
       listDiv.innerHTML = "<p class='feature-muted'>未完了の注文はありません。</p>";
@@ -8067,7 +8113,8 @@ tr.prod-drag-over {
     return custCart.reduce((sum, i) => sum + Math.round(Number(i.price || 0)) * Math.max(0, Math.round(Number(i.qty || 0))), 0);
   }
 
-  function customerCouponDiscount(subtotal = customerCartSubtotal()) {
+  function customerCouponDiscount(subtotal = Math.max(0, customerCartSubtotal()
+    - calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal)) {
     if (!storeData.couponsEnabled || !customerCouponCode) return 0;
     try {
       return findCoupon(storeData, null, customerCouponCode, subtotal)?.discountAmount || 0;
@@ -8078,7 +8125,8 @@ tr.prod-drag-over {
 
   function customerOrderTotal() {
     const subtotal = customerCartSubtotal();
-    return Math.max(0, subtotal - customerCouponDiscount(subtotal));
+    const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
+    return Math.max(0, subtotal - autoDiscount - customerCouponDiscount(Math.max(0, subtotal - autoDiscount)));
   }
 
 
@@ -8145,7 +8193,9 @@ tr.prod-drag-over {
     customerCouponCode = (byId("customer-coupon-code")?.value || "").trim().toUpperCase();
     if (!customerCouponCode) return alert("クーポンコードを入力してください");
     try {
-      const coupon = findCoupon(storeData, null, customerCouponCode, customerCartSubtotal());
+      const couponBase = Math.max(0, customerCartSubtotal()
+        - calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal);
+      const coupon = findCoupon(storeData, null, customerCouponCode, couponBase);
       alert(coupon ? `クーポンを適用しました（-${yen(coupon.discountAmount)}）` : "クーポンコードを入力してください");
     } catch (e) {
       if (memberPaymentAvailableForCustomer() && /会員限定|誕生日|見つかりません/.test(e.message)) {
@@ -8184,21 +8234,28 @@ tr.prod-drag-over {
     });
     const subtotal = items.reduce((sum, item) =>
       sum + Math.round(Number(item.price || 0)) * Math.max(0, Math.round(Number(item.qty || 0))), 0);
+    const autoDiscount = calculateAutoDiscountForItems(items, store);
+    const autoDiscountAmount = autoDiscount.autoDiscountTotal;
+    const couponBase = Math.max(0, subtotal - autoDiscountAmount);
     let coupon = null;
     let couponError = "";
     if (order.couponCode) {
       try {
-        coupon = findCoupon(store, member, order.couponCode, subtotal);
+        coupon = findCoupon(store, member, order.couponCode, couponBase);
       } catch (e) {
         couponError = e.message || "クーポンを確認できませんでした";
       }
     }
-    const couponDiscount = Math.min(subtotal, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
-    const totalAmount = Math.max(0, subtotal - couponDiscount);
+    const couponDiscount = Math.min(couponBase, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
+    const totalAmount = Math.max(0, subtotal - autoDiscountAmount - couponDiscount);
     const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
+    const reservedBalance = Math.max(0, Math.round(Number(member?.reservedBalance || 0)));
+    const availableBalance = Math.max(0, balance - reservedBalance);
     const points = Math.max(0, Math.round(Number(member?.points || 0)));
-    const balanceSufficient = balance >= totalAmount;
-    const maxPointsUsable = Math.min(points, totalAmount);
+    const reservedPoints = Math.max(0, Math.round(Number(member?.reservedPoints || 0)));
+    const availablePoints = Math.max(0, points - reservedPoints);
+    const balanceSufficient = availableBalance >= totalAmount;
+    const maxPointsUsable = Math.min(availablePoints, totalAmount);
     const requestedPoints = usePoints === true
       ? maxPointsUsable
       : Math.max(0, Math.floor(Number(usePoints || 0)));
@@ -8215,6 +8272,10 @@ tr.prod-drag-over {
       originalSubtotal: Math.max(0, Math.round(Number(order.subtotal || subtotal))),
       originalTotal: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       subtotal,
+      autoDiscountAmount,
+      autoDiscountMessages: autoDiscount.appliedAutoMessages,
+      availableBalance,
+      availablePoints,
       coupon,
       couponCode: coupon?.code || "",
       couponDiscount,
@@ -8223,7 +8284,7 @@ tr.prod-drag-over {
       balance,
       points,
       balanceSufficient,
-      shortage: Math.max(0, totalAmount - balance),
+      shortage: Math.max(0, totalAmount - availableBalance),
       localAmount: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       balanceUsed,
       pointsUsed,
@@ -8336,6 +8397,7 @@ tr.prod-drag-over {
         <div class="customer-payment-summary">
           <div class="row"><span>番号発行時の合計</span><strong>${yen(preview.originalTotal)}</strong></div>
           ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格適用後の小計</span><strong>${yen(preview.subtotal)}</strong></div>` : ""}
+          ${preview.autoDiscountAmount ? `<div class="row" style="color:var(--red);"><span>自動割引</span><strong>-${yen(preview.autoDiscountAmount)}</strong></div>` : ""}
           ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
           <div class="row"><span>カード残高で支払う</span><strong id="customer-balance-use-amount">${yen(preview.balanceUsed)}</strong></div>
@@ -8553,54 +8615,24 @@ tr.prod-drag-over {
         }
 
         const now = new Date().toISOString();
-        let stamps = Math.max(0, Math.round(Number(member.stamps || 0))) + preview.stampDelta;
         const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
         if (preview.coupon?.issued) {
           const idx = memberCoupons.findIndex(c =>
             String(c.code || "").toUpperCase() === preview.coupon.code && !c.used);
-          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: now };
-        }
-        if (preview.stampDelta && stamps >= Math.max(1, Number(freshStore.stampRequired || 10))) {
-          stamps -= Math.max(1, Number(freshStore.stampRequired || 10));
-          memberCoupons.push({
-            code: `STAMP${randomToken(8).toUpperCase()}`,
-            name: "スタンプ特典",
-            type: "yen",
-            value: Math.max(0, Number(freshStore.stampRewardYen || 0)),
-            used: false,
-            issuedAt: now
-          });
+          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: now, reservedOrderId: order.id };
         }
         const memberPatch = {
-          balance: preview.balance - preview.balanceUsed,
-          points: preview.points - preview.pointsUsed + preview.earnedPoints,
-          stamps,
-          memberCoupons,
-          visitCount: Math.max(0, Number(member.visitCount || 0)) + 1,
-          lastVisitAt: now
+          reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0))) + preview.balanceUsed,
+          reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))) + preview.pointsUsed,
+          memberCoupons
         };
-        if (preview.earnedPoints > 0 && Number(freshStore.pointExpiryDays || 0) > 0) {
-          memberPatch.pointExpiresAt = new Date(
-            Date.now() + Number(freshStore.pointExpiryDays) * 86400000
-          ).toISOString();
-        }
         tx.update(memberRefToUpdate, memberPatch);
-        if (preview.balanceUsed || preview.pointsUsed || preview.earnedPoints || preview.stampDelta) {
-          tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
-            type: "モバイル注文",
-            location: freshStore.name,
-            detail: `注文番号 ${order.orderCode}`,
-            balanceDelta: -preview.balanceUsed,
-            pointsDelta: preview.earnedPoints - preview.pointsUsed,
-            orderId: order.id,
-            orderCode: order.orderCode,
-            createdAt: now
-          });
-        }
 
         const orderPatch = {
           items: preview.items,
           subtotal: preview.subtotal,
+          autoDiscountAmount: preview.autoDiscountAmount,
+          autoDiscountMessages: preview.autoDiscountMessages,
           totalAmount: preview.totalAmount,
           couponCode: preview.couponCode,
           couponDiscount: preview.couponDiscount,
@@ -8616,6 +8648,9 @@ tr.prod-drag-over {
           paidAmount: preview.paidAmount,
           amountDue: preview.amountDue,
           memberPaymentAppliedAt: now,
+          memberPaymentSettlementStatus: "reserved",
+          memberPaymentReservedAt: now,
+          memberPaymentSettledAt: "",
           expiresAt: "",
           updatedAt: now
         };
@@ -8779,11 +8814,14 @@ tr.prod-drag-over {
             }
 
             const validated = validateOrderItems(freshStore, custCart, null);
+            const autoDiscount = calculateAutoDiscountForItems(validated.items, freshStore);
+            const autoDiscountAmount = autoDiscount.autoDiscountTotal;
+            const couponBase = Math.max(0, validated.subtotal - autoDiscountAmount);
             let coupon = null;
             let couponPending = false;
             if (customerCouponCode) {
               try {
-                coupon = findCoupon(freshStore, null, customerCouponCode, validated.subtotal);
+                coupon = findCoupon(freshStore, null, customerCouponCode, couponBase);
               } catch (e) {
                 if (memberPaymentAvailableForCustomer(freshStore)
                   && /会員限定|誕生日|見つかりません/.test(e.message)) {
@@ -8794,10 +8832,10 @@ tr.prod-drag-over {
               }
             }
             const couponDiscount = Math.min(
-              validated.subtotal,
+              couponBase,
               Math.max(0, Math.round(Number(coupon?.discountAmount || 0)))
             );
-            const totalAmount = Math.max(0, validated.subtotal - couponDiscount);
+            const totalAmount = Math.max(0, validated.subtotal - autoDiscountAmount - couponDiscount);
             const now = new Date().toISOString();
             const orderData = {
               orderCode,
@@ -8814,6 +8852,8 @@ tr.prod-drag-over {
               couponCode: coupon?.code || (couponPending ? customerCouponCode : ""),
               couponDiscount,
               couponPending,
+              autoDiscountAmount,
+              autoDiscountMessages: autoDiscount.appliedAutoMessages,
               subtotal: validated.subtotal,
               totalAmount,
               paidAmount: 0,
@@ -8912,7 +8952,9 @@ tr.prod-drag-over {
       : "";
     byId("completed-order-items-preview").innerHTML = (submittedOrderItems || [])
       .map(i => `<div style="display:flex; justify-content:space-between; padding:3px 0;"><span>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</span><span>¥${(Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0))).toLocaleString()}</span></div>`)
-      .join("") + (order.couponDiscount ? `<div style="display:flex; justify-content:space-between;"><span>クーポン</span><span>-¥${Number(order.couponDiscount).toLocaleString()}</span></div>` : "");
+      .join("")
+      + (order.autoDiscountAmount ? `<div style="display:flex; justify-content:space-between; color:var(--red);"><span>自動割引</span><span>-¥${Number(order.autoDiscountAmount).toLocaleString()}</span></div>` : "")
+      + (order.couponDiscount ? `<div style="display:flex; justify-content:space-between;"><span>クーポン</span><span>-¥${Number(order.couponDiscount).toLocaleString()}</span></div>` : "");
     renderCustomerPaymentPanel();
     const canEdit = (!order.status || order.status === "pending")
       && order.paymentStatus === "unpaid"
@@ -9130,7 +9172,8 @@ tr.prod-drag-over {
         actions.push(`<button type="button" class="primary" data-order-action="handover" data-order-id="${escapeHtml(order.id)}">受け取り完了</button>`);
       }
     }
-    actions.push(`<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}">レジに読み込む</button>`);
+    const loadDisabled = order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId;
+    actions.push(`<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${loadDisabled ? "disabled" : ""}>レジに読み込む</button>`);
     actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">キャンセル</button>`);
     return `
       <article class="order-card ${order.status === "ready" ? "ready" : ""}">
@@ -9205,6 +9248,55 @@ tr.prod-drag-over {
     await refreshOrderBoard();
   }
 
+  async function prepareOrder(order) {
+    const stockDeductedNow = await deductOrderStock(order);
+    const now = new Date().toISOString();
+    const patch = {
+      status: "preparing",
+      stockDeducted: Boolean(order.stockDeducted || stockDeductedNow),
+      preparingAt: now,
+      updatedAt: now
+    };
+    if (order.paymentStatus === "paid" && !order.saleTransactionId) {
+      const transactionId = generateTransactionId();
+      let member = null;
+      if (order.memberId) {
+        const snap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
+        if (snap.exists()) member = { id: snap.id, ...snap.data() };
+      }
+      const memberAfter = member && isReservedMemberPayment(order)
+        ? {
+            ...member,
+            balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(order.balanceUsed || 0))),
+            points: Math.round(Number(member.points || 0)) - Math.round(Number(order.pointsUsed || 0))
+              + Math.round(Number(order.earnedPoints || 0))
+          }
+        : member;
+      const saleRecord = buildPrepaidOrderSaleRecord(order, transactionId, memberAfter);
+      const result = await settleReservedOrdersAndSaveSale({
+        saleRecord,
+        orderUpdates: [{
+          orderId: order.id,
+          data: {
+            ...patch,
+            paymentStatus: "paid",
+            paidAmount: Math.round(Number(order.totalAmount || 0)),
+            amountDue: 0,
+            saleTransactionId: transactionId,
+            saleId: "",
+            checkoutCompletedAt: now,
+            expiresAt: ""
+          }
+        }],
+        orders: [order]
+      });
+      await updateOrderStatus(order.id, { saleId: result.saleId });
+    } else {
+      await updateOrderStatus(order.id, patch);
+    }
+    writeAuditLog("order_prepare", `${order.orderCode}`);
+  }
+
   async function handoverOrder(order) {
     if (order.paymentStatus !== "paid") {
       if (!confirm("この注文は未払い／一部支払いです。レジに読み込んで会計しますか？")) return;
@@ -9216,71 +9308,44 @@ tr.prod-drag-over {
     const stockDeductedNow = await deductOrderStock(order);
     if (!order.saleTransactionId) {
       const transactionId = generateTransactionId();
-      const items = JSON.parse(JSON.stringify(order.items || []));
-      const subtotal = Math.round(Number(order.subtotal || items.reduce((s, i) => s + i.price * i.qty, 0)));
-      const total = Math.round(Number(order.totalAmount || 0));
-      const taxBreakdownMap = new Map();
-      items.forEach(i => {
-        const rate = normalizeTaxRate(i.taxRate);
-        const amount = Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0));
-        const prev = taxBreakdownMap.get(rate) || { rate, taxableAmount: 0, taxAmount: 0 };
-        prev.taxableAmount += amount;
-        prev.taxAmount += calcIncludedTaxInt(amount, taxRateTenths(rate));
-        taxBreakdownMap.set(rate, prev);
-      });
-      const payments = [];
-      if (order.balanceUsed) payments.push({ method: "カード残高利用", amount: order.balanceUsed, tendered: order.balanceUsed, change: 0, prepaid: true });
-      if (order.pointsUsed) payments.push({ method: "ポイント利用", amount: order.pointsUsed, tendered: order.pointsUsed, change: 0, prepaid: true });
-      let memberForReceipt = null;
+      let member = null;
       if (order.memberId) {
-        try {
-          const memberSnap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
-          if (memberSnap.exists()) memberForReceipt = { id: memberSnap.id, ...memberSnap.data() };
-        } catch (e) {
-          console.error("[handoverOrder] member load error", e);
-        }
+        const snap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
+        if (snap.exists()) member = { id: snap.id, ...snap.data() };
       }
-      const saleRecord = {
-        transactionId,
-        items,
-        subtotal,
-        totalDiscount: Math.max(0, subtotal - total),
-        grandTotal: total,
-        tax: [...taxBreakdownMap.values()].reduce((s, t) => s + t.taxAmount, 0),
-        taxBreakdown: [...taxBreakdownMap.values()],
-        paymentMethod: payments.length > 1
-          ? payments.map(p => `${p.method}(¥${Number(p.amount).toLocaleString()})`).join(" + ")
-          : (payments[0]?.method || "会員カード払い"),
-        payments,
-        deposit: total,
-        change: 0,
-        memberId: order.memberId || "",
-        memberCode: order.memberCode || memberForReceipt?.memberCode || "",
-        memberName: memberForReceipt?.name || order.memberName || "",
-        orderIds: [order.id],
-        orderCodes: [order.orderCode],
-        couponCode: order.couponCode || "",
-        couponDiscount: order.couponDiscount || 0,
-        pointCardEnabled: Boolean(storeData.pointCardEnabled),
-        balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
-        earnedPoints: Math.round(Number(order.earnedPoints || 0)),
-        pointsUsed: Math.round(Number(order.pointsUsed || 0)),
-        totalPointsAfter: Math.round(Number(memberForReceipt?.points || 0)),
-        balanceUsed: Math.round(Number(order.balanceUsed || 0)),
-        totalBalanceAfter: Math.round(Number(memberForReceipt?.balance || 0)),
-        prepaidBalanceUsed: Math.round(Number(order.balanceUsed || 0)),
-        prepaidPointsUsed: Math.round(Number(order.pointsUsed || 0)),
-        stampDelta: order.stampAwarded ? 1 : 0,
-        cashier: getActiveCashierName(),
-        isTest: false,
-        addressee: "上様",
-        proviso: "お品代として",
-        refunded: false,
-        createdAt: new Date().toISOString()
-      };
-      const saleRef = await addDoc(collection(db, "stores", storeId, "sales"), saleRecord);
+      const memberAfter = member && isReservedMemberPayment(order)
+        ? {
+            ...member,
+            balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(order.balanceUsed || 0))),
+            points: Math.round(Number(member.points || 0)) - Math.round(Number(order.pointsUsed || 0))
+              + Math.round(Number(order.earnedPoints || 0))
+          }
+        : member;
+      const saleRecord = buildPrepaidOrderSaleRecord(order, transactionId, memberAfter);
+      const now = new Date().toISOString();
+      const result = await settleReservedOrdersAndSaveSale({
+        saleRecord,
+        orderUpdates: [{
+          orderId: order.id,
+          data: {
+            status: "completed",
+            stockDeducted: Boolean(order.stockDeducted || stockDeductedNow),
+            saleTransactionId: transactionId,
+            saleId: "",
+            checkoutCompletedAt: order.checkoutCompletedAt || now,
+            handedAt: now,
+            completedAt: now,
+            completionType: "handover",
+            updatedAt: now
+          }
+        }],
+        orders: [order]
+      });
       order.saleTransactionId = transactionId;
-      order.saleId = saleRef.id;
+      order.saleId = result.saleId;
+      await updateOrderStatus(order.id, { saleId: result.saleId });
+      writeAuditLog("order_handover", `${order.orderCode}`);
+      return;
     }
     await updateOrderStatus(order.id, {
       status: "completed",
@@ -9301,9 +9366,11 @@ tr.prod-drag-over {
     if (order.saleTransactionId) {
       return alert("この注文はすでに売上として記録されています。販売履歴から払い戻してください。");
     }
-    const paidNote = ["paid", "partial"].includes(order.paymentStatus)
-      ? `\n会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻し、付与ポイント ${Number(order.earnedPoints || 0).toLocaleString()} pt を差し引きます。`
-      : "";
+    const paidNote = isReservedMemberPayment(order)
+      ? "\n会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
+      : ["paid", "partial"].includes(order.paymentStatus)
+        ? `\n会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻し、付与ポイント ${Number(order.earnedPoints || 0).toLocaleString()} pt を差し引きます。`
+        : "";
     if (!confirm(`注文番号 ${order.orderCode} をキャンセルしますか？${paidNote}`)) return;
     if (["paid", "partial"].includes(order.paymentStatus) && !requirePermission("admin", "支払い済み注文のキャンセル")) return;
 
@@ -9313,9 +9380,29 @@ tr.prod-drag-over {
       if (!snap.exists()) throw new Error("注文が見つかりません");
       const fresh = { id: snap.id, ...snap.data() };
       if (["completed", "cancelled"].includes(fresh.status)) throw new Error("この注文はすでに完了／キャンセル済みです");
+      let member = null;
+      if (isReservedMemberPayment(fresh) && fresh.memberId) {
+        const memberSnap = await tx.get(doc(db, "stores", storeId, "members", fresh.memberId));
+        if (memberSnap.exists()) member = { id: memberSnap.id, ...memberSnap.data() };
+      }
+      if (member) {
+        const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
+        if (fresh.couponCode) {
+          const idx = memberCoupons.findIndex(c =>
+            String(c.code || "").toUpperCase() === String(fresh.couponCode).toUpperCase()
+            && c.reservedOrderId === fresh.id);
+          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "" };
+        }
+        tx.update(doc(db, "stores", storeId, "members", member.id), {
+          reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0)) - Math.round(Number(fresh.balanceUsed || 0))),
+          reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0)) - Math.round(Number(fresh.pointsUsed || 0))),
+          memberCoupons
+        });
+      }
       tx.update(orderRef, {
         status: "cancelled",
         paymentStatus: ["paid", "partial"].includes(fresh.paymentStatus) ? "refunded" : fresh.paymentStatus,
+        memberPaymentSettlementStatus: isReservedMemberPayment(fresh) ? "cancelled" : (fresh.memberPaymentSettlementStatus || ""),
         cancelledAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       });
@@ -9324,7 +9411,8 @@ tr.prod-drag-over {
     if (!claimed) return;
 
     await restoreOrderStock(claimed);
-    if (["paid", "partial"].includes(claimed.paymentStatus) && (claimed.memberId || claimed.memberCode)) {
+    if (!isReservedMemberPayment(claimed)
+      && ["paid", "partial"].includes(claimed.paymentStatus) && (claimed.memberId || claimed.memberCode)) {
       try {
         const member = await applyMemberRefundAdjustment({
           memberId: claimed.memberId || "",
@@ -9355,8 +9443,7 @@ tr.prod-drag-over {
     btn.disabled = true;
     try {
       if (btn.dataset.orderAction === "prepare") {
-        const deducted = await deductOrderStock(order);
-        await updateOrderStatus(order.id, { status: "preparing", stockDeducted: Boolean(order.stockDeducted || deducted), preparingAt: new Date().toISOString() });
+        await prepareOrder(order);
       } else if (btn.dataset.orderAction === "call" || btn.dataset.orderAction === "recall") {
         await updateOrderStatus(order.id, {
           status: "ready",
@@ -9614,16 +9701,226 @@ tr.prod-drag-over {
     });
   }
 
+  function isReservedMemberPayment(order) {
+    return order?.memberPaymentSettlementStatus === "reserved";
+  }
+
+  function buildPrepaidOrderSaleRecord(order, transactionId, memberAfter = null) {
+    const items = JSON.parse(JSON.stringify(order.items || []));
+    const subtotal = Math.round(Number(order.subtotal || items.reduce((s, i) => s + i.price * i.qty, 0)));
+    const total = Math.round(Number(order.totalAmount || 0));
+    const taxBreakdownMap = new Map();
+    items.forEach(i => {
+      const rate = normalizeTaxRate(i.taxRate);
+      const amount = Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0));
+      const prev = taxBreakdownMap.get(rate) || { rate, taxableAmount: 0, taxAmount: 0 };
+      prev.taxableAmount += amount;
+      prev.taxAmount += calcIncludedTaxInt(amount, taxRateTenths(rate));
+      taxBreakdownMap.set(rate, prev);
+    });
+    const payments = [];
+    if (order.balanceUsed) payments.push({ method: "カード残高利用", amount: order.balanceUsed, tendered: order.balanceUsed, change: 0, prepaid: true });
+    if (order.pointsUsed) payments.push({ method: "ポイント利用", amount: order.pointsUsed, tendered: order.pointsUsed, change: 0, prepaid: true });
+    return {
+      transactionId,
+      items,
+      subtotal,
+      totalDiscount: Math.max(0, subtotal - total),
+      grandTotal: total,
+      tax: [...taxBreakdownMap.values()].reduce((s, t) => s + t.taxAmount, 0),
+      taxBreakdown: [...taxBreakdownMap.values()],
+      paymentMethod: payments.length > 1
+        ? payments.map(p => `${p.method}(¥${Number(p.amount).toLocaleString()})`).join(" + ")
+        : (payments[0]?.method || "会員カード払い"),
+      payments,
+      deposit: total,
+      change: 0,
+      memberId: order.memberId || "",
+      memberCode: order.memberCode || memberAfter?.memberCode || "",
+      memberName: memberAfter?.name || order.memberName || "",
+      orderIds: [order.id],
+      orderCodes: [order.orderCode],
+      couponCode: order.couponCode || "",
+      couponDiscount: order.couponDiscount || 0,
+      autoDiscountAmount: order.autoDiscountAmount || 0,
+      pointCardEnabled: Boolean(storeData.pointCardEnabled),
+      balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
+      earnedPoints: Math.round(Number(order.earnedPoints || 0)),
+      pointsUsed: Math.round(Number(order.pointsUsed || 0)),
+      totalPointsAfter: Math.round(Number(memberAfter?.points || 0)),
+      balanceUsed: Math.round(Number(order.balanceUsed || 0)),
+      totalBalanceAfter: Math.round(Number(memberAfter?.balance || 0)),
+      prepaidBalanceUsed: Math.round(Number(order.balanceUsed || 0)),
+      prepaidPointsUsed: Math.round(Number(order.pointsUsed || 0)),
+      stampDelta: order.stampAwarded ? 1 : 0,
+      cashier: getActiveCashierName(),
+      isTest: false,
+      addressee: "上様",
+      proviso: "お品代として",
+      refunded: false,
+      createdAt: new Date().toISOString()
+    };
+  }
+
+  async function settleReservedOrdersAndSaveSale({ saleRecord, orderUpdates, orders, activeMemberSettlement = null }) {
+    const saleRef = doc(collection(db, "stores", storeId, "sales"));
+    const orderList = (orders || []).filter(Boolean);
+    const memberIds = [...new Set([
+      ...orderList.filter(isReservedMemberPayment).map(o => o.memberId).filter(Boolean),
+      activeMemberSettlement?.memberId
+    ].filter(Boolean))];
+    const result = await runTransaction(db, async (tx) => {
+      const freshOrders = [];
+      for (const order of orderList) {
+        const snap = await tx.get(doc(db, "stores", storeId, "orders", order.id));
+        if (!snap.exists()) throw new Error(`注文番号 ${order.orderCode || ""} が見つかりません`);
+        freshOrders.push({ id: snap.id, ...snap.data() });
+      }
+      const members = new Map();
+      for (const memberId of memberIds) {
+        const snap = await tx.get(doc(db, "stores", storeId, "members", memberId));
+        if (!snap.exists()) throw new Error("会員が見つかりません");
+        members.set(memberId, { id: snap.id, ...snap.data() });
+      }
+      const now = new Date().toISOString();
+      const memberPatches = new Map();
+      const memberLogs = new Map();
+      const patchFor = (memberId) => {
+        if (!memberPatches.has(memberId)) {
+          const member = members.get(memberId);
+          memberPatches.set(memberId, {
+            balance: Math.max(0, Math.round(Number(member.balance || 0))),
+            points: Math.round(Number(member.points || 0)),
+            reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0))),
+            reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))),
+            stamps: Math.max(0, Math.round(Number(member.stamps || 0))),
+            memberCoupons: Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [],
+            visitCount: Math.max(0, Number(member.visitCount || 0)),
+            lastVisitAt: member.lastVisitAt || ""
+          });
+          memberLogs.set(memberId, { balanceDelta: 0, pointsDelta: 0, orderId: "", orderCode: "" });
+        }
+        return memberPatches.get(memberId);
+      };
+      const awardStamp = (patch) => {
+        patch.stamps += 1;
+        const required = Math.max(1, Number(storeData.stampRequired || 10));
+        if (patch.stamps >= required) {
+          patch.stamps -= required;
+          patch.memberCoupons.push({
+            code: `STAMP${randomToken(8).toUpperCase()}`,
+            name: "スタンプ特典",
+            type: "yen",
+            value: Math.max(0, Number(storeData.stampRewardYen || 0)),
+            used: false,
+            issuedAt: now
+          });
+        }
+      };
+
+      for (const order of freshOrders) {
+        if (!isReservedMemberPayment(order)) continue;
+        if (!order.memberId || !members.has(order.memberId)) throw new Error("会員が見つかりません");
+        const patch = patchFor(order.memberId);
+        const balanceUsed = Math.max(0, Math.round(Number(order.balanceUsed || 0)));
+        const pointsUsed = Math.max(0, Math.round(Number(order.pointsUsed || 0)));
+        const earnedPoints = Math.max(0, Math.round(Number(order.earnedPoints || 0)));
+        if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
+        patch.balance -= balanceUsed;
+        patch.points = patch.points - pointsUsed + earnedPoints;
+        patch.reservedBalance = Math.max(0, patch.reservedBalance - balanceUsed);
+        patch.reservedPoints = Math.max(0, patch.reservedPoints - pointsUsed);
+        if (order.stampAwarded) awardStamp(patch);
+        patch.visitCount += 1;
+        patch.lastVisitAt = now;
+        if (earnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
+          patch.pointExpiresAt = new Date(Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
+        }
+        const log = memberLogs.get(order.memberId);
+        log.balanceDelta -= balanceUsed;
+        log.pointsDelta += earnedPoints - pointsUsed;
+        log.orderId = order.id;
+        log.orderCode = order.orderCode || "";
+      }
+
+      if (activeMemberSettlement?.memberId && members.has(activeMemberSettlement.memberId)) {
+        const patch = patchFor(activeMemberSettlement.memberId);
+        const balanceUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newBalanceUsed || 0)));
+        const pointsUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newPointsUsed || 0)));
+        const earnedPoints = Math.max(0, Math.round(Number(activeMemberSettlement.earnedPointsNow || 0)));
+        if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
+        patch.balance -= balanceUsed;
+        patch.points = patch.points - pointsUsed + earnedPoints;
+        if (activeMemberSettlement.stampDelta) awardStamp(patch);
+        if (activeMemberSettlement.couponCode) {
+          const idx = patch.memberCoupons.findIndex(c =>
+            String(c.code || "").toUpperCase() === String(activeMemberSettlement.couponCode).toUpperCase() && !c.used);
+          if (idx >= 0) patch.memberCoupons[idx] = { ...patch.memberCoupons[idx], used: true, usedAt: now };
+        }
+        const log = memberLogs.get(activeMemberSettlement.memberId);
+        log.balanceDelta -= balanceUsed;
+        log.pointsDelta += earnedPoints - pointsUsed;
+      }
+
+      tx.set(saleRef, saleRecord);
+      for (const [memberId, patch] of memberPatches.entries()) {
+        tx.update(doc(db, "stores", storeId, "members", memberId), patch);
+        const log = memberLogs.get(memberId);
+        if (log.balanceDelta || log.pointsDelta) {
+          tx.set(doc(collection(db, "stores", storeId, "members", memberId, "logs")), {
+            type: "商品会計",
+            location: storeData.name,
+            detail: `会計 (${saleRecord.transactionId})`,
+            balanceDelta: log.balanceDelta,
+            pointsDelta: log.pointsDelta,
+            transactionId: saleRecord.transactionId,
+            orderId: log.orderId,
+            orderCode: log.orderCode,
+            createdAt: now
+          });
+        }
+      }
+      const updatesById = new Map((orderUpdates || []).map(entry => [entry.orderId, entry.data]));
+      for (const order of freshOrders) {
+        const patch = { ...(updatesById.get(order.id) || {}) };
+        if (isReservedMemberPayment(order)) {
+          patch.memberPaymentSettlementStatus = "settled";
+          patch.memberPaymentSettledAt = now;
+        }
+        if (Object.keys(patch).length) {
+          tx.update(doc(db, "stores", storeId, "orders", order.id), patch);
+        }
+      }
+      return {
+        saleId: saleRef.id,
+        members: [...memberPatches.entries()].map(([memberId, patch]) => ({ ...members.get(memberId), ...patch }))
+      };
+    });
+    saleRecord.id = result.saleId;
+    result.members.forEach(member => upsertMember(member));
+    return result;
+  }
+
   function loadedPrepaidTotals() {
     return Object.values(loadedOrdersMeta).reduce((acc, order) => {
       acc.balance += Math.max(0, Math.round(Number(order.balanceUsed || 0)));
       acc.points += Math.max(0, Math.round(Number(order.pointsUsed || 0)));
       acc.earnedPoints += Math.max(0, Math.round(Number(order.earnedPoints || 0)));
       acc.stampAwarded = acc.stampAwarded || Boolean(order.stampAwarded);
+      acc.stampCount += order.stampAwarded ? 1 : 0;
+      if (isReservedMemberPayment(order)) {
+        acc.reservedBalance += Math.max(0, Math.round(Number(order.balanceUsed || 0)));
+        acc.reservedPoints += Math.max(0, Math.round(Number(order.pointsUsed || 0)));
+        acc.reservedEarnedPoints += Math.max(0, Math.round(Number(order.earnedPoints || 0)));
+        acc.reservedStampCount += order.stampAwarded ? 1 : 0;
+        acc.reservedOrderIds.push(order.id);
+      }
       acc.couponCode = acc.couponCode || order.couponCode || "";
       acc.couponDiscount += Math.max(0, Math.round(Number(order.couponDiscount || 0)));
       return acc;
-    }, { balance: 0, points: 0, earnedPoints: 0, stampAwarded: false, couponCode: "", couponDiscount: 0 });
+    }, { balance: 0, points: 0, earnedPoints: 0, stampAwarded: false, stampCount: 0,
+      reservedBalance: 0, reservedPoints: 0, reservedEarnedPoints: 0,
+      reservedStampCount: 0, reservedOrderIds: [], couponCode: "", couponDiscount: 0 });
   }
 
   function loadedPrepaidSplitPayments() {
@@ -9734,11 +10031,13 @@ tr.prod-drag-over {
     }
     startOrderBoardListener();
     syncPosActionStatesForMode();
+    syncFeatureUi();
     applyAdminPermissionUi();
     writeAuditLog("order_board_settings", `注文ボード:${storeData.orderBoardEnabled ? "ON" : "OFF"}`);
   };
 
   window.openCallDisplay = () => {
+    if (!storeData.orderBoardEnabled) return;
     if (!currentUser) return alert("ログインしてください。");
     if (!storeData.orderCallDisplayEnabled) return alert("先に呼び出し画面をONにして保存してください");
     const base = window.location.href.split("?")[0];
@@ -9898,6 +10197,12 @@ tr.prod-drag-over {
   };
 
   function syncFeatureUi() {
+    const displayBtn = byId("open-call-display-btn");
+    if (displayBtn) {
+      displayBtn.disabled = !storeData.orderBoardEnabled;
+      displayBtn.style.opacity = storeData.orderBoardEnabled ? "" : "0.45";
+      displayBtn.style.cursor = storeData.orderBoardEnabled ? "" : "not-allowed";
+    }
     byId("refund-member-panel")?.classList.toggle("hidden", !isRefundMode);
     const refundStatus = byId("refund-member-status");
     if (refundStatus) {
