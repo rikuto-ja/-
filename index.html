@@ -699,6 +699,34 @@ tr.prod-drag-over {
   .display-subgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; max-width:1100px; margin:0 auto; }
   .wallet-wrap { max-width:760px; margin:0 auto; }
   .option-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:10px; margin:8px 0; background:#fff; }
+
+  .product-option-editor { border:2px solid var(--border); border-radius:6px; padding:10px; background:var(--gray); }
+  .product-option-editor-head, .product-option-editor-row {
+    display:grid; grid-template-columns:minmax(150px,2fr) minmax(100px,1fr) minmax(90px,.8fr) auto;
+    gap:8px; align-items:center; margin-top:8px;
+  }
+  .product-option-editor-head { font-size:13px; font-weight:bold; color:var(--dark-gray); }
+  .product-option-editor-row button { padding:8px 10px; white-space:nowrap; }
+  .customer-payment-panel { width:100%; max-width:520px; border:3px solid var(--border); border-radius:8px; padding:16px; margin:4px 0 18px; background:#fff; text-align:left; }
+  .customer-payment-panel h3 { text-align:center; font-size:20px; margin-bottom:10px; }
+  .customer-payment-choices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+  .customer-payment-choices button { padding:16px 10px; font-size:17px; }
+  .customer-payment-summary { display:grid; gap:6px; margin:12px 0; font-size:15px; }
+  .customer-payment-summary .row { display:flex; justify-content:space-between; gap:12px; }
+  .example-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .example-chip { padding:5px 9px; font-size:12px; border-radius:999px; font-weight:normal; }
+  .option-qty-controls { display:flex; align-items:center; gap:8px; }
+  .option-qty-controls button { width:42px; height:42px; padding:0; font-size:20px; }
+  .option-qty-controls strong { min-width:30px; text-align:center; font-size:18px; }
+  #call-display-screen .display-controls { transition:opacity .25s ease; }
+  #call-display-screen.display-controls-hidden { cursor:none; }
+  #call-display-screen.display-controls-hidden .display-controls { opacity:0; pointer-events:none; }
+  #display-sound-toggle-btn[aria-pressed="true"] { background:var(--fg); color:var(--bg); }
+  @media (max-width:640px) {
+    .product-option-editor-head, .product-option-editor-row { grid-template-columns:minmax(110px,1fr) 82px 72px auto; gap:5px; }
+    .product-option-editor-row button { padding:7px 6px; font-size:12px; }
+    .customer-payment-choices { grid-template-columns:1fr; }
+  }
   .admin-tabs { position:sticky; top:-20px; background:var(--bg); z-index:2; padding-top:4px; }
   @media (max-width:768px) {
     #call-display-screen, #member-wallet-screen { padding:14px; }
@@ -738,7 +766,6 @@ tr.prod-drag-over {
     <div class="header-controls" id="staff-header-controls">
       <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
       <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード</button>
-      <button type="button" id="order-board-header-btn" class="hidden" onclick="openOrderBoard()">注文ボード <span id="order-board-badge"></span></button>
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
       <button type="button" onclick="openAdminModal()">メニュー</button>
     </div>
@@ -839,6 +866,7 @@ tr.prod-drag-over {
     <p id="completed-order-status-text" style="font-size: 15px; font-weight:bold;">受付済みです</p>
     <p style="font-size: 14px; color: var(--dark-gray);">レジにて以下の番号をお伝えください</p>
     <div id="completed-order-code-display" style="font-size: 56px; font-weight: bold; border: 3px solid var(--border); padding: 16px 36px; border-radius: 8px; margin: 20px 0;">----</div>
+    <div id="customer-payment-panel"></div>
     <div id="completed-order-payment-text" style="font-weight:bold; margin-bottom:8px;"></div>
     <div id="completed-order-pickup-text" class="feature-muted"></div>
     <div id="completed-order-items-preview" style="max-width: 400px; width: 100%; text-align: left; border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; padding: 10px 0; margin-bottom: 24px; font-size: 14px;"></div>
@@ -1132,7 +1160,21 @@ tr.prod-drag-over {
           <option value="custom">任意の税率(%)</option>
         </select>
         <input type="number" id="prod-tax-custom" class="hidden" step="0.1" min="0" max="100" placeholder="税率(例: 5)">
-        <input type="text" id="prod-options" placeholder="オプション 例: 大盛り:+100, チーズ:+150">
+        <div class="product-option-editor" style="grid-column:1/-1;">
+          <div style="display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap;">
+            <strong>商品オプション</strong>
+            <span class="feature-muted">金額は1個あたり、上限個数は商品1個あたりです。</span>
+          </div>
+          <div class="product-option-editor-head" aria-hidden="true">
+            <span>オプション名</span><span>金額（円）</span><span>上限個数</span><span>操作</span>
+          </div>
+          <div id="prod-option-editor-list"></div>
+          <div class="feature-actions" style="margin-top:10px;">
+            <button type="button" onclick="addProductOptionRow()">＋ オプションを追加</button>
+            <button type="button" onclick="addProductOptionRows(3)">3行追加</button>
+          </div>
+          <p class="feature-muted" style="margin-top:8px;">空欄の行は保存されません。選択画面を使うには「モバイル・呼び出し」で商品オプションをONにしてください。</p>
+        </div>
         <input type="number" id="prod-member-price" placeholder="会員価格（任意）">
         <input type="number" id="prod-low-stock" placeholder="在庫警告数（任意）">
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
@@ -1380,6 +1422,15 @@ tr.prod-drag-over {
           <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="5" placeholder="60"></label>
           <label>ポイント有効期限（日、0で無期限） <input type="number" id="feature-point-expiry-days" min="0" placeholder="0"></label>
         </div>
+        <div class="feature-grid" style="margin-top:14px;">
+          <label style="font-weight:bold;">注文メモの例（1行に1つ）
+            <textarea id="feature-order-note-examples" rows="3" style="width:100%; margin-top:4px;" placeholder="例：袋は不要です"></textarea>
+          </label>
+          <label style="font-weight:bold;">商品メモの例（1行に1つ）
+            <textarea id="feature-product-note-examples" rows="3" style="width:100%; margin-top:4px;" placeholder="例：色は青でお願いします"></textarea>
+          </label>
+        </div>
+        <p class="feature-muted" style="margin-top:6px;">最初の例が入力欄の薄い文字になり、すべての例がタップで入れられる候補として表示されます。空欄にすると例は表示されません。</p>
         <div class="feature-actions" style="margin-top:12px;">
           <button type="button" class="primary" onclick="saveFeatureSettings()">機能設定を保存</button>
           <button type="button" onclick="openOrderBoard()">注文ボードを開く</button>
@@ -1569,10 +1620,11 @@ tr.prod-drag-over {
       <div id="display-store-name" style="font-size:28px; font-weight:bold;">呼び出し画面</div>
       <div id="display-status-text" class="feature-muted">読み込み中…</div>
     </div>
-    <div class="feature-actions">
+    <div class="feature-actions display-controls" id="display-controls">
       <span id="display-clock" style="font-size:24px; font-weight:bold;"></span>
-      <button type="button" onclick="enableDisplaySound()">音声を有効化</button>
-      <button type="button" onclick="toggleDisplayFullscreen()">全画面</button>
+      <button type="button" onclick="returnToPosFromDisplay()">POSに戻る</button>
+      <button type="button" id="display-sound-toggle-btn" aria-pressed="false" onclick="toggleDisplaySound()">音声：OFF（タップでON）</button>
+      <button type="button" id="display-fullscreen-btn" onclick="toggleDisplayFullscreen()">全画面にする</button>
     </div>
   </div>
   <h2 style="text-align:center; font-size:30px; margin-top:24px;">お呼び出し中</h2>
@@ -1622,8 +1674,9 @@ tr.prod-drag-over {
       <button type="button" onclick="closeModal('product-options-modal')">閉じる</button>
     </div>
     <div id="product-options-list"></div>
-    <label style="font-weight:bold; display:block; margin:12px 0 4px;">メモ（例: 玉ねぎ抜き）</label>
+    <label id="product-options-note-label" style="font-weight:bold; display:block; margin:12px 0 4px;">メモ（任意）</label>
     <input type="text" id="product-options-note" placeholder="任意">
+    <div id="product-options-note-examples" class="example-chips"></div>
     <div style="display:flex; gap:8px; align-items:center; margin-top:14px;">
       <button type="button" onclick="changeOptionQty(-1)">−</button>
       <strong id="product-options-qty" style="min-width:36px; text-align:center;">1</strong>
@@ -1727,6 +1780,7 @@ tr.prod-drag-over {
       <button type="button" onclick="closeBarcodeScannerModal()">閉じる</button>
     </div>
     <div id="barcode-reader-box" style="width: 100%; min-height: 240px; border: 2px solid var(--border); margin-bottom: 12px;"></div>
+    <p id="barcode-scanner-status" class="feature-muted" style="margin-bottom:12px;"></p>
     <div id="barcode-manual-input-area">
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">カメラで読み取れない場合は手入力またはスキャナ入力してください。</p>
       <div style="display: flex; gap: 8px;">
@@ -2002,6 +2056,8 @@ tr.prod-drag-over {
       coupons: [],
       stampRequired: 10,
       stampRewardYen: 300,
+      orderNoteExamples: "例：袋は不要です\n例：ギフト用に包装してください\n例：受取時に声をかけてください",
+      productNoteExamples: "例：色は青でお願いします\n例：サイズを確認してください\n例：包装してください",
       staffRoles: {}
     };
   }
@@ -2185,10 +2241,15 @@ tr.prod-drag-over {
   let customerCouponCode = "";
   let customerPickupChoice = "asap";
   let customerOrderNote = "";
+  let pendingMemberPayment = null;
+  let customerLocalPaymentChosen = false;
+  let isPayingCustomerOrder = false;
   let orderBoardOrders = [];
   let unsubscribeOrderBoard = null;
   let knownOrderIds = new Set();
   let displaySoundEnabled = false;
+  let displayControlsTimer = null;
+  let displayOrders = [];
   let lastDisplayReadyKey = "";
   let optionTarget = null;
   let unsubscribeOrderStatus = null;
@@ -2506,7 +2567,7 @@ tr.prod-drag-over {
       cart.push({
         productId: product.id,
         name: product.name,
-        price: basePrice + options.reduce((sum, o) => sum + o.priceDelta, 0),
+        price: basePrice + selectedOptionsTotal(options),
         basePrice,
         options,
         note: String(note || ""),
@@ -4710,13 +4771,13 @@ tr.prod-drag-over {
           const latestProd = storeData.products.find(p => p.id === item.productId);
           if (!latestProd) return null;
           const options = normalizeSelectedOptions(latestProd, item.options || []);
-          const basePrice = productUnitPrice(latestProd, customerMember);
+          const basePrice = productUnitPrice(latestProd, null);
           return {
             ...item,
             name: latestProd.name,
             basePrice,
             options,
-            price: basePrice + options.reduce((sum, o) => sum + o.priceDelta, 0),
+            price: basePrice + selectedOptionsTotal(options),
             taxRate: normalizeTaxRate(latestProd.taxRate),
             qty: item.qty
           };
@@ -4761,11 +4822,11 @@ tr.prod-drag-over {
       btn.className = "product-btn";
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
       if (soldOut) btn.classList.add("out-of-stock");
-      const displayPrice = productUnitPrice(p, customerMember);
+      const displayPrice = productUnitPrice(p, null);
       btn.innerHTML = `
         <div class="p-name">${escapeHtml(p.name)}${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
         <div class="p-bottom">
-          <span class="p-price">¥${Number(displayPrice || 0).toLocaleString()}${customerMember && p.memberPrice != null ? " 会員" : ""}</span>
+          <span class="p-price">¥${Number(displayPrice || 0).toLocaleString()}</span>
           <span class="p-stock">残:${p.stock}</span>
         </div>
       `;
@@ -4899,6 +4960,12 @@ tr.prod-drag-over {
   };
 
   async function loadOrderIntoCart(docId, orderData) {
+    if (orderData?.paymentMethodChoice === "pending"
+      && orderData?.paymentStatus === "unpaid"
+      && !orderData?.memberPaymentAppliedAt
+      && !confirm(`注文番号 ${orderData.orderCode} は、お客様が支払い方法を選択中の可能性があります。\n今レジに読み込むと、会員カード払いの結果と競合する場合があります。続けますか？`)) {
+      return;
+    }
     if (loadedOrderDocIds.includes(docId)) {
       return alert(`注文番号「${orderData.orderCode}」はすでにカートに追加されています。`);
     }
@@ -5038,6 +5105,7 @@ tr.prod-drag-over {
     if (isSelfCheckout) return;
     if (!requirePermission("cashier", "メニュー")) return;
     renderAdminProducts();
+    ensureProductOptionEditor();
     renderAdminInventory();
     renderStaffTabUI();
     renderAdminDiscounts();
@@ -5355,7 +5423,7 @@ tr.prod-drag-over {
       tr.dataset.prodIdx = String(idx);
       tr.innerHTML = `
         <td><span class="prod-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span></td>
-        <td>${escapeHtml(p.name)}</td>
+        <td>${escapeHtml(p.name)}${Array.isArray(p.options) && p.options.length ? `<br><small class="feature-muted">オプション ${p.options.length}件</small>` : ""}</td>
         <td>${escapeHtml(p.category || "")}</td>
         <td>¥${Number(p.price || 0).toLocaleString()}</td>
         <td>${rate}%</td>
@@ -5409,7 +5477,9 @@ tr.prod-drag-over {
     }
 
     const barcode = (document.getElementById("prod-barcode")?.value || "").trim();
-    const options = parseProductOptionsText(document.getElementById("prod-options")?.value || "");
+    const collectedOptions = collectProductOptionsFromEditor();
+    if (collectedOptions.error) return alert(collectedOptions.error);
+    const options = collectedOptions.options;
     const memberPriceRaw = document.getElementById("prod-member-price")?.value;
     const memberPrice = memberPriceRaw === "" || memberPriceRaw == null ? null : Math.max(0, Math.round(Number(memberPriceRaw) || 0));
     const lowStockRaw = document.getElementById("prod-low-stock")?.value;
@@ -5435,7 +5505,7 @@ tr.prod-drag-over {
     }
     document.getElementById("prod-stock").value = "";
     if (document.getElementById("prod-barcode")) document.getElementById("prod-barcode").value = "";
-    if (document.getElementById("prod-options")) document.getElementById("prod-options").value = "";
+    renderProductOptionEditor([]);
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = "";
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = false;
@@ -5454,7 +5524,7 @@ tr.prod-drag-over {
     renderCategorySelectOptions(p.category || "一般");
     document.getElementById("prod-stock").value = p.stock;
     if (document.getElementById("prod-barcode")) document.getElementById("prod-barcode").value = p.barcode || "";
-    if (document.getElementById("prod-options")) document.getElementById("prod-options").value = formatProductOptionsText(p.options);
+    renderProductOptionEditor(p.options || []);
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = p.memberPrice ?? "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = p.lowStockThreshold ?? "";
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = Boolean(p.soldOut);
@@ -6884,13 +6954,19 @@ tr.prod-drag-over {
       (typeof storeData !== "undefined" && storeData && storeData.isSelfCheckout)
     );
     console.log("[openBarcodeScannerModal]", { target, isSelf });
-    const hideManualForSelfMember = target === "member" && isSelf;
+    const hideManualForSelfMember = target === "customer-member" || (target === "member" && isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
       target === "product" ? "商品バーコード読み取り" :
       target === "member" || target === "customer-member" ? "会員カード読み取り" : "POSバーコード読み取り";
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
+    const scannerStatus = document.getElementById("barcode-scanner-status");
+    if (scannerStatus) {
+      scannerStatus.textContent = target === "customer-member"
+        ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
+        : "";
+    }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
 
     if (window.Html5Qrcode) {
@@ -6908,7 +6984,16 @@ tr.prod-drag-over {
         );
       } catch (err) {
         console.log("カメラ起動スキップ:", err);
+        const scannerStatus = document.getElementById("barcode-scanner-status");
+        if (scannerStatus) {
+          scannerStatus.textContent = target === "customer-member"
+            ? "カメラを起動できませんでした。ブラウザでカメラを許可するか、現地払いを選んでください。"
+            : "カメラを起動できませんでした。";
+        }
       }
+    } else {
+      const scannerStatus = document.getElementById("barcode-scanner-status");
+      if (scannerStatus) scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
     }
   };
 
@@ -6947,6 +7032,9 @@ tr.prod-drag-over {
   }
 
   window.confirmManualBarcode = () => {
+    if (barcodeScanTarget === "customer-member") {
+      return alert("会員カード払いはQRコードの読み取りだけです。会員番号の手入力・検索はできません。");
+    }
     applyScannedBarcode(document.getElementById("manual-barcode-input").value);
   };
 
@@ -7244,29 +7332,172 @@ tr.prod-drag-over {
     window.print();
   }
 
+
+  function normalizeProductOptionDefinition(option) {
+    const name = String(option?.name || "").trim();
+    if (!name) return null;
+    return {
+      name,
+      priceDelta: Math.round(Number(option?.priceDelta || 0)),
+      maxQty: Math.max(1, Math.min(99, Math.floor(Number(option?.maxQty || 1)) || 1))
+    };
+  }
+
+  // Kept for compatibility with older saved/imported text formats.
   function parseProductOptionsText(text) {
     return String(text || "").split(",").map(part => part.trim()).filter(Boolean).map(part => {
-      const match = part.match(/^(.+?)(?:\s*:\s*\+?(-?\d+))?$/);
-      return { name: (match?.[1] || part).trim(), priceDelta: Math.round(Number(match?.[2] || 0)) };
-    }).filter(o => o.name);
+      const match = part.match(/^(.+?)(?:\s*:\s*\+?(-?\d+)(?:\s*(?:x|×|:)\s*(\d+))?)?$/i);
+      return normalizeProductOptionDefinition({
+        name: (match?.[1] || part).trim(),
+        priceDelta: Number(match?.[2] || 0),
+        maxQty: Number(match?.[3] || 1)
+      });
+    }).filter(Boolean);
   }
 
   function formatProductOptionsText(options) {
     return (Array.isArray(options) ? options : [])
-      .map(o => `${o.name}:${Number(o.priceDelta || 0) >= 0 ? "+" : ""}${Math.round(Number(o.priceDelta || 0))}`)
+      .map(normalizeProductOptionDefinition).filter(Boolean)
+      .map(o => `${o.name}:${o.priceDelta >= 0 ? "+" : ""}${o.priceDelta}${o.maxQty > 1 ? `x${o.maxQty}` : ""}`)
       .join(", ");
   }
 
   function normalizeSelectedOptions(product, selected) {
     const definitions = new Map((Array.isArray(product?.options) ? product.options : [])
-      .map(o => [String(o.name), Math.round(Number(o.priceDelta || 0))]));
-    const seen = new Set();
-    return (Array.isArray(selected) ? selected : []).map(o => {
+      .map(normalizeProductOptionDefinition).filter(Boolean)
+      .map(o => [o.name, o]));
+    const quantities = new Map();
+    (Array.isArray(selected) ? selected : []).forEach(o => {
       const name = String(typeof o === "string" ? o : o?.name || "");
-      if (!definitions.has(name) || seen.has(name)) return null;
-      seen.add(name);
-      return { name, priceDelta: definitions.get(name) };
+      if (!definitions.has(name)) return;
+      const qty = Math.max(0, Math.floor(Number(typeof o === "string" ? 1 : o?.qty ?? 1)) || 0);
+      quantities.set(name, (quantities.get(name) || 0) + qty);
+    });
+    return [...quantities.entries()].map(([name, qty]) => {
+      const definition = definitions.get(name);
+      const clampedQty = Math.min(definition.maxQty, qty);
+      return clampedQty > 0
+        ? { name, priceDelta: definition.priceDelta, qty: clampedQty, maxQty: definition.maxQty }
+        : null;
     }).filter(Boolean);
+  }
+
+  function selectedOptionsTotal(options) {
+    return (Array.isArray(options) ? options : []).reduce((sum, o) =>
+      sum + Math.round(Number(o.priceDelta || 0)) * Math.max(0, Math.floor(Number(o.qty ?? 1)) || 0), 0);
+  }
+
+  function createProductOptionRow(option = {}, focusName = false) {
+    const list = byId("prod-option-editor-list");
+    if (!list) return;
+    const definition = normalizeProductOptionDefinition(option) || { name: "", priceDelta: "", maxQty: 1 };
+    const row = document.createElement("div");
+    row.className = "product-option-editor-row";
+
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.dataset.optionField = "name";
+    nameInput.placeholder = "例：追加トッピング";
+    nameInput.value = definition.name;
+    nameInput.setAttribute("aria-label", "オプション名");
+
+    const priceInput = document.createElement("input");
+    priceInput.type = "number";
+    priceInput.step = "1";
+    priceInput.dataset.optionField = "priceDelta";
+    priceInput.placeholder = "0";
+    priceInput.value = definition.name ? definition.priceDelta : "";
+    priceInput.setAttribute("aria-label", "オプション金額（円）");
+
+    const maxInput = document.createElement("input");
+    maxInput.type = "number";
+    maxInput.min = "1";
+    maxInput.max = "99";
+    maxInput.step = "1";
+    maxInput.dataset.optionField = "maxQty";
+    maxInput.value = definition.maxQty;
+    maxInput.setAttribute("aria-label", "オプション上限個数");
+
+    const actions = document.createElement("div");
+    actions.className = "feature-actions";
+    actions.style.flexWrap = "nowrap";
+    const duplicateBtn = document.createElement("button");
+    duplicateBtn.type = "button";
+    duplicateBtn.textContent = "複製";
+    duplicateBtn.onclick = () => {
+      const current = collectProductOptionRow(row);
+      createProductOptionRow(current || {}, true);
+    };
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "danger";
+    deleteBtn.textContent = "削除";
+    deleteBtn.onclick = () => {
+      row.remove();
+      if (!list.children.length) createProductOptionRow();
+    };
+    actions.append(duplicateBtn, deleteBtn);
+    row.append(nameInput, priceInput, maxInput, actions);
+    list.appendChild(row);
+    if (focusName) nameInput.focus();
+  }
+  window.addProductOptionRow = (option, focusName) => createProductOptionRow(option || {}, Boolean(focusName));
+  window.addProductOptionRows = (count = 1) => {
+    const rows = Math.max(1, Math.min(20, Math.floor(Number(count) || 1)));
+    for (let i = 0; i < rows; i++) createProductOptionRow({}, i === 0);
+  };
+
+  function collectProductOptionRow(row) {
+    const name = row.querySelector('[data-option-field="name"]')?.value.trim() || "";
+    const priceRaw = row.querySelector('[data-option-field="priceDelta"]')?.value ?? "";
+    const maxRaw = row.querySelector('[data-option-field="maxQty"]')?.value ?? "";
+    if (!name && priceRaw === "") return null;
+    return {
+      name,
+      priceDelta: priceRaw === "" ? 0 : Math.round(Number(priceRaw)),
+      maxQty: maxRaw === "" ? 1 : Math.floor(Number(maxRaw))
+    };
+  }
+
+  function collectProductOptionsFromEditor() {
+    const list = byId("prod-option-editor-list");
+    if (!list) return { options: [], error: "" };
+    const options = [];
+    const names = new Set();
+    for (const row of list.querySelectorAll(".product-option-editor-row")) {
+      const raw = collectProductOptionRow(row);
+      if (!raw) continue;
+      if (!raw.name) return { options: [], error: "オプション名を入力してください。金額だけの行は保存できません。" };
+      if (!Number.isFinite(raw.priceDelta)) return { options: [], error: `オプション「${raw.name}」の金額を正しく入力してください。` };
+      if (!Number.isFinite(raw.maxQty) || raw.maxQty < 1 || raw.maxQty > 99) {
+        return { options: [], error: `オプション「${raw.name}」の上限個数は1〜99で入力してください。` };
+      }
+      if (names.has(raw.name)) return { options: [], error: `オプション名「${raw.name}」が重複しています。名前を変えてください。` };
+      names.add(raw.name);
+      options.push(normalizeProductOptionDefinition(raw));
+    }
+    return { options, error: "" };
+  }
+
+  function renderProductOptionEditor(options = []) {
+    const list = byId("prod-option-editor-list");
+    if (!list) return;
+    list.innerHTML = "";
+    const definitions = (Array.isArray(options) ? options : [])
+      .map(normalizeProductOptionDefinition).filter(Boolean);
+    if (!definitions.length) {
+      createProductOptionRow();
+      createProductOptionRow();
+      createProductOptionRow();
+      return;
+    }
+    definitions.forEach(option => createProductOptionRow(option));
+    createProductOptionRow();
+  }
+
+  function ensureProductOptionEditor() {
+    const list = byId("prod-option-editor-list");
+    if (list && !list.children.length) renderProductOptionEditor([]);
   }
 
   function productUnitPrice(product, member) {
@@ -7276,28 +7507,72 @@ tr.prod-drag-over {
     return Math.max(0, Math.round(Number(product?.price || 0)));
   }
 
+
   function cartLineKey(productId, options = [], note = "") {
-    return JSON.stringify([productId, (options || []).map(o => o.name).sort(), String(note || "")]);
+    const optionKey = (options || [])
+      .map(o => [String(o.name || ""), Math.max(1, Math.floor(Number(o.qty ?? 1)) || 1)])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return JSON.stringify([productId, optionKey, String(note || "")]);
   }
 
   function cartItemOptionText(item) {
     const parts = (Array.isArray(item?.options) ? item.options : [])
-      .map(o => `${o.name}${Number(o.priceDelta || 0) ? ` (${Number(o.priceDelta) > 0 ? "+" : "-"}¥${Math.abs(Number(o.priceDelta)).toLocaleString()})` : ""}`);
+      .map(o => {
+        const qty = Math.max(1, Math.floor(Number(o.qty ?? 1)) || 1);
+        const total = Math.round(Number(o.priceDelta || 0)) * qty;
+        return `${o.name}${qty > 1 ? ` ×${qty}` : ""}${total ? ` (${total > 0 ? "+" : "-"}¥${Math.abs(total).toLocaleString()})` : ""}`;
+      });
     if (item?.note) parts.push(`メモ: ${item.note}`);
     return parts.join(" / ");
   }
 
+
   window.openProductOptions = (product, mode) => {
-    optionTarget = { product, mode, qty: 1 };
+    const definitions = (product.options || [])
+      .map(normalizeProductOptionDefinition).filter(Boolean);
+    optionTarget = { product: { ...product, options: definitions }, mode, qty: 1, selectedQtys: definitions.map(() => 0) };
     byId("product-options-title").textContent = `${product.name} のオプション`;
-    byId("product-options-note").value = "";
+    const noteInput = byId("product-options-note");
+    noteInput.value = "";
+    noteInput.placeholder = noteExamplePlaceholder("product");
+    byId("product-options-note-label").textContent = "メモ（任意）";
+    const examplesEl = byId("product-options-note-examples");
+    if (examplesEl) {
+      examplesEl.innerHTML = noteExampleLines("product")
+        .map((example, idx) => `<button type="button" class="example-chip" onclick="applyProductNoteExample(${idx})">${escapeHtml(example)}</button>`)
+        .join("");
+    }
     byId("product-options-qty").textContent = "1";
-    byId("product-options-list").innerHTML = (product.options || []).map((o, idx) => `
-      <label class="option-row">
-        <span><input type="checkbox" class="product-option-check" value="${idx}" style="width:auto;"> ${escapeHtml(o.name)}</span>
-        <strong>${Number(o.priceDelta || 0) >= 0 ? "+" : "-"}¥${Math.abs(Number(o.priceDelta || 0)).toLocaleString()}</strong>
-      </label>`).join("");
+    renderProductOptionSelection();
     byId("product-options-modal").classList.remove("hidden");
+  };
+
+  function renderProductOptionSelection() {
+    if (!optionTarget) return;
+    byId("product-options-list").innerHTML = optionTarget.product.options.map((o, idx) => {
+      const qty = optionTarget.selectedQtys[idx] || 0;
+      const total = o.priceDelta * qty;
+      return `
+        <div class="option-row">
+          <div>
+            <strong>${escapeHtml(o.name)}</strong><br>
+            <span class="feature-muted">${o.priceDelta >= 0 ? "+" : "-"}¥${Math.abs(o.priceDelta).toLocaleString()} / 上限 ${o.maxQty}個${qty ? ` / 小計 ${total >= 0 ? "+" : "-"}¥${Math.abs(total).toLocaleString()}` : ""}</span>
+          </div>
+          <div class="option-qty-controls">
+            <button type="button" onclick="changeProductOptionQty(${idx}, -1)" ${qty <= 0 ? "disabled" : ""} aria-label="${escapeHtml(o.name)}を減らす">−</button>
+            <strong>${qty}</strong>
+            <button type="button" onclick="changeProductOptionQty(${idx}, 1)" ${qty >= o.maxQty ? "disabled" : ""} aria-label="${escapeHtml(o.name)}を増やす">＋</button>
+          </div>
+        </div>`;
+    }).join("");
+  }
+  window.changeProductOptionQty = (idx, delta) => {
+    if (!optionTarget) return;
+    const definition = optionTarget.product.options[idx];
+    if (!definition) return;
+    const current = optionTarget.selectedQtys[idx] || 0;
+    optionTarget.selectedQtys[idx] = Math.max(0, Math.min(definition.maxQty, current + delta));
+    renderProductOptionSelection();
   };
   window.changeOptionQty = (delta) => {
     if (!optionTarget) return;
@@ -7306,8 +7581,9 @@ tr.prod-drag-over {
   };
   window.confirmProductOptions = () => {
     if (!optionTarget) return;
-    const selected = [...document.querySelectorAll(".product-option-check:checked")]
-      .map(el => optionTarget.product.options[Number(el.value)]);
+    const selected = optionTarget.product.options
+      .map((option, idx) => ({ ...option, qty: optionTarget.selectedQtys[idx] || 0 }))
+      .filter(option => option.qty > 0);
     const note = byId("product-options-note").value.trim();
     if (optionTarget.mode === "customer") addToCustomerCart(optionTarget.product, selected, note, optionTarget.qty);
     else addToCart(optionTarget.product, selected, note, optionTarget.qty);
@@ -7327,10 +7603,10 @@ tr.prod-drag-over {
     const existing = custCart.find(i => (i.lineKey || cartLineKey(i.productId, i.options, i.note)) === lineKey);
     if (existing) existing.qty += qtyToAdd;
     else {
-      const basePrice = productUnitPrice(product, customerMember);
+      const basePrice = productUnitPrice(product, null);
       custCart.push({
         productId: product.id, name: product.name,
-        price: basePrice + options.reduce((sum, o) => sum + o.priceDelta, 0),
+        price: basePrice + selectedOptionsTotal(options),
         basePrice, options, note: String(note || ""), lineKey,
         qty: qtyToAdd, taxRate: normalizeTaxRate(product.taxRate)
       });
@@ -7385,7 +7661,7 @@ tr.prod-drag-over {
   function customerCouponDiscount(subtotal = customerCartSubtotal()) {
     if (!storeData.couponsEnabled || !customerCouponCode) return 0;
     try {
-      return findCoupon(storeData, customerMember, customerCouponCode, subtotal)?.discountAmount || 0;
+      return findCoupon(storeData, null, customerCouponCode, subtotal)?.discountAmount || 0;
     } catch (_) {
       return 0;
     }
@@ -7396,78 +7672,41 @@ tr.prod-drag-over {
     return Math.max(0, subtotal - customerCouponDiscount(subtotal));
   }
 
+
+  function noteExampleLines(kind) {
+    const raw = kind === "product" ? storeData.productNoteExamples : storeData.orderNoteExamples;
+    return String(raw || "").split(/\r?\n/)
+      .map(line => line.trim()).filter(Boolean).slice(0, 10);
+  }
+
+  function noteExampleText(example) {
+    return String(example || "").replace(/^例\s*[:：]\s*/, "").trim();
+  }
+
+  function noteExamplePlaceholder(kind) {
+    return noteExampleLines(kind)[0] || "任意";
+  }
+
+  function memberPaymentAvailableForCustomer(store = storeData) {
+    return Boolean(store?.mobileMemberPaymentEnabled && store?.balanceCardEnabled);
+  }
+
   function syncCustomerPaymentAmounts() {
-    const total = customerOrderTotal();
-    const balance = Math.max(0, Math.round(Number(customerMember?.balance || 0)));
-    const points = Math.max(0, Math.round(Number(customerMember?.points || 0)));
-    customerBalanceUse = Math.max(0, Math.min(Math.round(Number(customerBalanceUse || 0)), balance, total));
-    customerPointsUse = Math.max(0, Math.min(Math.round(Number(customerPointsUse || 0)), points, total - customerBalanceUse));
-    const balanceInput = byId("customer-balance-use");
-    const pointsInput = byId("customer-points-use");
-    if (balanceInput) {
-      balanceInput.max = String(Math.min(balance, total));
-      if (document.activeElement !== balanceInput) balanceInput.value = String(customerBalanceUse);
-    }
-    if (pointsInput) {
-      pointsInput.max = String(Math.min(points, total - customerBalanceUse));
-      if (document.activeElement !== pointsInput) pointsInput.value = String(customerPointsUse);
-    }
-    const remainingEl = byId("customer-payment-remaining");
-    if (remainingEl) {
-      const remaining = Math.max(0, total - customerBalanceUse - customerPointsUse);
-      remainingEl.textContent = customerPaymentChoice === "member"
-        ? `会員カードで ${yen(customerBalanceUse + customerPointsUse)} / 現地払い ${yen(remaining)}`
-        : `現地で ${yen(total)} をお支払いください`;
-    }
     const submitBtn = byId("customer-submit-btn");
-    if (submitBtn) {
-      submitBtn.textContent = customerPaymentChoice === "member"
-        ? "会員カードで支払って注文する"
-        : "商品を確定して番号を発行";
-    }
+    if (submitBtn) submitBtn.textContent = "商品を確定して番号を発行";
   }
 
   function renderCustomerFeaturePanel() {
     const panel = byId("customer-feature-panel");
     if (!panel) return;
-    const memberPaymentAvailable = Boolean(storeData.mobileMemberPaymentEnabled && storeData.balanceCardEnabled);
-    if (!memberPaymentAvailable && customerPaymentChoice === "member") customerPaymentChoice = "local";
-    const total = customerOrderTotal();
-    const memberSummary = customerMember
-      ? `<div class="feature-panel" style="background:#fff;">
-           <strong>${escapeHtml(customerMember.name)} 様</strong> (${escapeHtml(customerMember.memberCode)})<br>
-           残高 ${yen(customerMember.balance)} / ポイント ${pointsText(customerMember.points)}
-           <button type="button" style="margin-left:8px;" onclick="clearCustomerMember()">解除</button>
-         </div>`
-      : "";
+    const memberPaymentAvailable = memberPaymentAvailableForCustomer();
+    const couponDiscount = customerCouponDiscount();
+    const couponPending = Boolean(customerCouponCode && couponDiscount <= 0 && memberPaymentAvailable);
     panel.innerHTML = `
       ${!storeData.mobileOrderAccepting ? '<div class="feature-panel" style="color:var(--red); font-weight:bold;">現在モバイル注文の受付を停止しています。</div>' : ""}
       <div class="feature-panel">
-        <h3>支払い方法</h3>
-        <div class="feature-choice">
-          <button type="button" class="${customerPaymentChoice === "local" ? "selected" : ""}" onclick="setCustomerPaymentChoice('local')">現地払い</button>
-          ${memberPaymentAvailable ? `<button type="button" class="${customerPaymentChoice === "member" ? "selected" : ""}" onclick="setCustomerPaymentChoice('member')">会員カード払い</button>` : ""}
-        </div>
-        ${memberPaymentAvailable && customerPaymentChoice === "member" ? `
-          <div class="feature-actions">
-            <button type="button" class="primary" onclick="openBarcodeScannerModal('customer-member')">会員QRをかざす</button>
-            <input type="text" id="customer-member-manual" placeholder="会員QR内容 / 会員番号" style="flex:1; min-width:180px;">
-            <button type="button" onclick="loadCustomerMemberByQr(document.getElementById('customer-member-manual').value)">読み取る</button>
-          </div>
-          ${memberSummary}
-          ${customerMember ? `
-            <div class="feature-grid">
-              <label>残高を使う（最大 ${yen(Math.min(Number(customerMember.balance || 0), total))}）
-                <input type="number" id="customer-balance-use" min="0" step="1" value="${customerBalanceUse}">
-              </label>
-              <label>ポイントを使う（最大 ${Math.min(Number(customerMember.points || 0), total).toLocaleString()} pt）
-                <input type="number" id="customer-points-use" min="0" step="1" value="${customerPointsUse}">
-              </label>
-            </div>
-            <p class="feature-muted">残高・ポイント以上は支払えません。不足分は現地払いになります。</p>
-          ` : '<p class="feature-muted">会員カードのQRコードをカメラにかざしてください。</p>'}
-        ` : ""}
-        <p id="customer-payment-remaining" style="font-weight:bold; margin-top:8px;"></p>
+        <h3>注文内容の確認</h3>
+        <p class="feature-muted">商品と金額を確定して番号を発行したあと、支払い方法を選べます。${memberPaymentAvailable ? "会員カード払いの場合は、番号発行後にQRコードをかざしてください。" : "お支払いは現地払いです。"}</p>
         ${storeData.pickupTimeEnabled ? `
           <label style="display:block; margin-top:10px; font-weight:bold;">受取希望
             <select id="customer-pickup-choice">
@@ -7478,42 +7717,62 @@ tr.prod-drag-over {
             </select>
           </label>` : ""}
         <label style="display:block; margin-top:10px; font-weight:bold;">注文メモ
-          <input type="text" id="customer-order-note" placeholder="例: 辛さ控えめ" value="${escapeHtml(customerOrderNote)}">
+          <input type="text" id="customer-order-note" placeholder="${escapeHtml(noteExamplePlaceholder("order"))}" value="${escapeHtml(customerOrderNote)}">
         </label>
+        <div class="example-chips">
+          ${noteExampleLines("order").map((example, idx) => `<button type="button" class="example-chip" onclick="applyCustomerOrderNoteExample(${idx})">${escapeHtml(example)}</button>`).join("")}
+        </div>
         ${storeData.couponsEnabled ? `
           <div class="feature-actions" style="margin-top:10px;">
             <input type="text" id="customer-coupon-code" placeholder="クーポンコード" value="${escapeHtml(customerCouponCode)}" style="flex:1;">
             <button type="button" onclick="applyCustomerCoupon()">適用</button>
-          </div>` : ""}
+          </div>
+          ${couponPending ? '<p class="feature-muted" style="margin-top:6px;">このクーポンは、番号発行後に会員QRを読み取ったときに確認します。</p>' : ""}` : ""}
       </div>`;
     const pickup = byId("customer-pickup-choice");
     if (pickup) pickup.value = customerPickupChoice;
     syncCustomerPaymentAmounts();
   }
 
-  window.setCustomerPaymentChoice = (choice) => {
-    customerPaymentChoice = choice === "member" ? "member" : "local";
-    if (customerPaymentChoice === "member" && customerMember) {
-      customerBalanceUse = Math.min(customerOrderTotal(), Math.max(0, Number(customerMember.balance || 0)));
+
+  window.applyCustomerOrderNoteExample = (idx) => {
+    const text = noteExampleText(noteExampleLines("order")[idx]);
+    if (text && !customerOrderNote.includes(text)) {
+      customerOrderNote = customerOrderNote.trim() ? `${customerOrderNote.trim()} ${text}` : text;
     }
     renderCustomerFeaturePanel();
+    byId("customer-order-note")?.focus();
   };
+  window.applyProductNoteExample = (idx) => {
+    const text = noteExampleText(noteExampleLines("product")[idx]);
+    const input = byId("product-options-note");
+    if (!input || !text) return;
+    if (!input.value.includes(text)) input.value = input.value.trim() ? `${input.value.trim()} ${text}` : text;
+    input.focus();
+  };
+
+  // Legacy hooks kept harmless: payment choice now happens after issuance.
+  window.setCustomerPaymentChoice = () => {};
   window.clearCustomerMember = () => {
     customerMember = null;
     customerMemberQrPayload = "";
+    pendingMemberPayment = null;
     customerBalanceUse = 0;
     customerPointsUse = 0;
-    refreshCustomerCartPrices();
-    renderCustomerFeaturePanel();
   };
   window.applyCustomerCoupon = () => {
     customerCouponCode = (byId("customer-coupon-code")?.value || "").trim().toUpperCase();
+    if (!customerCouponCode) return alert("クーポンコードを入力してください");
     try {
-      const coupon = findCoupon(storeData, customerMember, customerCouponCode, customerCartSubtotal());
+      const coupon = findCoupon(storeData, null, customerCouponCode, customerCartSubtotal());
       alert(coupon ? `クーポンを適用しました（-${yen(coupon.discountAmount)}）` : "クーポンコードを入力してください");
     } catch (e) {
-      customerCouponCode = "";
-      alert(e.message);
+      if (memberPaymentAvailableForCustomer() && /会員限定|誕生日|見つかりません/.test(e.message)) {
+        alert("クーポンは番号発行後、会員QRを読み取ったときに確認します。");
+      } else {
+        customerCouponCode = "";
+        alert(e.message);
+      }
     }
     renderCustCart();
     renderCustomerFeaturePanel();
@@ -7524,14 +7783,192 @@ tr.prod-drag-over {
       const product = storeData.products.find(p => p.id === item.productId);
       if (!product) return item;
       const options = normalizeSelectedOptions(product, item.options || []);
-      const basePrice = productUnitPrice(product, customerMember);
-      return { ...item, basePrice, options, price: basePrice + options.reduce((s, o) => s + o.priceDelta, 0) };
+      const basePrice = productUnitPrice(product, null);
+      return { ...item, basePrice, options, price: basePrice + selectedOptionsTotal(options) };
     });
     renderCustProducts();
     renderCustCart();
   }
 
+  function calculateMemberPaymentPreview(order, member, useBalance = true, usePoints = false, store = storeData) {
+    const items = (order.items || []).map(item => {
+      const product = (store.products || []).find(p => p.id === item.productId);
+      const options = Array.isArray(item.options) ? item.options : [];
+      const optionTotal = selectedOptionsTotal(options);
+      const normalBase = Math.max(0, Math.round(Number(item.basePrice ?? (Number(item.price || 0) - optionTotal))));
+      const memberBase = product?.memberPrice != null && Number.isFinite(Number(product.memberPrice))
+        ? Math.min(normalBase, Math.max(0, Math.round(Number(product.memberPrice))))
+        : normalBase;
+      return { ...item, basePrice: memberBase, price: memberBase + optionTotal, options };
+    });
+    const subtotal = items.reduce((sum, item) =>
+      sum + Math.round(Number(item.price || 0)) * Math.max(0, Math.round(Number(item.qty || 0))), 0);
+    let coupon = null;
+    let couponError = "";
+    if (order.couponCode) {
+      try {
+        coupon = findCoupon(store, member, order.couponCode, subtotal);
+      } catch (e) {
+        couponError = e.message || "クーポンを確認できませんでした";
+      }
+    }
+    const couponDiscount = Math.min(subtotal, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
+    const totalAmount = Math.max(0, subtotal - couponDiscount);
+    const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
+    const points = Math.max(0, Math.round(Number(member?.points || 0)));
+    const balanceUsed = useBalance ? Math.min(balance, totalAmount) : 0;
+    const pointsUsed = usePoints ? Math.min(points, totalAmount - balanceUsed) : 0;
+    const paidAmount = balanceUsed + pointsUsed;
+    const earnedPoints = store.pointCardEnabled
+      ? Math.floor(totalAmount * Number(store.pointRatePercent ?? 1) / 100)
+      : 0;
+    return {
+      items,
+      originalSubtotal: Math.max(0, Math.round(Number(order.subtotal || subtotal))),
+      originalTotal: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
+      subtotal,
+      coupon,
+      couponCode: coupon?.code || "",
+      couponDiscount,
+      couponError,
+      totalAmount,
+      balance,
+      points,
+      balanceUsed,
+      pointsUsed,
+      paidAmount,
+      amountDue: Math.max(0, totalAmount - paidAmount),
+      earnedPoints,
+      stampDelta: store.stampsEnabled && totalAmount > 0 ? 1 : 0
+    };
+  }
+
+  function renderCustomerPaymentPanel() {
+    const panel = byId("customer-payment-panel");
+    if (!panel) return;
+    const order = submittedOrderData || {};
+    if (!submittedOrderDocId || ["completed", "cancelled", "expired"].includes(order.status)) {
+      panel.innerHTML = "";
+      return;
+    }
+    const total = Math.max(0, Math.round(Number(order.totalAmount || 0)));
+    const amountDue = Math.max(0, Math.round(Number(order.amountDue ?? total)));
+    if (order.paymentStatus === "paid" || total <= 0) {
+      panel.innerHTML = `<div class="customer-payment-panel"><h3>お支払い完了</h3>
+        <p style="text-align:center; font-weight:bold;">${total <= 0 ? "お支払いは不要です。" : "会員カードでお支払い済みです。"}</p>
+        ${order.balanceUsed || order.pointsUsed ? `<p class="feature-muted" style="text-align:center;">残高利用 ${yen(order.balanceUsed)} / ポイント利用 ${Number(order.pointsUsed || 0).toLocaleString()} pt</p>` : ""}
+      </div>`;
+      return;
+    }
+    if (order.paymentStatus === "partial") {
+      panel.innerHTML = `<div class="customer-payment-panel"><h3>一部お支払い済み</h3>
+        <p style="text-align:center;">会員カードで ${yen(order.paidAmount)} をお支払い済みです。</p>
+        <p style="text-align:center; font-weight:bold; font-size:18px;">残り ${yen(amountDue)} は現地でお支払いください。</p>
+      </div>`;
+      return;
+    }
+    if (order.memberPaymentAppliedAt || order.memberId) {
+      panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
+        <p style="text-align:center;">会員カードを確認しました。</p>
+        <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
+        ${order.earnedPoints ? `<p class="feature-muted" style="text-align:center;">付与予定 ${Number(order.earnedPoints).toLocaleString()} pt</p>` : ""}
+      </div>`;
+      return;
+    }
+    if (!memberPaymentAvailableForCustomer()) {
+      panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
+        <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
+      </div>`;
+      return;
+    }
+    if (pendingMemberPayment) {
+      const preview = pendingMemberPayment.preview;
+      const member = pendingMemberPayment.member;
+      panel.innerHTML = `<div class="customer-payment-panel">
+        <h3>会員カード払いの確認</h3>
+        <p style="text-align:center;"><strong>${escapeHtml(member.name)} 様</strong>（${escapeHtml(member.memberCode)}）<br>
+        <span class="feature-muted">残高 ${yen(preview.balance)} / ポイント ${pointsText(preview.points)}</span></p>
+        ${preview.couponError ? `<p style="color:var(--red); font-weight:bold; margin-top:10px;">クーポンは使えませんでした：${escapeHtml(preview.couponError)}</p>` : ""}
+        <div class="customer-payment-summary">
+          <div class="row"><span>番号発行時の合計</span><strong>${yen(preview.originalTotal)}</strong></div>
+          ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格適用後の小計</span><strong>${yen(preview.subtotal)}</strong></div>` : ""}
+          ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
+          <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
+          <div class="row"><span>カード残高で支払う</span><strong>${yen(preview.balanceUsed)}</strong></div>
+          <div class="row"><span>ポイントで支払う</span><strong>${preview.pointsUsed.toLocaleString()} pt</strong></div>
+          <div class="row"><span>現地払いの残り</span><strong>${yen(preview.amountDue)}</strong></div>
+          ${preview.earnedPoints ? `<div class="row"><span>付与予定ポイント</span><strong>${preview.earnedPoints.toLocaleString()} pt</strong></div>` : ""}
+        </div>
+        <div style="display:grid; gap:8px;">
+          <button type="button" aria-pressed="${pendingMemberPayment.useBalance}" onclick="togglePendingMemberPaymentUse('balance')">残高を使う：${pendingMemberPayment.useBalance ? "ON" : "OFF"}</button>
+          <button type="button" aria-pressed="${pendingMemberPayment.usePoints}" onclick="togglePendingMemberPaymentUse('points')">ポイントも使う：${pendingMemberPayment.usePoints ? "ON" : "OFF"}</button>
+          <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="confirmPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>${isPayingCustomerOrder ? "処理中…" : preview.paidAmount > 0 ? `会員カードで ${yen(preview.paidAmount)} 支払う` : "会員カードを確認して受付を完了"}</button>
+          <button type="button" onclick="cancelPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>やめる</button>
+        </div>
+        <p class="feature-muted" style="margin-top:10px;">残高・ポイント以上は支払えません。不足分は現地払いになります。</p>
+      </div>`;
+      return;
+    }
+    if (customerLocalPaymentChosen) {
+      panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
+        <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
+        <button type="button" style="width:100%; margin-top:12px;" onclick="openCustomerMemberPaymentScanner()">やっぱり会員カードで払う</button>
+      </div>`;
+      return;
+    }
+    panel.innerHTML = `<div class="customer-payment-panel">
+      <h3>支払い方法を選んでください</h3>
+      <p style="text-align:center;">お支払い合計 <strong style="font-size:20px;">${yen(total)}</strong></p>
+      <div class="customer-payment-choices">
+        <button type="button" class="primary" onclick="openCustomerMemberPaymentScanner()">会員カードで払う</button>
+        <button type="button" onclick="chooseCustomerLocalPayment()">現地で払う</button>
+      </div>
+      <p class="feature-muted" style="text-align:center; margin-top:10px;">会員カード払いは、次に表示される画面でQRコードをかざしてください。</p>
+    </div>`;
+  }
+
+  window.chooseCustomerLocalPayment = () => {
+    pendingMemberPayment = null;
+    customerLocalPaymentChosen = true;
+    renderCustomerPaymentPanel();
+  };
+  window.openCustomerMemberPaymentScanner = () => {
+    const order = submittedOrderData || {};
+    if (!submittedOrderDocId) return alert("先に商品を確定して番号を発行してください");
+    if (!memberPaymentAvailableForCustomer()) return alert("会員カード払いは現在利用できません");
+    if (order.paymentStatus !== "unpaid" || order.memberId || order.memberPaymentAppliedAt) {
+      return alert("この注文はすでに支払い処理が始まっています");
+    }
+    if (!["pending", "preparing", "ready"].includes(order.status || "pending")) {
+      return alert("この注文では会員カード払いを利用できません");
+    }
+    customerLocalPaymentChosen = false;
+    openBarcodeScannerModal("customer-member");
+  };
+  window.cancelPendingMemberPayment = () => {
+    pendingMemberPayment = null;
+    customerMember = null;
+    customerMemberQrPayload = "";
+    renderCustomerPaymentPanel();
+  };
+  window.togglePendingMemberPaymentUse = (kind) => {
+    if (!pendingMemberPayment || isPayingCustomerOrder) return;
+    if (kind === "balance") pendingMemberPayment.useBalance = !pendingMemberPayment.useBalance;
+    if (kind === "points") pendingMemberPayment.usePoints = !pendingMemberPayment.usePoints;
+    pendingMemberPayment.preview = calculateMemberPaymentPreview(
+      submittedOrderData, pendingMemberPayment.member,
+      pendingMemberPayment.useBalance, pendingMemberPayment.usePoints
+    );
+    renderCustomerPaymentPanel();
+  };
+
   async function loadCustomerMemberByQr(raw) {
+    const order = submittedOrderData || {};
+    if (!submittedOrderDocId) return alert("先に商品を確定して番号を発行してください");
+    if (!memberPaymentAvailableForCustomer()) return alert("会員カード払いは現在利用できません");
+    if (order.paymentStatus !== "unpaid" || order.memberId || order.memberPaymentAppliedAt) {
+      return alert("この注文はすでに支払い処理が始まっています");
+    }
     const parsed = parseMemberQrPayload(raw);
     if (!parsed.memberCode) return alert("会員QRを読み取れませんでした");
     try {
@@ -7541,37 +7978,185 @@ tr.prod-drag-over {
       if (!validation.ok) return alert(validation.message);
       customerMember = member;
       customerMemberQrPayload = String(raw || "").trim();
-      customerPaymentChoice = "member";
-      refreshCustomerCartPrices();
-      customerBalanceUse = Math.min(customerOrderTotal(), Math.max(0, Number(member.balance || 0)));
-      customerPointsUse = 0;
-      renderCustomerFeaturePanel();
-      alert(`${member.name} 様の会員カードを読み取りました（残高 ${yen(member.balance)}）`);
+      customerLocalPaymentChosen = false;
+      pendingMemberPayment = {
+        member,
+        payload: customerMemberQrPayload,
+        useBalance: true,
+        usePoints: false,
+        preview: calculateMemberPaymentPreview(order, member, true, false)
+      };
+      showCustomerOrderCompleteView();
     } catch (e) {
       console.error(e);
       alert("会員カードを読み取れませんでした。通信状況を確認してください。");
+      showCustomerOrderCompleteView();
     }
   }
   window.loadCustomerMemberByQr = loadCustomerMemberByQr;
 
   document.addEventListener("input", (e) => {
-    if (e.target.id === "customer-balance-use") {
-      customerBalanceUse = Math.max(0, Math.floor(Number(e.target.value || 0)));
-      syncCustomerPaymentAmounts();
-    }
-    if (e.target.id === "customer-points-use") {
-      customerPointsUse = Math.max(0, Math.floor(Number(e.target.value || 0)));
-      syncCustomerPaymentAmounts();
-    }
     if (e.target.id === "customer-order-note") customerOrderNote = e.target.value;
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "customer-pickup-choice") customerPickupChoice = e.target.value;
-    if (e.target.id === "customer-balance-use" || e.target.id === "customer-points-use") {
-      syncCustomerPaymentAmounts();
-      renderCustomerFeaturePanel();
-    }
   });
+
+
+  window.confirmPendingMemberPayment = async () => {
+    if (!pendingMemberPayment || !submittedOrderDocId || isPayingCustomerOrder) return;
+    const pending = pendingMemberPayment;
+    const parsedQr = parseMemberQrPayload(pending.payload);
+    isPayingCustomerOrder = true;
+    renderCustomerPaymentPanel();
+    try {
+      const result = await runTransaction(db, async (tx) => {
+        const storeRef = doc(db, "publicStores", storeId);
+        const orderRef = doc(db, "stores", storeId, "orders", submittedOrderDocId);
+        const memberRefToUpdate = doc(db, "stores", storeId, "members", pending.member.id);
+        const storeSnap = await tx.get(storeRef);
+        const orderSnap = await tx.get(orderRef);
+        const memberSnap = await tx.get(memberRefToUpdate);
+        if (!storeSnap.exists()) throw new Error("店舗情報が見つかりません");
+        if (!orderSnap.exists()) throw new Error("注文が見つかりません");
+        if (!memberSnap.exists()) throw new Error("会員が見つかりません");
+        const freshStore = { ...createDefaultStoreData(), ...storeSnap.data() };
+        if (!memberPaymentAvailableForCustomer(freshStore)) {
+          throw new Error("会員カード払いは現在利用できません");
+        }
+        const order = { id: orderSnap.id, ...orderSnap.data() };
+        if (!["pending", "preparing", "ready"].includes(order.status)
+          || order.paymentStatus !== "unpaid"
+          || order.memberId
+          || order.memberPaymentAppliedAt
+          || order.saleTransactionId) {
+          throw new Error("この注文はすでに支払い処理が始まっています");
+        }
+        const member = { id: memberSnap.id, ...memberSnap.data() };
+        const validation = validateMemberQr(member, parsedQr);
+        if (!validation.ok) throw new Error(validation.message);
+        const preview = calculateMemberPaymentPreview(
+          order, member, pending.useBalance, pending.usePoints, freshStore
+        );
+        if (preview.totalAmount !== pending.preview.totalAmount
+          || preview.balanceUsed !== pending.preview.balanceUsed
+          || preview.pointsUsed !== pending.preview.pointsUsed) {
+          throw new Error("__member_payment_changed__");
+        }
+
+        const now = new Date().toISOString();
+        let stamps = Math.max(0, Math.round(Number(member.stamps || 0))) + preview.stampDelta;
+        const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
+        if (preview.coupon?.issued) {
+          const idx = memberCoupons.findIndex(c =>
+            String(c.code || "").toUpperCase() === preview.coupon.code && !c.used);
+          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: now };
+        }
+        if (preview.stampDelta && stamps >= Math.max(1, Number(freshStore.stampRequired || 10))) {
+          stamps -= Math.max(1, Number(freshStore.stampRequired || 10));
+          memberCoupons.push({
+            code: `STAMP${randomToken(8).toUpperCase()}`,
+            name: "スタンプ特典",
+            type: "yen",
+            value: Math.max(0, Number(freshStore.stampRewardYen || 0)),
+            used: false,
+            issuedAt: now
+          });
+        }
+        const memberPatch = {
+          balance: preview.balance - preview.balanceUsed,
+          points: preview.points - preview.pointsUsed + preview.earnedPoints,
+          stamps,
+          memberCoupons,
+          visitCount: Math.max(0, Number(member.visitCount || 0)) + 1,
+          lastVisitAt: now
+        };
+        if (preview.earnedPoints > 0 && Number(freshStore.pointExpiryDays || 0) > 0) {
+          memberPatch.pointExpiresAt = new Date(
+            Date.now() + Number(freshStore.pointExpiryDays) * 86400000
+          ).toISOString();
+        }
+        tx.update(memberRefToUpdate, memberPatch);
+        if (preview.balanceUsed || preview.pointsUsed || preview.earnedPoints || preview.stampDelta) {
+          tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
+            type: "モバイル注文",
+            location: freshStore.name,
+            detail: `注文番号 ${order.orderCode}`,
+            balanceDelta: -preview.balanceUsed,
+            pointsDelta: preview.earnedPoints - preview.pointsUsed,
+            orderId: order.id,
+            orderCode: order.orderCode,
+            createdAt: now
+          });
+        }
+
+        const orderPatch = {
+          items: preview.items,
+          subtotal: preview.subtotal,
+          totalAmount: preview.totalAmount,
+          couponCode: preview.couponCode,
+          couponDiscount: preview.couponDiscount,
+          couponPending: false,
+          memberId: member.id,
+          memberCode: member.memberCode,
+          balanceUsed: preview.balanceUsed,
+          pointsUsed: preview.pointsUsed,
+          earnedPoints: preview.earnedPoints,
+          stampAwarded: preview.stampDelta > 0,
+          paymentStatus: preview.amountDue <= 0 ? "paid" : preview.paidAmount > 0 ? "partial" : "unpaid",
+          paymentMethodChoice: "member",
+          paidAmount: preview.paidAmount,
+          amountDue: preview.amountDue,
+          memberPaymentAppliedAt: now,
+          expiresAt: "",
+          updatedAt: now
+        };
+        tx.update(orderRef, orderPatch);
+        return {
+          order: { ...order, ...orderPatch },
+          member: { ...member, ...memberPatch }
+        };
+      });
+
+      submittedOrderData = result.order;
+      submittedOrderCode = result.order.orderCode;
+      submittedOrderItems = JSON.parse(JSON.stringify(result.order.items || []));
+      customerMember = result.member;
+      pendingMemberPayment = null;
+      customerLocalPaymentChosen = false;
+      showCustomerOrderCompleteView();
+      watchSubmittedOrderStatus();
+    } catch (e) {
+      console.error("[confirmPendingMemberPayment]", e);
+      if (e?.message === "__member_payment_changed__") {
+        try {
+          const orderSnap = await getDoc(doc(db, "stores", storeId, "orders", submittedOrderDocId));
+          const freshMember = await findMemberByQrForCustomer(parsedQr);
+          if (orderSnap.exists() && freshMember) {
+            submittedOrderData = { id: orderSnap.id, ...orderSnap.data() };
+            submittedOrderItems = JSON.parse(JSON.stringify(submittedOrderData.items || []));
+            pendingMemberPayment = {
+              ...pending,
+              member: freshMember,
+              preview: calculateMemberPaymentPreview(
+                submittedOrderData, freshMember, pending.useBalance, pending.usePoints
+              )
+            };
+            customerMember = freshMember;
+          }
+        } catch (reloadError) {
+          console.error("[member payment reload]", reloadError);
+        }
+        alert("残高または合計金額が変わりました。新しい内容を確認してから、もう一度支払ってください。");
+      } else {
+        alert(e?.message || "会員カード払いに失敗しました。通信状況を確認してください。");
+      }
+      showCustomerOrderCompleteView();
+    } finally {
+      isPayingCustomerOrder = false;
+      renderCustomerPaymentPanel();
+    }
+  };
 
   function validateOrderItems(store, items, member) {
     if (!Array.isArray(items) || !items.length) throw new Error("商品を選んでください");
@@ -7590,7 +8175,7 @@ tr.prod-drag-over {
       return {
         productId: product.id,
         name: product.name,
-        price: basePrice + options.reduce((s, o) => s + o.priceDelta, 0),
+        price: basePrice + selectedOptionsTotal(options),
         basePrice,
         options,
         note: String(item.note || ""),
@@ -7633,21 +8218,15 @@ tr.prod-drag-over {
     return new Date(Date.now() + Math.max(0, Number(customerPickupChoice || 0)) * 60000).toISOString();
   }
 
+
   async function submitCustomerOrderFeature() {
     if (isSubmittingCustomerOrder) return;
     if (!storeData.mobileOrderAccepting) return alert("現在モバイル注文の受付を停止しています");
     if (!custCart.length) return alert("商品を選んでください");
-    if (customerPaymentChoice === "member" && !customerMember) {
-      return alert("会員QRをかざしてください");
-    }
-    syncCustomerPaymentAmounts();
     isSubmittingCustomerOrder = true;
     const submitBtn = byId("customer-submit-btn");
     if (submitBtn) submitBtn.disabled = true;
     try {
-      const parsedQr = parseMemberQrPayload(customerMemberQrPayload);
-      const requestedBalanceUse = customerPaymentChoice === "member" ? customerBalanceUse : 0;
-      const requestedPointsUse = customerPaymentChoice === "member" ? customerPointsUse : 0;
       let result = null;
       const activeCodes = submittedOrderDocId
         ? new Set()
@@ -7680,122 +8259,69 @@ tr.prod-drag-over {
             const orderSnap = await tx.get(orderRef);
             if (!isEdit && orderSnap.exists()) throw new Error("__order_code_collision__");
             const existing = orderSnap.exists() ? orderSnap.data() : null;
-            if (isEdit && (!existing || existing.status !== "pending" || ["paid", "partial"].includes(existing.paymentStatus))) {
+            if (isEdit && (!existing
+              || existing.status !== "pending"
+              || existing.paymentStatus !== "unpaid"
+              || existing.memberId
+              || existing.memberPaymentAppliedAt)) {
               throw new Error("この注文はすでに処理が始まっているため編集できません");
             }
 
-            let member = null;
-            let memberRefToUpdate = null;
-            if (customerPaymentChoice === "member") {
-              if (!freshStore.mobileMemberPaymentEnabled || !freshStore.balanceCardEnabled) {
-                throw new Error("会員カード払いは現在利用できません");
+            const validated = validateOrderItems(freshStore, custCart, null);
+            let coupon = null;
+            let couponPending = false;
+            if (customerCouponCode) {
+              try {
+                coupon = findCoupon(freshStore, null, customerCouponCode, validated.subtotal);
+              } catch (e) {
+                if (memberPaymentAvailableForCustomer(freshStore)
+                  && /会員限定|誕生日|見つかりません/.test(e.message)) {
+                  couponPending = true;
+                } else {
+                  throw e;
+                }
               }
-              memberRefToUpdate = doc(db, "stores", storeId, "members", customerMember.id);
-              const memberSnap = await tx.get(memberRefToUpdate);
-              if (!memberSnap.exists()) throw new Error("会員が見つかりません");
-              member = { id: memberSnap.id, ...memberSnap.data() };
-              const validation = validateMemberQr(member, parsedQr);
-              if (!validation.ok) throw new Error(validation.message);
-            } else if (customerMember) {
-              member = customerMember;
             }
-
-            const validated = validateOrderItems(freshStore, custCart, member);
-            const coupon = customerCouponCode
-              ? findCoupon(freshStore, member, customerCouponCode, validated.subtotal)
-              : null;
-            const totalAmount = Math.max(0, validated.subtotal - (coupon?.discountAmount || 0));
-            const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
-            const points = Math.max(0, Math.round(Number(member?.points || 0)));
-            const balanceUsed = Math.min(requestedBalanceUse, balance, totalAmount);
-            const pointsUsed = Math.min(requestedPointsUse, points, totalAmount - balanceUsed);
-            if (customerPaymentChoice === "member" && (balanceUsed !== requestedBalanceUse || pointsUsed !== requestedPointsUse)) {
-              throw new Error(`残高またはポイントが不足しています（残高 ${yen(balance)} / ポイント ${pointsText(points)}）。金額を確認してください。`);
-            }
-            const paidAmount = balanceUsed + pointsUsed;
-            const earnedPoints = member && freshStore.pointCardEnabled
-              ? Math.floor(totalAmount * Number(freshStore.pointRatePercent ?? 1) / 100)
-              : 0;
-            const stampDelta = member && freshStore.stampsEnabled && totalAmount > 0 ? 1 : 0;
+            const couponDiscount = Math.min(
+              validated.subtotal,
+              Math.max(0, Math.round(Number(coupon?.discountAmount || 0)))
+            );
+            const totalAmount = Math.max(0, validated.subtotal - couponDiscount);
             const now = new Date().toISOString();
             const orderData = {
               orderCode,
               items: validated.items,
               status: "pending",
-              paymentStatus: paidAmount >= totalAmount ? "paid" : paidAmount > 0 ? "partial" : "unpaid",
-              paymentMethodChoice: customerPaymentChoice,
-              memberId: member?.id || "",
-              memberCode: member?.memberCode || "",
-              balanceUsed,
-              pointsUsed,
-              earnedPoints,
-              stampAwarded: stampDelta > 0,
-              couponCode: coupon?.code || "",
-              couponDiscount: coupon?.discountAmount || 0,
+              paymentStatus: totalAmount <= 0 ? "paid" : "unpaid",
+              paymentMethodChoice: totalAmount <= 0
+                ? "none"
+                : memberPaymentAvailableForCustomer(freshStore) ? "pending" : "local",
+              memberId: "",
+              memberCode: "",
+              balanceUsed: 0,
+              pointsUsed: 0,
+              earnedPoints: 0,
+              stampAwarded: false,
+              couponCode: coupon?.code || (couponPending ? customerCouponCode : ""),
+              couponDiscount,
+              couponPending,
               subtotal: validated.subtotal,
               totalAmount,
-              paidAmount,
-              amountDue: Math.max(0, totalAmount - paidAmount),
+              paidAmount: 0,
+              amountDue: totalAmount,
               pickupAt: customerPickupAt(),
               note: customerOrderNote.trim(),
               source: "customer",
               stockDeducted: false,
+              memberPaymentAppliedAt: "",
               createdAt: existing?.createdAt || now,
               updatedAt: now,
-              expiresAt: paidAmount > 0
+              expiresAt: totalAmount <= 0
                 ? ""
                 : new Date(Date.now() + Math.max(5, Number(freshStore.orderExpiryMinutes || 60)) * 60000).toISOString()
             };
-
-            if (member && customerPaymentChoice === "member") {
-              const nextBalance = balance - balanceUsed;
-              const nextPoints = points - pointsUsed + earnedPoints;
-              let stamps = Math.max(0, Math.round(Number(member.stamps || 0))) + stampDelta;
-              const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
-              if (coupon?.issued) {
-                const idx = memberCoupons.findIndex(c => String(c.code || "").toUpperCase() === coupon.code && !c.used);
-                if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: now };
-              }
-              if (stampDelta && stamps >= Math.max(1, Number(freshStore.stampRequired || 10))) {
-                stamps -= Math.max(1, Number(freshStore.stampRequired || 10));
-                memberCoupons.push({
-                  code: `STAMP${randomToken(8).toUpperCase()}`,
-                  name: "スタンプ特典",
-                  type: "yen",
-                  value: Math.max(0, Number(freshStore.stampRewardYen || 0)),
-                  used: false,
-                  issuedAt: now
-                });
-              }
-              const patch = {
-                balance: nextBalance,
-                points: nextPoints,
-                stamps,
-                memberCoupons,
-                visitCount: Math.max(0, Number(member.visitCount || 0)) + 1,
-                lastVisitAt: now
-              };
-              if (earnedPoints > 0 && Number(freshStore.pointExpiryDays || 0) > 0) {
-                patch.pointExpiresAt = new Date(Date.now() + Number(freshStore.pointExpiryDays) * 86400000).toISOString();
-              }
-              tx.update(memberRefToUpdate, patch);
-              if (balanceUsed || pointsUsed || earnedPoints || stampDelta) {
-                tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
-                  type: "モバイル注文",
-                  location: freshStore.name,
-                  detail: `注文番号 ${orderCode}`,
-                  balanceDelta: -balanceUsed,
-                  pointsDelta: earnedPoints - pointsUsed,
-                  orderId,
-                  orderCode,
-                  createdAt: now
-                });
-              }
-              member = { ...member, ...patch };
-            }
-
             tx.set(orderRef, orderData, { merge: true });
-            return { id: orderId, ...orderData, member };
+            return { id: orderId, ...orderData };
           });
         } catch (e) {
           if (e?.message !== "__order_code_collision__") throw e;
@@ -7807,8 +8333,12 @@ tr.prod-drag-over {
       submittedOrderCode = result.orderCode;
       submittedOrderItems = JSON.parse(JSON.stringify(result.items || []));
       submittedOrderData = result;
-      if (result.member) customerMember = result.member;
       custCart = [];
+      customerMember = null;
+      customerMemberQrPayload = "";
+      pendingMemberPayment = null;
+      customerLocalPaymentChosen = false;
+      customerPaymentChoice = "local";
       customerBalanceUse = 0;
       customerPointsUse = 0;
       customerCouponCode = "";
@@ -7837,10 +8367,13 @@ tr.prod-drag-over {
     }[status] || status || "受付済み";
   }
 
+
   function orderPaymentLabel(order) {
-    if (order?.paymentStatus === "paid") return "支払い済み";
+    if (order?.paymentStatus === "paid") return Number(order.totalAmount || 0) <= 0 ? "支払い不要" : "支払い済み";
     if (order?.paymentStatus === "partial") return `一部支払い済み（残り ${yen(order.amountDue)})`;
     if (order?.paymentStatus === "refunded") return "返金済み";
+    if (order?.memberPaymentAppliedAt || order?.memberId) return `現地払い（残り ${yen(order.amountDue)})`;
+    if (order?.paymentMethodChoice === "pending") return "支払い方法未選択";
     return "現地払い";
   }
 
@@ -7849,17 +8382,23 @@ tr.prod-drag-over {
     byId("completed-order-code-display").textContent = submittedOrderCode || order.orderCode || "----";
     byId("completed-order-heading").textContent = order.status === "ready"
       ? "できました"
-      : "ご注文が完了しました";
+      : order.paymentMethodChoice === "pending" && order.paymentStatus === "unpaid" && !pendingMemberPayment
+        ? "番号を発行しました"
+        : "ご注文を受け付けました";
     byId("completed-order-status-text").textContent = orderStatusLabel(order.status || "pending");
-    byId("completed-order-payment-text").textContent = orderPaymentLabel(order);
+    byId("completed-order-payment-text").textContent =
+      `${orderPaymentLabel(order)} / 合計 ${yen(order.totalAmount)}`;
     byId("completed-order-pickup-text").textContent = order.pickupAt
       ? `受取目安: ${new Date(order.pickupAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`
       : "";
     byId("completed-order-items-preview").innerHTML = (submittedOrderItems || [])
       .map(i => `<div style="display:flex; justify-content:space-between; padding:3px 0;"><span>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</span><span>¥${(Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0))).toLocaleString()}</span></div>`)
       .join("") + (order.couponDiscount ? `<div style="display:flex; justify-content:space-between;"><span>クーポン</span><span>-¥${Number(order.couponDiscount).toLocaleString()}</span></div>` : "");
+    renderCustomerPaymentPanel();
     const canEdit = (!order.status || order.status === "pending")
-      && !["paid", "partial"].includes(order.paymentStatus);
+      && order.paymentStatus === "unpaid"
+      && !order.memberId
+      && !order.memberPaymentAppliedAt;
     byId("customer-edit-order-btn").classList.toggle("hidden", !canEdit);
     byId("customer-delete-order-btn").classList.toggle("hidden", !canEdit);
     switchCustomerView("customer-order-complete-view");
@@ -7871,6 +8410,7 @@ tr.prod-drag-over {
     if (!targetDocId) return;
     unsubscribeOrderStatus = onSnapshot(doc(db, "stores", storeId, "orders", targetDocId), (snap) => {
       if (!snap.exists()) {
+        pendingMemberPayment = null;
         switchCustomerView("customer-order-deleted-view");
         return;
       }
@@ -7879,14 +8419,20 @@ tr.prod-drag-over {
       submittedOrderData = data;
       submittedOrderCode = data.orderCode;
       submittedOrderItems = JSON.parse(JSON.stringify(data.items || []));
+      if (data.paymentStatus !== "unpaid" || data.memberId || data.memberPaymentAppliedAt) {
+        pendingMemberPayment = null;
+        customerLocalPaymentChosen = false;
+      }
       if (data.status === "ready" && previousStatus !== "ready") {
         navigator.vibrate?.([200, 100, 200]);
       }
       if (data.status === "completed") {
+        pendingMemberPayment = null;
         switchCustomerView("customer-checkout-done-view");
         return;
       }
       if (["cancelled", "expired"].includes(data.status)) {
+        pendingMemberPayment = null;
         switchCustomerView("customer-order-deleted-view");
         return;
       }
@@ -7898,13 +8444,19 @@ tr.prod-drag-over {
 
   function editSubmittedCustomerOrderFeature() {
     const order = submittedOrderData || {};
-    if (["paid", "partial"].includes(order.paymentStatus) || (order.status && order.status !== "pending")) {
-      return alert("支払い済み、または準備が始まった注文は編集できません");
+    if (order.paymentStatus !== "unpaid"
+      || order.memberId
+      || order.memberPaymentAppliedAt
+      || (order.status && order.status !== "pending")) {
+      return alert("支払い処理が始まった注文は編集できません");
     }
     custCart = JSON.parse(JSON.stringify(submittedOrderItems || []));
     customerCouponCode = order.couponCode || "";
     customerOrderNote = order.note || "";
-    customerPaymentChoice = order.paymentMethodChoice === "member" ? "member" : "local";
+    customerMember = null;
+    customerMemberQrPayload = "";
+    pendingMemberPayment = null;
+    customerLocalPaymentChosen = false;
     renderCustCart();
     renderCustomerFeaturePanel();
     switchCustomerView("cust-main-pos");
@@ -7913,8 +8465,8 @@ tr.prod-drag-over {
   async function deleteSubmittedCustomerOrderFeature() {
     if (!submittedOrderDocId) return alert("キャンセル対象の注文が見つかりません");
     const order = submittedOrderData || {};
-    if (["paid", "partial"].includes(order.paymentStatus)) {
-      return alert("支払い済みの注文は店舗でキャンセル・返金してください");
+    if (order.paymentStatus !== "unpaid" || order.memberId || order.memberPaymentAppliedAt) {
+      return alert("支払い処理が始まった注文は店舗でキャンセル・返金してください");
     }
     if (!confirm("この注文をキャンセルしますか？")) return;
     await updateDoc(doc(db, "stores", storeId, "orders", submittedOrderDocId), {
@@ -7922,6 +8474,8 @@ tr.prod-drag-over {
       cancelledAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     });
+    pendingMemberPayment = null;
+    customerLocalPaymentChosen = false;
     switchCustomerView("customer-order-deleted-view");
   }
 
@@ -7935,6 +8489,8 @@ tr.prod-drag-over {
     custCart = [];
     customerMember = null;
     customerMemberQrPayload = "";
+    pendingMemberPayment = null;
+    customerLocalPaymentChosen = false;
     customerPaymentChoice = "local";
     customerBalanceUse = 0;
     customerPointsUse = 0;
@@ -8270,12 +8826,43 @@ tr.prod-drag-over {
     }
   });
 
+
+  function renderCallDisplayOrders() {
+    if (!storeData.orderCallDisplayEnabled
+      || !initialDisplayTokenHash
+      || initialDisplayTokenHash !== storeData.displayTokenHash) return;
+    const orders = displayOrders;
+    const ready = orders.filter(o => o.status === "ready");
+    byId("display-ready-list").innerHTML = ready.length
+      ? ready.map(o => `<div class="display-number ${Date.now() - new Date(o.calledAt || 0).getTime() < 15000 ? "flash" : ""}">${escapeHtml(o.orderCode)}</div>`).join("")
+      : '<div style="font-size:28px; font-weight:bold;">現在お呼び出し中の番号はありません</div>';
+    byId("display-preparing-list").textContent = orders.filter(o => o.status === "preparing").map(o => o.orderCode).join("　") || "-";
+    byId("display-waiting-list").textContent = orders.filter(o => o.status === "pending").map(o => o.orderCode).join("　") || "-";
+    const readyKey = ready.map(o => `${o.id}:${o.callCount || 0}`).join(",");
+    if (displaySoundEnabled && readyKey && readyKey !== lastDisplayReadyKey) {
+      const latest = ready[ready.length - 1];
+      try {
+        const utterance = new SpeechSynthesisUtterance(`注文番号、${String(latest.orderCode).split("").join("、")}番のお客様、お待たせしました`);
+        utterance.lang = "ja-JP";
+        speechSynthesis.speak(utterance);
+      } catch (_) {}
+    }
+    lastDisplayReadyKey = readyKey;
+  }
+
   function loadCallDisplay() {
+    setupDisplayControls();
+    updateDisplayControls();
     const statusEl = byId("display-status-text");
-    setInterval(() => {
+    const updateClock = () => {
       byId("display-clock").textContent = new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-    }, 1000);
-    hashText(initialDisplayToken).then(hash => { initialDisplayTokenHash = hash; });
+    };
+    updateClock();
+    setInterval(updateClock, 1000);
+    hashText(initialDisplayToken).then(hash => {
+      initialDisplayTokenHash = hash;
+      renderCallDisplayOrders();
+    });
     onSnapshot(doc(db, "publicStores", storeId), async (snap) => {
       if (!snap.exists()) return;
       storeData = { ...createDefaultStoreData(), ...snap.data() };
@@ -8291,41 +8878,109 @@ tr.prod-drag-over {
         byId("display-ready-list").innerHTML = "";
         byId("display-preparing-list").textContent = "";
         byId("display-waiting-list").textContent = "";
+      } else {
+        renderCallDisplayOrders();
       }
     });
     const q = query(collection(db, "stores", storeId, "orders"), where("status", "in", ["pending", "preparing", "ready"]));
     onSnapshot(q, (snap) => {
-      if (!storeData.orderCallDisplayEnabled || !initialDisplayTokenHash || initialDisplayTokenHash !== storeData.displayTokenHash) return;
-      const orders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      displayOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => String(a.calledAt || a.createdAt || "").localeCompare(String(b.calledAt || b.createdAt || "")));
-      const ready = orders.filter(o => o.status === "ready");
-      byId("display-ready-list").innerHTML = ready.length
-        ? ready.map(o => `<div class="display-number ${Date.now() - new Date(o.calledAt || 0).getTime() < 15000 ? "flash" : ""}">${escapeHtml(o.orderCode)}</div>`).join("")
-        : '<div style="font-size:28px; font-weight:bold;">現在お呼び出し中の番号はありません</div>';
-      byId("display-preparing-list").textContent = orders.filter(o => o.status === "preparing").map(o => o.orderCode).join("　") || "-";
-      byId("display-waiting-list").textContent = orders.filter(o => o.status === "pending").map(o => o.orderCode).join("　") || "-";
-      const readyKey = ready.map(o => `${o.id}:${o.callCount || 0}`).join(",");
-      if (displaySoundEnabled && readyKey && readyKey !== lastDisplayReadyKey) {
-        const latest = ready[ready.length - 1];
-        try {
-          const utterance = new SpeechSynthesisUtterance(`注文番号、${String(latest.orderCode).split("").join("、")}番のお客様、お待たせしました`);
-          utterance.lang = "ja-JP";
-          speechSynthesis.speak(utterance);
-        } catch (_) {}
-      }
-      lastDisplayReadyKey = readyKey;
+      renderCallDisplayOrders();
     });
   }
-  window.enableDisplaySound = async () => {
-    displaySoundEnabled = true;
+
+  function updateDisplayControls() {
+    const soundBtn = byId("display-sound-toggle-btn");
+    if (soundBtn) {
+      soundBtn.textContent = displaySoundEnabled
+        ? "音声：ON（タップでOFF）"
+        : "音声：OFF（タップでON）";
+      soundBtn.setAttribute("aria-pressed", String(displaySoundEnabled));
+    }
+    const fullscreenBtn = byId("display-fullscreen-btn");
+    if (fullscreenBtn) {
+      fullscreenBtn.textContent = document.fullscreenElement
+        ? "全画面を終了"
+        : "全画面にする";
+    }
+  }
+
+  function scheduleDisplayControlsHide() {
+    if (displayControlsTimer) clearTimeout(displayControlsTimer);
+    displayControlsTimer = null;
+    if (!document.fullscreenElement) {
+      byId("call-display-screen")?.classList.remove("display-controls-hidden");
+      return;
+    }
+    displayControlsTimer = setTimeout(() => {
+      byId("call-display-screen")?.classList.add("display-controls-hidden");
+    }, 2500);
+  }
+
+  function showDisplayControlsTemporarily() {
+    byId("call-display-screen")?.classList.remove("display-controls-hidden");
+    scheduleDisplayControlsHide();
+  }
+
+  function setupDisplayControls() {
+    const screen = byId("call-display-screen");
+    if (!screen || screen.dataset.controlsReady === "true") return;
+    screen.dataset.controlsReady = "true";
+    ["pointermove", "pointerdown", "touchstart", "keydown", "focusin"].forEach(eventName => {
+      screen.addEventListener(eventName, showDisplayControlsTemporarily, { passive: true });
+    });
+    const controls = byId("display-controls");
+    controls?.addEventListener("pointerenter", () => {
+      if (displayControlsTimer) clearTimeout(displayControlsTimer);
+      screen.classList.remove("display-controls-hidden");
+    });
+    controls?.addEventListener("pointerleave", scheduleDisplayControlsHide);
+    document.addEventListener("fullscreenchange", () => {
+      updateDisplayControls();
+      showDisplayControlsTemporarily();
+    });
+  }
+
+  window.toggleDisplaySound = async () => {
+    displaySoundEnabled = !displaySoundEnabled;
+    updateDisplayControls();
+    showDisplayControlsTemporarily();
+    if (!displaySoundEnabled) {
+      try { speechSynthesis.cancel(); } catch (_) {}
+      return;
+    }
     try { await navigator.wakeLock?.request("screen"); } catch (_) {}
-    alert("音声呼び出しを有効化しました");
+    try {
+      const utterance = new SpeechSynthesisUtterance("音声呼び出しをオンにしました");
+      utterance.lang = "ja-JP";
+      speechSynthesis.speak(utterance);
+    } catch (_) {}
   };
+  // Compatibility with any older inline handler.
+  window.enableDisplaySound = () => window.toggleDisplaySound();
+
+  window.returnToPosFromDisplay = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+    } catch (_) {}
+    if (window.opener && !window.opener.closed) {
+      window.close();
+      setTimeout(() => {
+        if (!window.closed) window.location.href = window.location.href.split("?")[0];
+      }, 300);
+      return;
+    }
+    window.location.href = window.location.href.split("?")[0];
+  };
+
   window.toggleDisplayFullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
       else await document.documentElement.requestFullscreen();
     } catch (_) {}
+    updateDisplayControls();
+    showDisplayControlsTemporarily();
   };
 
   async function applyCheckoutMemberUpdate({ member, balanceUsed, pointsUsed, earnedPoints, stampDelta, couponCode, logEntry }) {
@@ -8543,6 +9198,8 @@ tr.prod-drag-over {
     if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 10;
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 60;
     if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
+    if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
+    if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     renderDisplayQrSettings();
     syncFeatureUi();
   }
@@ -8579,6 +9236,10 @@ tr.prod-drag-over {
     storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 10)));
     storeData.orderExpiryMinutes = Math.max(5, Math.floor(Number(byId("feature-order-expiry")?.value || 60)));
     storeData.pointExpiryDays = Math.max(0, Math.floor(Number(byId("feature-point-expiry-days")?.value || 0)));
+    const normalizeExamples = (value) => String(value || "").split(/\r?\n/)
+      .map(line => line.trim().slice(0, 80)).filter(Boolean).slice(0, 10).join("\n");
+    storeData.orderNoteExamples = normalizeExamples(byId("feature-order-note-examples")?.value);
+    storeData.productNoteExamples = normalizeExamples(byId("feature-product-note-examples")?.value);
     if (storeData.orderCallDisplayEnabled && !storeData.displayToken) {
       storeData.displayToken = randomToken(24);
     }
@@ -8786,12 +9447,6 @@ tr.prod-drag-over {
   };
 
   function syncFeatureUi() {
-    const boardBtn = byId("order-board-header-btn");
-    if (boardBtn) {
-      boardBtn.classList.toggle("hidden", !(storeData.orderBoardEnabled || storeData.orderCallDisplayEnabled));
-      const badge = byId("order-board-badge");
-      if (badge) badge.textContent = orderBoardOrders.length ? `(${orderBoardOrders.length})` : "";
-    }
     byId("refund-member-panel")?.classList.toggle("hidden", !isRefundMode);
     const refundStatus = byId("refund-member-status");
     if (refundStatus) {
@@ -8925,7 +9580,8 @@ tr.prod-drag-over {
       "productOptionsEnabled", "pickupTimeEnabled", "memberWalletEnabled",
       "couponsEnabled", "stampsEnabled", "mobileOrderAccepting",
       "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
-      "coupons", "stampRequired", "stampRewardYen"
+      "coupons", "stampRequired", "stampRewardYen",
+      "orderNoteExamples", "productNoteExamples"
     ];
     const data = {};
     fields.forEach(field => {
