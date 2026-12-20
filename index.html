@@ -5254,8 +5254,14 @@ tr.prod-drag-over {
     document.getElementById("order-lookup-modal").classList.remove("hidden");
     const listDiv = document.getElementById("recent-orders-list");
     listDiv.innerHTML = "";
-    if (isSelfCheckout || storeData.orderBoardEnabled) return;
-    const orders = await fetchActiveOrders();
+    if (isSelfCheckout) return;
+    const activeOrders = await fetchActiveOrders();
+    const orders = storeData.orderBoardEnabled
+      ? activeOrders.filter(order =>
+          order.paymentStatus !== "paid"
+          && !order.checkoutCompletedAt
+          && !order.saleTransactionId)
+      : activeOrders;
     if (!orders.length) {
       listDiv.innerHTML = "<p class='feature-muted'>未完了の注文はありません。</p>";
       return;
