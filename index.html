@@ -727,7 +727,36 @@ tr.prod-drag-over {
     .product-option-editor-row button { padding:7px 6px; font-size:12px; }
     .customer-payment-choices { grid-template-columns:1fr; }
   }
-  .admin-tabs { position:sticky; top:-20px; background:var(--bg); z-index:2; padding-top:4px; }
+
+  .admin-tabs {
+    position:sticky; top:-20px; background:var(--bg); z-index:2;
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+    gap:8px; padding:8px 0 12px; margin-bottom:8px; border-bottom:2px solid var(--border);
+  }
+  .admin-tab-group { border:1px solid var(--border); border-radius:8px; padding:8px; background:var(--gray); }
+  .admin-tab-group-label { font-size:12px; font-weight:bold; color:var(--dark-gray); margin-bottom:6px; }
+  .admin-tab-group-buttons { display:flex; flex-wrap:wrap; gap:6px; }
+  .admin-tab-group-buttons button { padding:8px 10px; font-size:14px; }
+  #order-board-screen {
+    position:fixed; inset:0; z-index:2400; overflow:auto;
+    background:var(--bg); color:var(--fg); padding:20px;
+  }
+  .order-board-screen-header {
+    position:sticky; top:-20px; z-index:2; background:var(--bg);
+    display:flex; justify-content:space-between; align-items:center;
+    gap:12px; flex-wrap:wrap; padding:12px 0; border-bottom:2px solid var(--border);
+  }
+  .staff-toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  .staff-toolbar h3 { margin-right:auto; }
+  .staff-table-wrap { overflow-x:auto; }
+  .staff-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; align-items:end; }
+  .staff-form-grid label { font-weight:bold; display:grid; gap:4px; }
+  @media (max-width:640px) {
+    .admin-tabs { grid-template-columns:1fr 1fr; }
+    .admin-tab-group-buttons button { flex:1 1 auto; }
+    #order-board-screen { padding:14px; }
+  }
+  .admin-tabs { position:sticky; top:-20px; background:var(--bg); z-index:2; }
   @media (max-width:768px) {
     #call-display-screen, #member-wallet-screen { padding:14px; }
     .display-number { padding:16px 22px; }
@@ -1092,29 +1121,39 @@ tr.prod-drag-over {
     </div>
 
     <div class="admin-tabs">
-      <button type="button" onclick="switchAdminTab('tab-orders', this)">注文ボード</button>
-      <button type="button" class="active" onclick="switchAdminTab('tab-products', this)">商品</button>
-      <button type="button" onclick="switchAdminTab('tab-inventory', this)">在庫</button>
-      <button type="button" onclick="switchAdminTab('tab-discounts', this)">割引・クーポン</button>
-      <button type="button" onclick="switchAdminTab('tab-members', this)">会員カード</button>
-      <button type="button" onclick="switchAdminTab('tab-sales', this)">販売履歴</button>
-      <button type="button" onclick="switchAdminTab('tab-report', this)">レポート・締め</button>
-      <button type="button" onclick="switchAdminTab('mobile-qr', this)">モバイル・呼び出し</button>
-      <button type="button" onclick="switchAdminTab('tab-payments', this)">支払い方法</button>
-      <button type="button" onclick="switchAdminTab('tab-staff', this)">担当者・権限</button>
-      <button type="button" onclick="switchAdminTab('tab-store', this)">店舗・レシート</button>
-      <button type="button" onclick="switchAdminTab('tab-ops-settings', this)">動作設定</button>
-      <button type="button" onclick="switchAdminTab('tab-reset', this)">データ</button>
-    </div>
-
-    <div id="tab-orders" class="admin-section">
-      <div class="feature-actions" style="justify-content:space-between;">
-        <h3>注文ボード</h3>
-        <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
+      <div class="admin-tab-group">
+        <div class="admin-tab-group-label">業務</div>
+        <div class="admin-tab-group-buttons">
+          <button type="button" data-admin-action="order-board" onclick="openOrderBoard()">注文ボード</button>
+          <button type="button" data-admin-tab="tab-sales" onclick="switchAdminTab('tab-sales', this)">販売履歴</button>
+          <button type="button" data-admin-tab="tab-report" onclick="switchAdminTab('tab-report', this)">レポート・締め</button>
+        </div>
       </div>
-      <p class="feature-muted">受付・準備中・呼び出し中のモバイル注文を管理します。呼び出し画面がOFFでも、注文状態の管理だけ使えます。</p>
-      <div id="admin-order-board-summary" class="feature-muted" style="margin:10px 0;"></div>
-      <div id="admin-order-board-body" class="order-board-grid"></div>
+      <div class="admin-tab-group">
+        <div class="admin-tab-group-label">商品・会計</div>
+        <div class="admin-tab-group-buttons">
+          <button type="button" class="active" data-admin-tab="tab-products" onclick="switchAdminTab('tab-products', this)">商品</button>
+          <button type="button" data-admin-tab="tab-inventory" onclick="switchAdminTab('tab-inventory', this)">在庫</button>
+          <button type="button" data-admin-tab="tab-discounts" onclick="switchAdminTab('tab-discounts', this)">割引・クーポン</button>
+          <button type="button" data-admin-tab="tab-payments" onclick="switchAdminTab('tab-payments', this)">支払い方法</button>
+        </div>
+      </div>
+      <div class="admin-tab-group">
+        <div class="admin-tab-group-label">会員・モバイル</div>
+        <div class="admin-tab-group-buttons">
+          <button type="button" data-admin-tab="tab-members" onclick="switchAdminTab('tab-members', this)">会員カード</button>
+          <button type="button" data-admin-tab="tab-mobile-qr" onclick="switchAdminTab('mobile-qr', this)">モバイル・呼び出し</button>
+        </div>
+      </div>
+      <div class="admin-tab-group">
+        <div class="admin-tab-group-label">設定・データ</div>
+        <div class="admin-tab-group-buttons">
+          <button type="button" data-admin-tab="tab-staff" onclick="switchAdminTab('tab-staff', this)">担当者・権限</button>
+          <button type="button" data-admin-tab="tab-store" onclick="switchAdminTab('tab-store', this)">店舗・レシート</button>
+          <button type="button" data-admin-tab="tab-ops-settings" onclick="switchAdminTab('tab-ops-settings', this)">動作設定</button>
+          <button type="button" data-admin-tab="tab-reset" onclick="switchAdminTab('tab-reset', this)">データ</button>
+        </div>
+      </div>
     </div>
 
     <div id="tab-report" class="admin-section">
@@ -1129,7 +1168,7 @@ tr.prod-drag-over {
       <h3 style="margin-top:22px;">操作履歴</h3>
       <div class="feature-actions">
         <button type="button" onclick="loadAuditLogs()">操作履歴を読み込む</button>
-        <span class="feature-muted">返金、会員QR無効化、注文キャンセル、設定変更などを記録します（設定でONの場合）。</span>
+        <span class="feature-muted">操作日時・操作内容・担当者・権限・端末IDを保存します。返金、会員QR無効化／再発行、注文受渡／キャンセル、クーポンや設定の変更などが対象で、最新100件を表示します。</span>
       </div>
       <div id="audit-log-body" style="margin-top:10px;"></div>
     </div>
@@ -1245,6 +1284,7 @@ tr.prod-drag-over {
 
       <div class="feature-panel" style="margin-top:22px;">
         <h3>3. クーポン・スタンプ</h3>
+        <p class="feature-muted" style="margin-bottom:10px;">使い方：ここでコードを作り、POS会計画面またはお客様注文画面でコードを入力します。円引き／％引き、最低利用金額、有効期限、会員限定、誕生日当日限定を設定できます。通常クーポンは期限まで繰り返し使え、スタンプ特典クーポンは会員ごとに1回だけ使えます。1回の注文で使えるクーポンは1つです。</p>
         <label style="display:flex; gap:8px; align-items:center; font-weight:bold;">
           <input type="checkbox" id="feature-coupons-enabled" style="width:auto;"> クーポン機能を使う（デフォルトOFF）
         </label>
@@ -1317,10 +1357,7 @@ tr.prod-drag-over {
         <div><label>電話番号</label><input type="text" id="set-store-phone"></div>
         <div><label>インボイス登録番号 (T+13桁)</label><input type="text" id="set-invoice-no" placeholder="T1234567890123"></div>
         <div><label>レシート下部メッセージ</label><input type="text" id="set-receipt-footer" placeholder="ありがとうございました"></div>
-        <div><label>ポイント付与率（%）</label><input type="number" id="set-point-rate" min="0" max="100" step="0.1" placeholder="例: 1"></div>
         <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
-          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-point-card-enabled"> ポイントカード機能</label>
-          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-balance-card-enabled"> 残高カード機能</label>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-revenue-stamp-enabled" onchange="syncRevenueStampSettingsUI()"> 収入印紙表記</label>
         </div>
         <div id="revenue-stamp-options" class="hidden" style="display:grid; gap:8px; padding:10px; border:1px solid var(--border); border-radius:4px;">
@@ -1361,45 +1398,98 @@ tr.prod-drag-over {
       </div>
     </div>
 
-    <!-- タブ7：担当者（社員登録・現在の担当者・記録ON/OFF） -->
+    <!-- 担当者（社員登録・現在の担当者・権限） -->
     <div id="tab-staff" class="admin-section">
-      <h3>レジ打ち担当者・社員登録</h3>
-      <div style="margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #ccc; display: flex; flex-direction: column; gap: 10px;">
-        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: bold;">
-          <input type="checkbox" id="staff-tracking-enabled" style="width: auto; transform: scale(1.2);" onchange="toggleStaffTrackingEnabled()">
+      <h3>担当者・権限</h3>
+      <div style="margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid #ccc; display:flex; flex-direction:column; gap:10px;">
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
+          <input type="checkbox" id="staff-tracking-enabled" style="width:auto; transform:scale(1.2);" onchange="toggleStaffTrackingEnabled()">
           <span>レジ打ち担当者記録機能を有効にする</span>
         </label>
-        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: bold;">
-          <input type="checkbox" id="print-cashier-on-receipt" style="width: auto; transform: scale(1.2);" onchange="togglePrintCashierOnReceipt()">
+        <label id="staff-print-cashier-row" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
+          <input type="checkbox" id="print-cashier-on-receipt" style="width:auto; transform:scale(1.2);" onchange="togglePrintCashierOnReceipt()">
           <span>レシート・領収書・払戻伝票にレジ打ち担当者を記載する</span>
         </label>
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
+          <input type="checkbox" id="feature-permissions-enabled" style="width:auto; transform:scale(1.2);" onchange="toggleStaffPermissionsEnabled()">
+          <span>担当者ごとの権限を使う</span>
+        </label>
+        <p id="staff-permissions-help" class="feature-muted hidden">管理者: 全操作 / レジ担当: 会計・注文・会員チャージ / 閲覧のみ: 売上・レポート確認。返金、設定変更、会員削除、QR無効化は管理者のみです。権限とPINは担当者の「編集」から変更できます。</p>
       </div>
 
-      <div id="staff-tracking-controls">
-        <div style="margin-bottom: 16px;">
-          <label style="font-weight: bold; display: block; margin-bottom: 6px;">今レジ打ちしている担当者</label>
-          <div style="display: flex; gap: 8px;">
-            <select id="current-cashier-select" style="flex: 1;"></select>
-            <button type="button" class="primary" onclick="applyCurrentCashier()">担当に設定</button>
+      <div id="staff-management-controls">
+        <div id="staff-list-view">
+          <div class="feature-panel" style="margin-top:0;">
+            <label style="font-weight:bold; display:block; margin-bottom:6px;">今レジ打ちしている担当者</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="current-cashier-select" style="flex:1; min-width:200px;"></select>
+              <button type="button" class="primary" onclick="applyCurrentCashier()">担当に設定</button>
+            </div>
+          </div>
+          <div class="staff-toolbar">
+            <h3>担当者一覧</h3>
+            <input type="text" id="staff-search-keyword" placeholder="担当者名で検索" oninput="renderStaffList()" style="flex:1; min-width:180px;">
+            <button type="button" class="primary" onclick="showStaffRegister()">+ 新規追加</button>
+          </div>
+          <div class="staff-table-wrap">
+            <table>
+              <thead><tr><th>担当者名</th><th>状態</th><th class="staff-permission-column">権限</th><th class="staff-permission-column">PIN</th><th>操作</th></tr></thead>
+              <tbody id="staff-member-list"></tbody>
+            </table>
           </div>
         </div>
 
-        <div class="feature-panel">
-          <h3>権限設定（デフォルトOFF）</h3>
-          <label style="display:flex; gap:8px; align-items:center; font-weight:bold;">
-            <input type="checkbox" id="feature-permissions-enabled" style="width:auto;"> 担当者ごとの権限を使う
-          </label>
-          <p class="feature-muted">管理者: 全操作 / レジ担当: 会計・注文・会員チャージ / 閲覧のみ: 売上・レポート確認。返金、設定変更、会員削除、QR無効化は管理者のみです。</p>
-          <div id="staff-role-list"></div>
-          <button type="button" onclick="savePermissionSettings()">権限設定を保存</button>
-        </div>
-        <div>
-          <label style="font-weight: bold; display: block; margin-bottom: 6px;">レジ打ち社員の登録</label>
-          <div style="display: flex; gap: 8px; margin-bottom: 10px;">
-            <input type="text" id="new-staff-name" placeholder="社員名を入力（例: 田中 太郎）">
-            <button type="button" class="primary" onclick="addStaffMember()">登録</button>
+        <div id="staff-register-view" class="hidden">
+          <div class="staff-toolbar">
+            <h3>担当者 新規追加</h3>
+            <button type="button" onclick="showStaffList()">一覧へ戻る</button>
           </div>
-          <ul id="staff-member-list" style="list-style: none;"></ul>
+          <div class="staff-form-grid">
+            <label>担当者名
+              <input type="text" id="staff-register-name" placeholder="例: 田中 太郎">
+            </label>
+            <label class="staff-permission-fields">権限
+              <select id="staff-register-role">
+                <option value="cashier">レジ担当</option>
+                <option value="admin">管理者</option>
+                <option value="viewer">閲覧のみ</option>
+              </select>
+            </label>
+            <label class="staff-permission-fields">PIN（任意）
+              <input type="password" id="staff-register-pin" placeholder="担当切替時に使うPIN">
+            </label>
+            <button type="button" class="primary" style="padding:12px;" onclick="registerStaffMember()">登録する</button>
+          </div>
+        </div>
+
+        <div id="staff-edit-view" class="hidden">
+          <div class="staff-toolbar">
+            <h3>担当者 編集: <span id="staff-edit-title"></span></h3>
+            <button type="button" onclick="showStaffList()">一覧へ戻る</button>
+          </div>
+          <div class="staff-form-grid">
+            <label>担当者名
+              <input type="text" id="staff-edit-name" placeholder="担当者名">
+            </label>
+            <label class="staff-permission-fields">権限
+              <select id="staff-edit-role">
+                <option value="cashier">レジ担当</option>
+                <option value="admin">管理者</option>
+                <option value="viewer">閲覧のみ</option>
+              </select>
+            </label>
+            <label class="staff-permission-fields">PIN変更（任意）
+              <input type="password" id="staff-edit-pin" placeholder="変更する場合だけ入力">
+            </label>
+            <label class="staff-permission-fields" style="display:flex; align-items:center; gap:8px;">
+              <input type="checkbox" id="staff-edit-clear-pin" style="width:auto;"> PINを削除する
+            </label>
+          </div>
+          <div class="feature-actions" style="margin-top:14px;">
+            <button type="button" class="primary" onclick="saveStaffEdit()">編集を保存</button>
+            <button type="button" onclick="printEditingStaffQr()">QR印刷</button>
+            <button type="button" class="danger" onclick="deleteEditingStaff()">担当者を削除</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1416,11 +1506,10 @@ tr.prod-drag-over {
           <label><input type="checkbox" id="feature-product-options" style="width:auto;"> 商品オプションを使う</label>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
           <label><input type="checkbox" id="feature-member-wallet" style="width:auto;"> 会員ウォレットページを使う</label>
-          <label><input type="checkbox" id="feature-audit-log" style="width:auto;"> 操作履歴を記録する</label>
+          <label><input type="checkbox" id="feature-audit-log" style="width:auto;"> 操作履歴を記録する（返金・設定変更など）</label>
           <label><input type="checkbox" id="feature-mobile-accepting" style="width:auto;"> モバイル注文を受け付ける</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="10"></label>
           <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="5" placeholder="60"></label>
-          <label>ポイント有効期限（日、0で無期限） <input type="number" id="feature-point-expiry-days" min="0" placeholder="0"></label>
         </div>
         <div class="feature-grid" style="margin-top:14px;">
           <label style="font-weight:bold;">注文メモの例（1行に1つ）
@@ -1433,9 +1522,7 @@ tr.prod-drag-over {
         <p class="feature-muted" style="margin-top:6px;">最初の例が入力欄の薄い文字になり、すべての例がタップで入れられる候補として表示されます。空欄にすると例は表示されません。</p>
         <div class="feature-actions" style="margin-top:12px;">
           <button type="button" class="primary" onclick="saveFeatureSettings()">機能設定を保存</button>
-          <button type="button" onclick="openOrderBoard()">注文ボードを開く</button>
         </div>
-        <p class="feature-muted" style="margin-top:10px;">注意: 会員QRは「持っている人が支払える」方式です。紛失時は会員詳細からQRを無効化し、新しいQRを再発行してください。本番で不特定多数に公開する場合は、Firestoreルールの確認とサーバー側処理の追加を推奨します。</p>
       </div>
 
       <div class="feature-grid">
@@ -1487,6 +1574,19 @@ tr.prod-drag-over {
 
     <!-- 会員カード管理（統合） -->
     <div id="tab-members" class="admin-section">
+      <div class="feature-panel" style="margin-top:0;">
+        <h3>会員カード設定</h3>
+        <div class="feature-grid">
+          <label><input type="checkbox" id="set-point-card-enabled" style="width:auto;"> ポイントカード機能</label>
+          <label><input type="checkbox" id="set-balance-card-enabled" style="width:auto;"> 残高カード機能</label>
+          <label>ポイント付与率（%） <input type="number" id="set-point-rate" min="0" max="100" step="0.1" placeholder="例: 1"></label>
+          <label>ポイント有効期限（日、0で無期限） <input type="number" id="feature-point-expiry-days" min="0" placeholder="0"></label>
+        </div>
+        <div class="feature-actions" style="margin-top:10px;">
+          <button type="button" class="primary" onclick="saveMemberCardSettings()">会員カード設定を保存</button>
+          <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
+        </div>
+      </div>
       <div id="member-search-view">
         <div class="member-toolbar">
           <h3>会員検索</h3>
@@ -1562,7 +1662,7 @@ tr.prod-drag-over {
         <h3 style="margin-bottom:8px;">利用履歴（ポイント獲得・利用 / 残高チャージ・利用）</h3>
         <div class="member-table-wrap">
           <table>
-            <thead><tr><th>日時</th><th>場所・取引</th><th>種別</th><th>残高変動</th><th>ポイント変動</th></tr></thead>
+            <thead><tr><th>日時</th><th>場所・取引</th><th>種別</th><th>残高変動</th><th>ポイント変動</th><th>操作</th></tr></thead>
             <tbody id="member-detail-logs-body"></tbody>
           </table>
         </div>
@@ -1651,19 +1751,20 @@ tr.prod-drag-over {
   </div>
 </div>
 
-<!-- v2: 注文ボード -->
-<div id="order-board-modal" class="modal-overlay hidden" style="z-index:2400;">
-  <div class="modal-content large" style="max-width:1180px;">
-    <div class="modal-header">
-      <h2>注文ボード</h2>
-      <div class="feature-actions">
-        <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
-        <button type="button" onclick="closeModal('order-board-modal')">閉じる</button>
-      </div>
+<!-- 注文ボード（別画面） -->
+<div id="order-board-screen" class="hidden" role="dialog" aria-label="注文ボード">
+  <div class="order-board-screen-header">
+    <div>
+      <h2 style="font-size:28px;">注文ボード</h2>
+      <div id="order-board-summary" class="feature-muted"></div>
     </div>
-    <div id="order-board-summary" class="feature-muted" style="margin-bottom:10px;"></div>
-    <div id="order-board-body" class="order-board-grid"></div>
+    <div class="feature-actions">
+      <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
+      <button type="button" class="primary" onclick="closeOrderBoardToPos()">POSに戻る</button>
+    </div>
   </div>
+  <p class="feature-muted" style="margin:12px 0;">受付・準備中・呼び出し中のモバイル注文を管理します。</p>
+  <div id="order-board-body" class="order-board-grid"></div>
 </div>
 
 <!-- v2: 商品オプション -->
@@ -4372,16 +4473,79 @@ tr.prod-drag-over {
     managedMemberLogs = logsSnap.docs
       .map(d => d.data())
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-    byId("member-detail-logs-body").innerHTML = managedMemberLogs.map(l => `
+    byId("member-detail-logs-body").innerHTML = managedMemberLogs.map((l, idx) => `
       <tr>
         <td>${l.createdAt ? escapeHtml(new Date(l.createdAt).toLocaleString("ja-JP")) : "-"}</td>
         <td>${escapeHtml(l.location || storeData.name)}（${escapeHtml(l.detail || "")}）</td>
         <td>${escapeHtml(l.type || "")}</td>
         <td>${signedYen(Math.round(Number(l.balanceDelta) || 0))}</td>
         <td>${signedPoints(Math.round(Number(l.pointsDelta) || 0))}</td>
-      </tr>`).join("") || `<tr><td colspan="5">履歴はありません</td></tr>`;
+        <td>${Number(l.balanceDelta || 0) < 0 ? `<button type="button" style="padding:4px 8px; font-size:12px; white-space:nowrap;" onclick="openMemberLogSaleHistory(${idx})">販売履歴を見る</button>` : ""}</td>
+      </tr>`).join("") || `<tr><td colspan="6">履歴はありません</td></tr>`;
     showMemberView("detail");
   }
+
+  window.openMemberLogSaleHistory = async (index) => {
+    const log = managedMemberLogs[index];
+    if (!log || !managedMember) return;
+    try {
+      const detail = String(log.detail || "");
+      const transactionId = String(log.transactionId || detail.match(/TX-[A-Za-z0-9-]+/)?.[0] || "");
+      const orderId = String(log.orderId || "");
+      const orderCode = String(log.orderCode || detail.match(/注文番号\s*([0-9]{4})/)?.[1] || "");
+      const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
+      const sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      let sale = sales.find(s => transactionId && s.transactionId === transactionId)
+        || sales.find(s => orderId && Array.isArray(s.orderIds) && s.orderIds.includes(orderId))
+        || sales.find(s => orderCode
+          && Array.isArray(s.orderCodes) && s.orderCodes.map(String).includes(orderCode)
+          && (!s.memberCode || s.memberCode === managedMember.memberCode));
+
+      if (!sale && orderId) {
+        const orderSnap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
+        if (orderSnap.exists()) {
+          const order = { id: orderSnap.id, ...orderSnap.data() };
+          const payments = [];
+          if (Number(order.balanceUsed || 0) > 0) payments.push({ method: "カード残高利用", amount: Number(order.balanceUsed) });
+          if (Number(order.pointsUsed || 0) > 0) payments.push({ method: "ポイント利用", amount: Number(order.pointsUsed) });
+          if (Number(order.amountDue || 0) > 0) payments.push({ method: "現地払い予定", amount: Number(order.amountDue) });
+          sale = {
+            id: `order-${order.id}`,
+            transactionId: order.saleTransactionId || `注文 ${order.orderCode || ""}（売上未計上）`,
+            items: order.items || [],
+            subtotal: Number(order.subtotal || 0),
+            totalDiscount: Number(order.couponDiscount || 0),
+            grandTotal: Number(order.totalAmount || 0),
+            tax: 0,
+            taxBreakdown: [],
+            paymentMethod: orderPaymentLabel(order),
+            payments,
+            memberId: order.memberId || managedMember.id,
+            memberCode: order.memberCode || managedMember.memberCode,
+            memberName: managedMember.name || "",
+            orderCodes: order.orderCode ? [order.orderCode] : [],
+            couponCode: order.couponCode || "",
+            couponDiscount: Number(order.couponDiscount || 0),
+            balanceUsed: Number(order.balanceUsed || 0),
+            pointsUsed: Number(order.pointsUsed || 0),
+            earnedPoints: Number(order.earnedPoints || 0),
+            cashier: "",
+            refunded: order.status === "cancelled",
+            createdAt: order.memberPaymentAppliedAt || order.createdAt || log.createdAt
+          };
+        }
+      }
+      if (!sale) {
+        return alert("対応する販売履歴が見つかりませんでした。モバイル注文の場合は、受渡完了またはPOS会計後に販売履歴へ記録されます。");
+      }
+      loadedSales = [sale, ...loadedSales.filter(s => s.id !== sale.id)];
+      filteredSales = [...loadedSales];
+      window.openSaleDetailModal(0);
+    } catch (e) {
+      console.error("[openMemberLogSaleHistory]", e);
+      alert("販売履歴を読み込めませんでした。通信状況を確認してください。");
+    }
+  };
 
   function renderManagedMember() {
     const m = managedMember;
@@ -5121,6 +5285,10 @@ tr.prod-drag-over {
   };
 
   window.switchAdminTab = (tabId, btnEl) => {
+    if (tabId === "tab-orders" || tabId === "orders") {
+      window.openOrderBoard?.();
+      return;
+    }
     const normalizedId = tabId?.startsWith("tab-") ? tabId : `tab-${tabId}`;
     const sectionEl = document.getElementById(normalizedId) || document.getElementById(tabId);
     if (!sectionEl) return;
@@ -5132,7 +5300,7 @@ tr.prod-drag-over {
     if (btnEl) {
       btnEl.classList.add("active");
     } else {
-      document.querySelector(`.admin-tabs button[onclick*="'${tabId}'"], .admin-tabs button[onclick*="'${normalizedId}'"]`)?.classList.add("active");
+      document.querySelector(`.admin-tabs button[data-admin-tab="${normalizedId}"]`)?.classList.add("active");
     }
 
     if (normalizedId === "tab-staff") renderStaffTabUI();
@@ -5140,12 +5308,11 @@ tr.prod-drag-over {
     if (normalizedId === "tab-inventory") renderAdminInventory();
     if (normalizedId === "tab-ops-settings") syncPosActionStatesForMode();
     if (normalizedId === "tab-members") {
+      renderMemberCardSettings();
       loadMemberDirectory().catch(e => { console.error(e); alert("会員一覧の読み込みに失敗しました。"); });
     }
-    if (normalizedId === "tab-orders") refreshOrderBoard();
     if (normalizedId === "tab-report") renderReportTab();
     if (normalizedId === "tab-discounts") renderCouponAdmin();
-    if (normalizedId === "tab-staff") renderPermissionAdmin();
     if (normalizedId === "tab-mobile-qr") renderFeatureSettings();
   };
 
@@ -5804,63 +5971,110 @@ tr.prod-drag-over {
   };
 
   // 担当者タブ操作（モーダルを開かず管理画面内で完結）
-  function renderStaffTabUI() {
-    const enabled = Boolean(storeData.staffTrackingEnabled);
-    const chk = document.getElementById("staff-tracking-enabled");
-    if (chk) chk.checked = enabled;
+  let editingStaffName = "";
 
-    const printChk = document.getElementById("print-cashier-on-receipt");
-    if (printChk) printChk.checked = storeData.printCashierOnReceipt !== false;
-    const controls = document.getElementById("staff-tracking-controls");
-    if (controls) controls.classList.remove("hidden");
+  function staffRoleLabel(role) {
+    return { admin: "管理者", cashier: "レジ担当", viewer: "閲覧のみ" }[role] || "レジ担当";
+  }
+  function showStaffView(view) {
+    byId("staff-list-view")?.classList.toggle("hidden", view !== "list");
+    byId("staff-register-view")?.classList.toggle("hidden", view !== "register");
+    byId("staff-edit-view")?.classList.toggle("hidden", view !== "edit");
+  }
+  window.showStaffList = () => {
+    editingStaffName = "";
+    showStaffView("list");
+    renderStaffTabUI();
+  };
+  window.showStaffRegister = () => {
+    if (byId("staff-register-name")) byId("staff-register-name").value = "";
+    if (byId("staff-register-role")) byId("staff-register-role").value = "cashier";
+    if (byId("staff-register-pin")) byId("staff-register-pin").value = "";
+    showStaffView("register");
+    byId("staff-register-name")?.focus();
+  };
+
+  function renderStaffList() {
+    const list = byId("staff-member-list");
+    if (!list) return;
+    const keyword = String(byId("staff-search-keyword")?.value || "").trim().toLowerCase();
+    const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
+    const rows = members.map((name, idx) => ({ name, idx }))
+      .filter(({ name }) => !keyword || String(name).toLowerCase().includes(keyword));
+    list.innerHTML = rows.length ? rows.map(({ name, idx }) => {
+      const role = storeData.staffRoles?.[name]?.role || "cashier";
+      const hasPin = Boolean(storeData.staffRoles?.[name]?.pinHash);
+      return `<tr>
+        <td><strong>${escapeHtml(name)}</strong></td>
+        <td>${storeData.currentCashier === name ? "現在の担当" : "-"}</td>
+        <td class="staff-permission-column ${storeData.permissionsEnabled ? "" : "hidden"}">${escapeHtml(staffRoleLabel(role))}</td>
+        <td class="staff-permission-column ${storeData.permissionsEnabled ? "" : "hidden"}">${hasPin ? "設定済み" : "未設定"}</td>
+        <td><div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" style="padding:4px 10px; font-size:12px;" onclick="editStaffMember(${idx})">編集</button>
+          <button type="button" style="padding:4px 10px; font-size:12px;" onclick="printStaffQrByIndex(${idx})">QR印刷</button>
+          <button type="button" class="danger" style="padding:4px 10px; font-size:12px;" onclick="deleteStaffMember(${idx})">削除</button>
+        </div></td>
+      </tr>`;
+    }).join("") : `<tr><td colspan="5">担当者はいません。「+ 新規追加」から登録してください。</td></tr>`;
+  }
+  window.renderStaffList = renderStaffList;
+
+  function renderStaffTabUI() {
+    const trackingEnabled = Boolean(storeData.staffTrackingEnabled);
+    const permissionsEnabled = Boolean(storeData.permissionsEnabled);
+    if (byId("staff-tracking-enabled")) byId("staff-tracking-enabled").checked = trackingEnabled;
+    if (byId("print-cashier-on-receipt")) byId("print-cashier-on-receipt").checked = storeData.printCashierOnReceipt !== false;
+    if (byId("feature-permissions-enabled")) byId("feature-permissions-enabled").checked = permissionsEnabled;
+    byId("staff-print-cashier-row")?.classList.toggle("hidden", !trackingEnabled);
+    byId("staff-management-controls")?.classList.toggle("hidden", !trackingEnabled);
+    byId("staff-permissions-help")?.classList.toggle("hidden", !permissionsEnabled);
+    document.querySelectorAll(".staff-permission-fields, .staff-permission-column").forEach(el => {
+      el.classList.toggle("hidden", !permissionsEnabled);
+    });
+    if (!trackingEnabled) showStaffView("list");
 
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
-    const sel = document.getElementById("current-cashier-select");
-    if (!sel) return;
-    sel.innerHTML = `<option value="">-- 担当者を選択 --</option>`;
-    members.forEach(name => {
-      const opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      if (storeData.currentCashier === name) opt.selected = true;
-      sel.appendChild(opt);
-    });
-
-    const ul = document.getElementById("staff-member-list");
-    if (!ul) return;
-    ul.innerHTML = "";
-    members.forEach((name, idx) => {
-      const li = document.createElement("li");
-      li.style.cssText = "padding: 6px 0; border-bottom: 1px solid #ccc; display: flex; justify-content: space-between; align-items: center; gap: 8px;";
-      const safeName = escapeHtml(name);
-      const safeAttrName = safeName.replace(/'/g, "\\'");
-      li.innerHTML = `
-        <span>${safeName}</span>
-        <div style="display: flex; gap: 6px;">
-          <button type="button" style="padding: 2px 8px; font-size: 12px;" onclick="printStaffQr('${safeAttrName}', '${safeAttrName}')">QR印刷</button>
-          <button type="button" class="danger" style="padding: 2px 8px; font-size: 12px;" onclick="removeStaffMember(${idx})">削除</button>
-        </div>
-      `;
-      ul.appendChild(li);
-    });
+    const sel = byId("current-cashier-select");
+    if (sel) {
+      sel.innerHTML = `<option value="">-- 担当者を選択 --</option>`;
+      members.forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        if (storeData.currentCashier === name) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+    renderStaffList();
   }
 
   window.toggleStaffTrackingEnabled = async () => {
-    storeData.staffTrackingEnabled = document.getElementById("staff-tracking-enabled").checked;
+    storeData.staffTrackingEnabled = Boolean(byId("staff-tracking-enabled")?.checked);
     await saveStoreData();
     renderStaffTabUI();
     await renderAdminSales();
   };
-
   window.togglePrintCashierOnReceipt = async () => {
-    storeData.printCashierOnReceipt = document.getElementById("print-cashier-on-receipt").checked;
+    storeData.printCashierOnReceipt = Boolean(byId("print-cashier-on-receipt")?.checked);
     await saveStoreData();
+  };
+  window.toggleStaffPermissionsEnabled = async () => {
+    const wasEnabled = Boolean(storeData.permissionsEnabled);
+    const nextEnabled = Boolean(byId("feature-permissions-enabled")?.checked);
+    if (wasEnabled && !nextEnabled && !requirePermission("admin", "権限設定の変更")) {
+      renderStaffTabUI();
+      return;
+    }
+    storeData.permissionsEnabled = nextEnabled;
+    await saveStoreData();
+    renderStaffTabUI();
+    applyAdminPermissionUi();
+    writeAuditLog("permission_settings", `権限:${storeData.permissionsEnabled}`);
   };
 
   function buildStaffQrPayload(staffId) {
     return `STAFF:${staffId}`;
   }
-
   window.printStaffQr = (staffId, staffName) => {
     const area = document.getElementById("print-area");
     if (!area) return;
@@ -5880,31 +6094,97 @@ tr.prod-drag-over {
     new QRCode(box, { text: payload, width: 150, height: 150 });
     window.print();
   };
-
-  window.addStaffMember = async () => {
-    const input = document.getElementById("new-staff-name");
-    const name = input.value.trim();
-    if (!name) return alert("社員名を入力してください");
-    if (!Array.isArray(storeData.staffMembers)) storeData.staffMembers = [];
-    if (!storeData.staffMembers.includes(name)) {
-      storeData.staffMembers.push(name);
-    }
-    if (!storeData.currentCashier) {
-      storeData.currentCashier = name;
-    }
-    input.value = "";
-    await saveStoreData();
-    renderStaffTabUI();
+  window.printStaffQrByIndex = (idx) => {
+    const name = storeData.staffMembers?.[idx];
+    if (name) window.printStaffQr(name, name);
+  };
+  window.printEditingStaffQr = () => {
+    if (editingStaffName) window.printStaffQr(editingStaffName, editingStaffName);
   };
 
-  window.removeStaffMember = async (idx) => {
-    const removed = storeData.staffMembers[idx];
-    storeData.staffMembers.splice(idx, 1);
-    if (storeData.currentCashier === removed) {
-      storeData.currentCashier = "";
+  window.registerStaffMember = async () => {
+    const name = String(byId("staff-register-name")?.value || "").trim();
+    if (!name) return alert("担当者名を入力してください");
+    if (!Array.isArray(storeData.staffMembers)) storeData.staffMembers = [];
+    if (storeData.staffMembers.includes(name)) return alert("同じ名前の担当者がすでに登録されています");
+    storeData.staffMembers.push(name);
+    if (storeData.permissionsEnabled) {
+      const role = byId("staff-register-role")?.value || "cashier";
+      const pin = String(byId("staff-register-pin")?.value || "");
+      storeData.staffRoles = {
+        ...(storeData.staffRoles || {}),
+        [name]: { role, ...(pin ? { pinHash: await hashText(pin) } : {}) }
+      };
     }
+    if (!storeData.currentCashier) storeData.currentCashier = name;
     await saveStoreData();
+    writeAuditLog("staff_add", name);
+    window.showStaffList();
+  };
+  window.addStaffMember = () => window.showStaffRegister();
+
+  window.editStaffMember = (idx) => {
+    const name = storeData.staffMembers?.[idx];
+    if (!name) return;
+    editingStaffName = name;
+    byId("staff-edit-title").textContent = name;
+    byId("staff-edit-name").value = name;
+    byId("staff-edit-role").value = storeData.staffRoles?.[name]?.role || "cashier";
+    byId("staff-edit-pin").value = "";
+    byId("staff-edit-clear-pin").checked = false;
     renderStaffTabUI();
+    showStaffView("edit");
+    byId("staff-edit-name")?.focus();
+  };
+
+  window.saveStaffEdit = async () => {
+    const oldName = editingStaffName;
+    const newName = String(byId("staff-edit-name")?.value || "").trim();
+    if (!oldName || !newName) return alert("担当者名を入力してください");
+    const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
+    const idx = members.indexOf(oldName);
+    if (idx < 0) return alert("担当者が見つかりませんでした");
+    if (newName !== oldName && members.includes(newName)) return alert("同じ名前の担当者がすでに登録されています");
+    members[idx] = newName;
+    storeData.staffMembers = members;
+    if (storeData.currentCashier === oldName) storeData.currentCashier = newName;
+
+    const roles = { ...(storeData.staffRoles || {}) };
+    const roleData = { ...(roles[oldName] || {}) };
+    delete roles[oldName];
+    if (storeData.permissionsEnabled) {
+      roleData.role = byId("staff-edit-role")?.value || "cashier";
+      const pin = String(byId("staff-edit-pin")?.value || "");
+      if (byId("staff-edit-clear-pin")?.checked) delete roleData.pinHash;
+      if (pin) roleData.pinHash = await hashText(pin);
+    }
+    if (Object.keys(roleData).length) roles[newName] = roleData;
+    storeData.staffRoles = roles;
+
+    await saveStoreData();
+    writeAuditLog("staff_edit", oldName === newName ? newName : `${oldName} -> ${newName}`);
+    applyAdminPermissionUi();
+    window.showStaffList();
+    alert("担当者を保存しました。");
+  };
+
+  window.deleteStaffMember = async (idx) => {
+    const removed = storeData.staffMembers?.[idx];
+    if (!removed || !confirm(`担当者「${removed}」を削除しますか？`)) return;
+    storeData.staffMembers.splice(idx, 1);
+    if (storeData.currentCashier === removed) storeData.currentCashier = "";
+    const roles = { ...(storeData.staffRoles || {}) };
+    delete roles[removed];
+    storeData.staffRoles = roles;
+    await saveStoreData();
+    writeAuditLog("staff_delete", removed);
+    applyAdminPermissionUi();
+    window.showStaffList();
+  };
+  window.removeStaffMember = (idx) => window.deleteStaffMember(idx);
+  window.deleteEditingStaff = async () => {
+    const idx = (storeData.staffMembers || []).indexOf(editingStaffName);
+    if (idx >= 0) await window.deleteStaffMember(idx);
   };
 
   window.applyCurrentCashier = async () => {
@@ -5918,6 +6198,7 @@ tr.prod-drag-over {
     }
     storeData.currentCashier = nextCashier;
     await saveStoreData();
+    renderStaffTabUI();
     applyAdminPermissionUi();
     alert(`現在のレジ打ち担当者を「${storeData.currentCashier || "未設定"}」に設定しました。`);
   };
@@ -6818,9 +7099,7 @@ tr.prod-drag-over {
     document.getElementById("set-store-phone").value = storeData.phone || "";
     document.getElementById("set-invoice-no").value = storeData.invoiceNo || "";
     document.getElementById("set-receipt-footer").value = storeData.receiptFooter || "";
-    document.getElementById("set-point-rate").value = storeData.pointRatePercent ?? 1;
-    document.getElementById("set-point-card-enabled").checked = Boolean(storeData.pointCardEnabled);
-    document.getElementById("set-balance-card-enabled").checked = Boolean(storeData.balanceCardEnabled);
+    renderMemberCardSettings();
     const stampChk = document.getElementById("set-revenue-stamp-enabled");
     if (stampChk) stampChk.checked = storeData.revenueStampEnabled !== false;
     const stampMode = document.getElementById("set-revenue-stamp-mode");
@@ -6831,6 +7110,27 @@ tr.prod-drag-over {
     document.getElementById("set-staff-pass").value = storeData.staffPass || "";
   }
 
+  function renderMemberCardSettings() {
+    if (byId("set-point-rate")) byId("set-point-rate").value = storeData.pointRatePercent ?? 1;
+    if (byId("set-point-card-enabled")) byId("set-point-card-enabled").checked = Boolean(storeData.pointCardEnabled);
+    if (byId("set-balance-card-enabled")) byId("set-balance-card-enabled").checked = Boolean(storeData.balanceCardEnabled);
+    if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
+  }
+  window.saveMemberCardSettings = async () => {
+    if (!requirePermission("admin", "会員カード設定の変更")) return;
+    const rateVal = Number(byId("set-point-rate")?.value);
+    storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? Math.min(100, rateVal) : 1;
+    storeData.pointCardEnabled = Boolean(byId("set-point-card-enabled")?.checked);
+    storeData.balanceCardEnabled = Boolean(byId("set-balance-card-enabled")?.checked);
+    storeData.pointExpiryDays = Math.max(0, Math.floor(Number(byId("feature-point-expiry-days")?.value || 0)));
+    await saveStoreData();
+    renderMemberCardSettings();
+    renderMemberCheckoutStatus();
+    syncFeatureUi();
+    writeAuditLog("member_card_settings", `ポイント:${storeData.pointCardEnabled} 残高:${storeData.balanceCardEnabled} 付与率:${storeData.pointRatePercent}%`);
+    alert("会員カード設定を保存しました。");
+  };
+
   window.saveStoreSettings = async () => {
     if (!requirePermission("admin", "店舗設定の変更")) return;
     storeData.name = document.getElementById("set-store-name").value.trim();
@@ -6838,10 +7138,6 @@ tr.prod-drag-over {
     storeData.phone = document.getElementById("set-store-phone").value.trim();
     storeData.invoiceNo = document.getElementById("set-invoice-no").value.trim();
     storeData.receiptFooter = document.getElementById("set-receipt-footer").value.trim();
-    const rateVal = Number(document.getElementById("set-point-rate").value);
-    storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? rateVal : 1;
-    storeData.pointCardEnabled = Boolean(document.getElementById("set-point-card-enabled")?.checked);
-    storeData.balanceCardEnabled = Boolean(document.getElementById("set-balance-card-enabled")?.checked);
     storeData.revenueStampEnabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
     storeData.revenueStampMode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
     storeData.revenueStampOffice = (document.getElementById("set-revenue-stamp-office")?.value || "").trim();
@@ -7706,7 +8002,7 @@ tr.prod-drag-over {
       ${!storeData.mobileOrderAccepting ? '<div class="feature-panel" style="color:var(--red); font-weight:bold;">現在モバイル注文の受付を停止しています。</div>' : ""}
       <div class="feature-panel">
         <h3>注文内容の確認</h3>
-        <p class="feature-muted">商品と金額を確定して番号を発行したあと、支払い方法を選べます。${memberPaymentAvailable ? "会員カード払いの場合は、番号発行後にQRコードをかざしてください。" : "お支払いは現地払いです。"}</p>
+        <p class="feature-muted">商品と金額を確定して番号を発行したあと、支払い方法を選べます。${memberPaymentAvailable ? "会員カード払いの場合は、番号発行後にQRコードをかざしてください。残高が合計に足りない場合は会員カードでは支払えず、全額現地払いになります。" : "お支払いは現地払いです。"}</p>
         ${storeData.pickupTimeEnabled ? `
           <label style="display:block; margin-top:10px; font-weight:bold;">受取希望
             <select id="customer-pickup-choice">
@@ -7816,10 +8112,11 @@ tr.prod-drag-over {
     const totalAmount = Math.max(0, subtotal - couponDiscount);
     const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
     const points = Math.max(0, Math.round(Number(member?.points || 0)));
-    const balanceUsed = useBalance ? Math.min(balance, totalAmount) : 0;
-    const pointsUsed = usePoints ? Math.min(points, totalAmount - balanceUsed) : 0;
+    const balanceSufficient = balance >= totalAmount;
+    const pointsUsed = balanceSufficient && usePoints ? Math.min(points, totalAmount) : 0;
+    const balanceUsed = balanceSufficient ? totalAmount - pointsUsed : 0;
     const paidAmount = balanceUsed + pointsUsed;
-    const earnedPoints = store.pointCardEnabled
+    const earnedPoints = balanceSufficient && store.pointCardEnabled
       ? Math.floor(totalAmount * Number(store.pointRatePercent ?? 1) / 100)
       : 0;
     return {
@@ -7834,12 +8131,15 @@ tr.prod-drag-over {
       totalAmount,
       balance,
       points,
+      balanceSufficient,
+      shortage: Math.max(0, totalAmount - balance),
+      localAmount: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       balanceUsed,
       pointsUsed,
       paidAmount,
-      amountDue: Math.max(0, totalAmount - paidAmount),
+      amountDue: balanceSufficient ? 0 : Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       earnedPoints,
-      stampDelta: store.stampsEnabled && totalAmount > 0 ? 1 : 0
+      stampDelta: balanceSufficient && store.stampsEnabled && totalAmount > 0 ? 1 : 0
     };
   }
 
@@ -7884,6 +8184,25 @@ tr.prod-drag-over {
     if (pendingMemberPayment) {
       const preview = pendingMemberPayment.preview;
       const member = pendingMemberPayment.member;
+      if (!preview.balanceSufficient) {
+        panel.innerHTML = `<div class="customer-payment-panel">
+          <h3>残高不足のため支払えません</h3>
+          <p style="text-align:center;"><strong>${escapeHtml(member.name)} 様</strong>（${escapeHtml(member.memberCode)}）<br>
+          <span class="feature-muted">残高 ${yen(preview.balance)} / ポイント ${pointsText(preview.points)}</span></p>
+          <div class="customer-payment-summary">
+            <div class="row"><span>会員カード払いに必要な金額</span><strong>${yen(preview.totalAmount)}</strong></div>
+            <div class="row"><span>現在のカード残高</span><strong>${yen(preview.balance)}</strong></div>
+            <div class="row" style="color:var(--red);"><span>不足額</span><strong>${yen(preview.shortage)}</strong></div>
+            <div class="row" style="font-size:18px;"><span>現地払い金額</span><strong>${yen(preview.localAmount)}</strong></div>
+          </div>
+          <p class="feature-muted">残高不足の場合は一部支払いはできません。会員価格・クーポン・ポイント付与は適用されず、全額を現地でお支払いください。</p>
+          <div style="display:grid; gap:8px; margin-top:12px;">
+            <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="chooseCustomerLocalPayment()">現地払いに進む</button>
+            <button type="button" onclick="cancelPendingMemberPayment()">やめる</button>
+          </div>
+        </div>`;
+        return;
+      }
       panel.innerHTML = `<div class="customer-payment-panel">
         <h3>会員カード払いの確認</h3>
         <p style="text-align:center;"><strong>${escapeHtml(member.name)} 様</strong>（${escapeHtml(member.memberCode)}）<br>
@@ -7896,16 +8215,13 @@ tr.prod-drag-over {
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
           <div class="row"><span>カード残高で支払う</span><strong>${yen(preview.balanceUsed)}</strong></div>
           <div class="row"><span>ポイントで支払う</span><strong>${preview.pointsUsed.toLocaleString()} pt</strong></div>
-          <div class="row"><span>現地払いの残り</span><strong>${yen(preview.amountDue)}</strong></div>
           ${preview.earnedPoints ? `<div class="row"><span>付与予定ポイント</span><strong>${preview.earnedPoints.toLocaleString()} pt</strong></div>` : ""}
         </div>
         <div style="display:grid; gap:8px;">
-          <button type="button" aria-pressed="${pendingMemberPayment.useBalance}" onclick="togglePendingMemberPaymentUse('balance')">残高を使う：${pendingMemberPayment.useBalance ? "ON" : "OFF"}</button>
           <button type="button" aria-pressed="${pendingMemberPayment.usePoints}" onclick="togglePendingMemberPaymentUse('points')">ポイントも使う：${pendingMemberPayment.usePoints ? "ON" : "OFF"}</button>
-          <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="confirmPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>${isPayingCustomerOrder ? "処理中…" : preview.paidAmount > 0 ? `会員カードで ${yen(preview.paidAmount)} 支払う` : "会員カードを確認して受付を完了"}</button>
+          <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="confirmPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>${isPayingCustomerOrder ? "処理中…" : `会員カードで全額 ${yen(preview.totalAmount)} 支払う`}</button>
           <button type="button" onclick="cancelPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>やめる</button>
         </div>
-        <p class="feature-muted" style="margin-top:10px;">残高・ポイント以上は支払えません。不足分は現地払いになります。</p>
       </div>`;
       return;
     }
@@ -7953,7 +8269,6 @@ tr.prod-drag-over {
   };
   window.togglePendingMemberPaymentUse = (kind) => {
     if (!pendingMemberPayment || isPayingCustomerOrder) return;
-    if (kind === "balance") pendingMemberPayment.useBalance = !pendingMemberPayment.useBalance;
     if (kind === "points") pendingMemberPayment.usePoints = !pendingMemberPayment.usePoints;
     pendingMemberPayment.preview = calculateMemberPaymentPreview(
       submittedOrderData, pendingMemberPayment.member,
@@ -8005,6 +8320,11 @@ tr.prod-drag-over {
 
   window.confirmPendingMemberPayment = async () => {
     if (!pendingMemberPayment || !submittedOrderDocId || isPayingCustomerOrder) return;
+    if (!pendingMemberPayment.preview.balanceSufficient) {
+      alert("残高不足のため会員カードでは支払えません。全額を現地でお支払いください。");
+      window.chooseCustomerLocalPayment();
+      return;
+    }
     const pending = pendingMemberPayment;
     const parsedQr = parseMemberQrPayload(pending.payload);
     isPayingCustomerOrder = true;
@@ -8038,6 +8358,9 @@ tr.prod-drag-over {
         const preview = calculateMemberPaymentPreview(
           order, member, pending.useBalance, pending.usePoints, freshStore
         );
+        if (!preview.balanceSufficient) {
+          throw new Error("残高不足のため会員カードでは支払えません。全額を現地でお支払いください。");
+        }
         if (preview.totalAmount !== pending.preview.totalAmount
           || preview.balanceUsed !== pending.preview.balanceUsed
           || preview.pointsUsed !== pending.preview.pointsUsed) {
@@ -8103,7 +8426,7 @@ tr.prod-drag-over {
           pointsUsed: preview.pointsUsed,
           earnedPoints: preview.earnedPoints,
           stampAwarded: preview.stampDelta > 0,
-          paymentStatus: preview.amountDue <= 0 ? "paid" : preview.paidAmount > 0 ? "partial" : "unpaid",
+          paymentStatus: "paid",
           paymentMethodChoice: "member",
           paidAmount: preview.paidAmount,
           amountDue: preview.amountDue,
@@ -8532,7 +8855,7 @@ tr.prod-drag-over {
       const newOrders = orders.filter(o => !knownOrderIds.has(o.id));
       if (knownOrderIds.size && newOrders.length) {
         playBarcodeScanSound?.();
-        if (!byId("order-board-modal").classList.contains("hidden")) renderOrderBoard();
+        if (!byId("order-board-screen").classList.contains("hidden")) renderOrderBoard();
       }
       knownOrderIds = new Set(orders.map(o => o.id));
       orderBoardOrders = orders;
@@ -8542,8 +8865,17 @@ tr.prod-drag-over {
   }
 
   window.openOrderBoard = async () => {
-    byId("order-board-modal").classList.remove("hidden");
+    if (!requirePermission("cashier", "注文ボードの操作")) return;
+    closeModal("admin-modal");
+    byId("order-board-screen").classList.remove("hidden");
+    document.body.style.overflow = "hidden";
     await refreshOrderBoard();
+  };
+  window.closeOrderBoardToPos = () => {
+    byId("order-board-screen").classList.add("hidden");
+    closeModal("admin-modal");
+    document.body.style.overflow = "";
+    byId("pos-app")?.classList.remove("hidden");
   };
 
   async function refreshOrderBoard() {
@@ -8629,14 +8961,10 @@ tr.prod-drag-over {
       </section>`;
     }).join("");
     const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件`;
-    for (const id of ["order-board-body", "admin-order-board-body"]) {
-      const el = byId(id);
-      if (el) el.innerHTML = html;
-    }
-    for (const id of ["order-board-summary", "admin-order-board-summary"]) {
-      const el = byId(id);
-      if (el) el.textContent = summaryText;
-    }
+    const bodyEl = byId("order-board-body");
+    if (bodyEl) bodyEl.innerHTML = html;
+    const summaryEl = byId("order-board-summary");
+    if (summaryEl) summaryEl.textContent = summaryText;
   }
 
   async function deductOrderStock(order) {
@@ -8669,8 +8997,7 @@ tr.prod-drag-over {
   async function handoverOrder(order) {
     if (order.paymentStatus !== "paid") {
       if (!confirm("この注文は未払い／一部支払いです。レジに読み込んで会計しますか？")) return;
-      closeModal("order-board-modal");
-      closeModal("admin-modal");
+      window.closeOrderBoardToPos();
       await loadOrderIntoCart(order.id, order);
       return;
     }
@@ -8812,8 +9139,7 @@ tr.prod-drag-over {
       } else if (btn.dataset.orderAction === "handover") {
         await handoverOrder(order);
       } else if (btn.dataset.orderAction === "load") {
-        closeModal("order-board-modal");
-        closeModal("admin-modal");
+        window.closeOrderBoardToPos();
         await loadOrderIntoCart(order.id, order);
       } else if (btn.dataset.orderAction === "cancel") {
         await cancelOrderById(order.id);
@@ -9197,7 +9523,6 @@ tr.prod-drag-over {
     });
     if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 10;
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 60;
-    if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     renderDisplayQrSettings();
@@ -9235,7 +9560,6 @@ tr.prod-drag-over {
     storeData.mobileOrderAccepting = Boolean(byId("feature-mobile-accepting")?.checked);
     storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 10)));
     storeData.orderExpiryMinutes = Math.max(5, Math.floor(Number(byId("feature-order-expiry")?.value || 60)));
-    storeData.pointExpiryDays = Math.max(0, Math.floor(Number(byId("feature-point-expiry-days")?.value || 0)));
     const normalizeExamples = (value) => String(value || "").split(/\r?\n/)
       .map(line => line.trim().slice(0, 80)).filter(Boolean).slice(0, 10).join("\n");
     storeData.orderNoteExamples = normalizeExamples(byId("feature-order-note-examples")?.value);
@@ -9360,32 +9684,20 @@ tr.prod-drag-over {
     const role = currentRole();
     const allowed = {
       admin: null,
-      cashier: ["tab-orders", "tab-products", "tab-inventory", "tab-discounts", "tab-members", "tab-sales", "tab-mobile-qr", "tab-payments", "tab-staff", "tab-ops-settings"],
+      cashier: ["order-board", "tab-products", "tab-inventory", "tab-discounts", "tab-members", "tab-sales", "tab-mobile-qr", "tab-payments", "tab-staff", "tab-ops-settings"],
       viewer: ["tab-sales", "tab-report", "tab-staff"]
     }[role];
     document.querySelectorAll(".admin-tabs button").forEach(btn => {
-      const match = String(btn.getAttribute("onclick") || "").match(/switchAdminTab\('([^']+)'/);
-      const tabId = match?.[1] === "mobile-qr" ? "tab-mobile-qr" : match?.[1];
-      btn.classList.toggle("hidden", Boolean(allowed && !allowed.includes(tabId)));
+      const key = btn.dataset.adminAction || btn.dataset.adminTab || "";
+      btn.classList.toggle("hidden", Boolean(allowed && !allowed.includes(key)));
+    });
+    document.querySelectorAll(".admin-tab-group").forEach(group => {
+      const buttons = [...group.querySelectorAll("button")];
+      group.classList.toggle("hidden", buttons.length > 0 && buttons.every(btn => btn.classList.contains("hidden")));
     });
   }
   function renderPermissionAdmin() {
-    if (byId("feature-permissions-enabled")) byId("feature-permissions-enabled").checked = Boolean(storeData.permissionsEnabled);
-    const list = byId("staff-role-list");
-    if (!list) return;
-    const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
-    list.innerHTML = members.length ? members.map(name => {
-      const role = storeData.staffRoles?.[name]?.role || "cashier";
-      return `<div class="feature-grid" style="align-items:end; margin:8px 0;">
-        <strong>${escapeHtml(name)}</strong>
-        <label>権限 <select class="staff-role-select" data-staff-name="${escapeHtml(name)}">
-          <option value="admin" ${role === "admin" ? "selected" : ""}>管理者</option>
-          <option value="cashier" ${role === "cashier" ? "selected" : ""}>レジ担当</option>
-          <option value="viewer" ${role === "viewer" ? "selected" : ""}>閲覧のみ</option>
-        </select></label>
-        <label>PIN変更（任意） <input type="password" class="staff-role-pin" data-staff-name="${escapeHtml(name)}" placeholder="変更する場合だけ入力"></label>
-      </div>`;
-    }).join("") : '<p class="feature-muted">先に担当者を登録してください。</p>';
+    renderStaffTabUI();
   }
   async function hashText(text) {
     if (window.crypto?.subtle) {
@@ -9397,26 +9709,7 @@ tr.prod-drag-over {
     return `fallback-${hash}`;
   }
   window.savePermissionSettings = async () => {
-    const wasEnabled = Boolean(storeData.permissionsEnabled);
-    if (wasEnabled && !requirePermission("admin", "権限設定の変更")) return;
-    const nextRoles = { ...(storeData.staffRoles || {}) };
-    for (const select of document.querySelectorAll(".staff-role-select")) {
-      const name = select.dataset.staffName;
-      nextRoles[name] = { ...(nextRoles[name] || {}), role: select.value };
-    }
-    for (const input of document.querySelectorAll(".staff-role-pin")) {
-      if (input.value) {
-        const name = input.dataset.staffName;
-        nextRoles[name] = { ...(nextRoles[name] || {}), pinHash: await hashText(input.value) };
-      }
-    }
-    storeData.permissionsEnabled = Boolean(byId("feature-permissions-enabled")?.checked);
-    storeData.staffRoles = nextRoles;
-    await saveStoreData();
-    renderPermissionAdmin();
-    applyAdminPermissionUi();
-    writeAuditLog("permission_settings", `権限:${storeData.permissionsEnabled}`);
-    alert("権限設定を保存しました。");
+    await window.toggleStaffPermissionsEnabled();
   };
 
   function writeAuditLog(action, detail) {
