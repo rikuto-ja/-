@@ -700,13 +700,12 @@ tr.prod-drag-over {
   .bar-row { display:grid; grid-template-columns:52px 1fr 90px; gap:8px; align-items:center; margin:5px 0; font-size:13px; }
   .bar-track { height:18px; border:1px solid var(--border); background:#fff; }
   .bar-fill { height:100%; background:#111; min-width:0; }
-  #call-display-screen, #member-wallet-screen { min-height:100vh; background:var(--bg); color:var(--fg); padding:24px; }
+  #call-display-screen { min-height:100vh; background:var(--bg); color:var(--fg); padding:24px; }
   .display-ready { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; margin:28px 0; }
   .display-number { border:5px solid var(--border); border-radius:14px; padding:22px 34px; font-size:min(18vw,150px); font-weight:bold; line-height:1; background:#fff; }
   .display-number.flash { animation:displayFlash 1s steps(2,start) infinite; }
   @keyframes displayFlash { 50% { background:#111; color:#fff; } }
   .display-subgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; max-width:1100px; margin:0 auto; }
-  .wallet-wrap { max-width:760px; margin:0 auto; }
   .option-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:10px; margin:8px 0; background:#fff; }
 
   .product-option-editor { border:2px solid var(--border); border-radius:6px; padding:10px; background:var(--gray); }
@@ -786,7 +785,7 @@ tr.prod-drag-over {
     #order-board-screen { padding:14px; }
   }
   @media (max-width:768px) {
-    #call-display-screen, #member-wallet-screen { padding:14px; }
+    #call-display-screen { padding:14px; }
     .display-number { padding:16px 22px; }
     .order-board-grid { grid-template-columns:1fr; }
   }
@@ -1530,9 +1529,7 @@ tr.prod-drag-over {
           <label><input type="checkbox" id="feature-mobile-member-payment" style="width:auto;"> お客様端末で会員QR払いを許可</label>
           <label><input type="checkbox" id="feature-call-display" style="width:auto;"> 呼び出し画面を使う</label>
           <label><input type="checkbox" id="feature-order-board" style="width:auto;"> 注文ボードと新規注文通知を使う</label>
-          <label><input type="checkbox" id="feature-product-options" style="width:auto;"> 商品オプションを使う</label>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
-          <label><input type="checkbox" id="feature-member-wallet" style="width:auto;"> 会員ウォレットページを使う</label>
           <label><input type="checkbox" id="feature-mobile-accepting" style="width:auto;"> モバイル注文を受け付ける</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="10"></label>
           <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="5" placeholder="60"></label>
@@ -1662,7 +1659,6 @@ tr.prod-drag-over {
           <button type="button" id="member-toggle-suspend-btn" data-member-action="toggle-suspend">一時停止</button>
           <button type="button" class="danger" data-member-action="disable-qr">QRを無効化</button>
           <button type="button" data-member-action="reissue-qr">QRを再発行</button>
-          <button type="button" data-member-action="wallet">会員ページQR</button>
           <button type="button" class="danger" data-member-action="delete">会員削除</button>
         </div>
         <div class="member-card-box">
@@ -1671,7 +1667,6 @@ tr.prod-drag-over {
             <div style="font-weight:bold; font-size:16px;" id="member-detail-card-name"></div>
             <div id="member-detail-card-code"></div>
             <div class="member-note">POS・お客様端末でこのQRコードを読み取ります。無効化すると古いQRは使えなくなります。</div>
-          <div class="member-note" id="member-wallet-url-text" style="word-break:break-all;"></div>
           </div>
         </div>
         <h3 style="margin-bottom:8px;">会員情報の編集</h3>
@@ -1765,15 +1760,6 @@ tr.prod-drag-over {
     </section>
   </div>
   <p class="feature-muted" style="text-align:center; margin-top:18px;">番号が表示されたら、レジまたは受渡口へお越しください。</p>
-</div>
-
-<!-- v2: 会員ウォレット -->
-<div id="member-wallet-screen" class="hidden">
-  <div class="wallet-wrap">
-    <h1 id="wallet-store-name" style="margin-bottom:6px;">会員ページ</h1>
-    <p id="wallet-status-text" class="feature-muted">読み込み中…</p>
-    <div id="wallet-body"></div>
-  </div>
 </div>
 
 <!-- 注文ボード（別画面） -->
@@ -2014,7 +2000,6 @@ tr.prod-drag-over {
   const urlParams = new URLSearchParams(window.location.search);
   const isCustomerOrderMode = urlParams.get("mode") === "order";
   const isCallDisplayMode = urlParams.get("mode") === "display";
-  const isMemberWalletMode = urlParams.get("mode") === "member";
   const targetStoreId = urlParams.get("store");
   const initialQrToken = urlParams.get("qr") || "";
   const initialDisplayToken = urlParams.get("token") || "";
@@ -2166,9 +2151,8 @@ tr.prod-drag-over {
       mobileMemberPaymentEnabled: true,
       orderCallDisplayEnabled: false,
       orderBoardEnabled: false,
-      productOptionsEnabled: false,
+      productOptionsEnabled: true,
       pickupTimeEnabled: false,
-      memberWalletEnabled: false,
       couponsEnabled: false,
       stampsEnabled: false,
       auditLogEnabled: true,
@@ -2391,16 +2375,11 @@ tr.prod-drag-over {
     document.getElementById("customer-order-screen").classList.remove("hidden");
     storeId = targetStoreId;
     loadStoreDataForCustomer();
-  } else if ((isCallDisplayMode || isMemberWalletMode) && targetStoreId) {
+  } else if (isCallDisplayMode && targetStoreId) {
     document.getElementById("login-screen").classList.add("hidden");
     storeId = targetStoreId;
-    if (isCallDisplayMode) {
-      document.getElementById("call-display-screen").classList.remove("hidden");
-      queueMicrotask(() => loadCallDisplay());
-    } else {
-      document.getElementById("member-wallet-screen").classList.remove("hidden");
-      queueMicrotask(() => loadMemberWallet());
-    }
+    document.getElementById("call-display-screen").classList.remove("hidden");
+    queueMicrotask(() => loadCallDisplay());
   } else {
     onAuthStateChanged(auth, async (user) => {
       if (user) {
@@ -2455,6 +2434,15 @@ tr.prod-drag-over {
     if (snap.exists()) {
       storeData = { ...createDefaultStoreData(), ...snap.data() };
       storeData.auditLogEnabled = true;
+      storeData.productOptionsEnabled = true;
+      storeData.memberWalletEnabled = false;
+      if (snap.data().productOptionsEnabled !== true
+        || snap.data().memberWalletEnabled !== false) {
+        await setDoc(docRef, {
+          productOptionsEnabled: true,
+          memberWalletEnabled: false
+        }, { merge: true });
+      }
       if (Number(snap.data().featureDefaultsVersion || 0) < 1) {
         storeData.mobileMemberPaymentEnabled = true;
         storeData.mobileOrderAccepting = true;
@@ -2520,7 +2508,7 @@ tr.prod-drag-over {
     syncFeatureUi();
     startOrderBoardListener();
     await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
-    if (storeData.mobileMemberPaymentEnabled || storeData.memberWalletEnabled) {
+    if (storeData.mobileMemberPaymentEnabled) {
       await loadMemberDirectory().catch(e => console.error("[member lookup sync]", e));
     }
   }
@@ -4615,8 +4603,6 @@ tr.prod-drag-over {
     } else {
       qrBox.textContent = payload || "";
     }
-    const walletEl = byId("member-wallet-url-text");
-    if (walletEl) walletEl.textContent = storeData.memberWalletEnabled ? `会員ページ: ${memberWalletUrl(m)}` : "";
   }
 
   async function saveManagedMemberEdit() {
@@ -4882,7 +4868,6 @@ tr.prod-drag-over {
       "toggle-suspend": () => runMemberAction(btn, toggleManagedMemberSuspended),
       "disable-qr": () => runMemberAction(btn, disableManagedMemberQr),
       "reissue-qr": () => runMemberAction(btn, reissueManagedMemberQr),
-      "wallet": () => runMemberAction(btn, showManagedMemberWalletQr),
       "delete": () => runMemberAction(btn, deleteManagedMember),
       "charge": () => openMemberMoneyModal("charge"),
       "refund": () => openMemberMoneyModal("refund"),
@@ -5003,6 +4988,8 @@ tr.prod-drag-over {
         return;
       }
       storeData = { ...createDefaultStoreData(), ...snap.data() };
+      storeData.productOptionsEnabled = true;
+      storeData.memberWalletEnabled = false;
       applyStockVisibilityState();
       document.getElementById("cust-store-name").textContent = `${storeData.name} 事前注文`;
 
@@ -7609,7 +7596,7 @@ tr.prod-drag-over {
   // =========================================================================
   // 13. v2機能層
   // 会員QR払い / 呼び出し画面 / 注文ボード / オプション / クーポン /
-  // スタンプ / 会員ウォレット / レポート / 権限・操作履歴
+  // スタンプ / レポート / 権限・操作履歴
   // =========================================================================
   function randomToken(length = 24) {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -7648,11 +7635,6 @@ tr.prod-drag-over {
     }
     if (!member.qrToken && parsed.token) return { ok: false, message: "この会員QRは無効です" };
     return { ok: true, message: "" };
-  }
-
-  function memberWalletUrl(member) {
-    const base = window.location.href.split("?")[0];
-    return `${base}?mode=member&store=${encodeURIComponent(storeId || targetStoreId || "")}&member=${encodeURIComponent(member.memberCode)}&token=${encodeURIComponent(member.qrToken || "")}`;
   }
 
   async function disableManagedMemberQr() {
@@ -7702,24 +7684,6 @@ tr.prod-drag-over {
     writeAuditLog("member_qr_reissue", `${updated.memberCode} ${updated.name}`);
     printMemberCard(updated);
   }
-
-  async function showManagedMemberWalletQr() {
-    if (!managedMember) return;
-    if (!storeData.memberWalletEnabled) return alert("先に「モバイル・呼び出し」設定で会員ウォレットページをONにしてください。");
-    if (managedMember.qrEnabled === false) return alert("QRが無効化されています。再発行してください。");
-    const url = memberWalletUrl(managedMember);
-    const area = byId("print-area");
-    area.innerHTML = `
-      <div style="text-align:center; font-weight:bold; font-size:18px;">会員ページ</div>
-      <div style="text-align:center; margin:6px 0;">${escapeHtml(storeData.name)}</div>
-      <div id="print-wallet-qr" style="display:flex; justify-content:center; margin:10px 0;"></div>
-      <div style="text-align:center; font-weight:bold;">${escapeHtml(managedMember.name)} 様</div>
-      <div style="font-size:10px; word-break:break-all; margin-top:8px;">${escapeHtml(url)}</div>
-      <div style="font-size:11px; margin-top:8px;">このQR・URLを知っている人は残高や履歴を見られます。大切に保管してください。</div>`;
-    if (window.QRCode) new QRCode(byId("print-wallet-qr"), { text: url, width: 150, height: 150 });
-    window.print();
-  }
-
 
   function normalizeProductOptionDefinition(option) {
     const name = String(option?.name || "").trim();
@@ -9029,7 +8993,7 @@ tr.prod-drag-over {
   };
 
   async function refreshOrderBoard() {
-    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isMemberWalletMode) return;
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode) return;
     try {
       orderBoardOrders = await fetchActiveOrders();
       const expiredOrders = orderBoardOrders.filter(o =>
@@ -9342,6 +9306,8 @@ tr.prod-drag-over {
     onSnapshot(doc(db, "publicStores", storeId), async (snap) => {
       if (!snap.exists()) return;
       storeData = { ...createDefaultStoreData(), ...snap.data() };
+      storeData.productOptionsEnabled = true;
+      storeData.memberWalletEnabled = false;
       byId("display-store-name").textContent = `${storeData.name} 呼び出し画面`;
       if (!initialDisplayTokenHash) initialDisplayTokenHash = await hashText(initialDisplayToken);
       const valid = storeData.orderCallDisplayEnabled
@@ -9606,64 +9572,12 @@ tr.prod-drag-over {
     }
   };
 
-  async function loadMemberWallet() {
-    const statusEl = byId("wallet-status-text");
-    const bodyEl = byId("wallet-body");
-    try {
-      const storeSnap = await getDoc(doc(db, "publicStores", storeId));
-      if (!storeSnap.exists()) throw new Error("店舗が見つかりません");
-      storeData = { ...createDefaultStoreData(), ...storeSnap.data() };
-      byId("wallet-store-name").textContent = `${storeData.name} 会員ページ`;
-      if (!storeData.memberWalletEnabled) throw new Error("会員ページは現在OFFです");
-      const code = urlParams.get("member") || "";
-      const token = urlParams.get("token") || "";
-      const member = await findMemberByQrForCustomer({ memberCode: code, token });
-      if (!member) throw new Error("会員が見つかりません");
-      const validation = validateMemberQr(member, { memberCode: code, token });
-      if (!validation.ok) throw new Error(validation.message);
-      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
-      const logs = logsSnap.docs.map(d => d.data())
-        .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
-        .slice(0, 30);
-      statusEl.textContent = `${member.name} 様（${member.memberCode}）`;
-      bodyEl.innerHTML = `
-        <div class="member-stat-grid">
-          <div class="member-stat"><div class="member-stat-label">残高</div><div class="member-stat-value">${yen(member.balance)}</div></div>
-          <div class="member-stat"><div class="member-stat-label">ポイント</div><div class="member-stat-value">${pointsText(member.points)}</div></div>
-          <div class="member-stat"><div class="member-stat-label">スタンプ</div><div class="member-stat-value">${Number(member.stamps || 0)} / ${Number(storeData.stampRequired || 10)}</div></div>
-        </div>
-        ${member.pointExpiresAt ? `<p class="feature-muted">ポイント有効期限: ${new Date(member.pointExpiresAt).toLocaleDateString("ja-JP")}</p>` : ""}
-        <section class="feature-panel" style="text-align:center;">
-          <h3>会員カードQR</h3>
-          <div id="wallet-member-qr" style="display:inline-block; background:#fff; padding:10px;"></div>
-          <p class="feature-muted">お支払い時にこのQRをかざしてください。紛失・漏洩時は店舗で無効化できます。</p>
-        </section>
-        <section class="feature-panel">
-          <h3>利用できるクーポン</h3>
-          ${(member.memberCoupons || []).filter(c => !c.used).map(c => `<div><strong>${escapeHtml(c.code)}</strong> ${escapeHtml(c.name || "")} ${yen(c.value)}</div>`).join("") || '<p class="feature-muted">クーポンはありません</p>'}
-        </section>
-        <section class="feature-panel">
-          <h3>利用履歴</h3>
-          ${logs.map(l => `<div style="display:flex; justify-content:space-between; gap:10px; border-bottom:1px solid #ccc; padding:7px 0;">
-            <span>${l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : ""}<br>${escapeHtml(l.type || "")} ${escapeHtml(l.detail || "")}</span>
-            <strong>残高 ${signedYen(Number(l.balanceDelta || 0))}<br>ポイント ${signedPoints(Number(l.pointsDelta || 0))}</strong>
-          </div>`).join("") || '<p class="feature-muted">履歴はありません</p>'}
-        </section>`;
-      if (window.QRCode) new QRCode(byId("wallet-member-qr"), { text: memberQrPayload(member), width: 180, height: 180 });
-    } catch (e) {
-      statusEl.textContent = e.message || "会員ページを表示できません";
-      bodyEl.innerHTML = "";
-    }
-  }
-
   function renderFeatureSettings() {
     const values = {
       "feature-mobile-member-payment": storeData.mobileMemberPaymentEnabled,
       "feature-call-display": storeData.orderCallDisplayEnabled,
       "feature-order-board": storeData.orderBoardEnabled,
-      "feature-product-options": storeData.productOptionsEnabled,
       "feature-pickup-time": storeData.pickupTimeEnabled,
-      "feature-member-wallet": storeData.memberWalletEnabled,
       "feature-mobile-accepting": storeData.mobileOrderAccepting !== false
     };
     Object.entries(values).forEach(([id, value]) => {
@@ -9702,9 +9616,9 @@ tr.prod-drag-over {
     storeData.mobileMemberPaymentEnabled = Boolean(byId("feature-mobile-member-payment")?.checked);
     storeData.orderCallDisplayEnabled = Boolean(byId("feature-call-display")?.checked);
     storeData.orderBoardEnabled = Boolean(byId("feature-order-board")?.checked);
-    storeData.productOptionsEnabled = Boolean(byId("feature-product-options")?.checked);
+    storeData.productOptionsEnabled = true;
     storeData.pickupTimeEnabled = Boolean(byId("feature-pickup-time")?.checked);
-    storeData.memberWalletEnabled = Boolean(byId("feature-member-wallet")?.checked);
+    storeData.memberWalletEnabled = false;
     storeData.auditLogEnabled = true;
     storeData.mobileOrderAccepting = Boolean(byId("feature-mobile-accepting")?.checked);
     storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 10)));
@@ -10011,7 +9925,7 @@ tr.prod-drag-over {
 
 
   // Public mirror: never publish staffPass, staff roles, raw QR tokens or
-  // device settings to customer/display/wallet devices.
+  // device settings to customer/display devices.
   async function publicStoreData() {
     const fields = [
       "name", "address", "phone", "invoiceNo", "receiptFooter",
@@ -10019,7 +9933,7 @@ tr.prod-drag-over {
       "products", "categories", "paymentMethods", "selfCheckoutPaymentMethods",
       "presetDiscounts", "autoDiscounts",
       "mobileMemberPaymentEnabled", "orderCallDisplayEnabled", "orderBoardEnabled",
-      "productOptionsEnabled", "pickupTimeEnabled", "memberWalletEnabled",
+      "productOptionsEnabled", "pickupTimeEnabled",
       "couponsEnabled", "stampsEnabled", "mobileOrderAccepting",
       "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
       "coupons", "stampRequired", "stampRewardYen",
