@@ -4247,7 +4247,6 @@ tr.prod-drag-over {
           <div>カード残高: ¥${Number(sale.totalBalanceAfter || 0).toLocaleString()}${sale.balanceUsed ? ` (今回利用: -¥${Number(sale.balanceUsed).toLocaleString()})` : ""}</div>
         ` : ""}
       ` : ""}
-      ${sale.orderCodes?.length ? `<div>注文番号: ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
       ${sale.couponCode ? `<div>クーポン: ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
       ${sale.chargeInfo ? `
         <div class="receipt-line"></div>
@@ -5288,10 +5287,16 @@ tr.prod-drag-over {
     const orders = await fetchActiveOrders();
     const order = orders.find(o => String(o.orderCode) === code);
     if (!order) return alert("該当する未完了の注文番号が見つかりません");
+    if (storeData.orderBoardEnabled && order.paymentStatus === "paid") {
+      return alert(`注文番号「${order.orderCode}」は会計完了しています。`);
+    }
     await loadOrderIntoCart(order.id, order);
   };
 
   async function loadOrderIntoCart(docId, orderData) {
+    if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid") {
+      return alert(`注文番号「${orderData.orderCode}」は会計完了しています。`);
+    }
     if (orderData?.checkoutCompletedAt || orderData?.saleTransactionId) {
       return alert(`注文番号「${orderData.orderCode}」はすでにお会計が終わっています。`);
     }
@@ -6798,7 +6803,7 @@ tr.prod-drag-over {
         <div><strong>入金確認ステータス:</strong> ${escapeHtml(settlementStatus)}${settlementBtnHtml}</div>
         <div><strong>状態:</strong> ${sale.refunded ? "払戻/取消" : "完了"}</div>
         ${sale.memberCode ? `<div><strong>会員:</strong> ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)}) / 残高利用 ¥${Number(sale.balanceUsed || 0).toLocaleString()} / ポイント利用 ${Number(sale.pointsUsed || 0).toLocaleString()} pt / 付与 ${Number(sale.earnedPoints || 0).toLocaleString()} pt</div>` : ""}
-        ${sale.orderCodes?.length ? `<div><strong>注文番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
+        ${sale.orderCodes?.length ? `<div><strong>モバイル番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
         ${sale.couponCode ? `<div><strong>クーポン:</strong> ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
         ${sale.memberRefundSummary ? `<div><strong>会員払戻:</strong> ${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
       </div>
@@ -7189,22 +7194,12 @@ tr.prod-drag-over {
     printDocument(loadedSales[idx], type);
   };
 
-  window.refundSale = async (idx) => {
-    if (!requirePermission("admin", "販売履歴の払い戻し")) return;
-    const sale = loadedSales[idx];
-    if (!sale) return;
-    const memberNote = sale.memberCode
-      ? `\n会員 ${sale.memberName || ""} (${sale.memberCode}) の残高へ ¥${Number(sale.balanceUsed || 0).toLocaleString()}、ポイントへ ${Number(sale.pointsUsed || 0).toLocaleString()} pt を戻し、付与ポイント ${Number(sale.earnedPoints || 0).toLocaleString()} pt を差し引きます。`
-      : "";
-    if (!confirm(`¥${Math.abs(Math.round(Number(sale.grandTotal || 0))).toLocaleString()} の会計を払い戻し処理しますか？\n（商品の在庫も元に戻ります）${memberNote}`)) return;
-
+  async function performSaleRefund(sale, options = {}) {
+    if (!sale?.id) throw new Error("販売履歴が見つかりません");
     const saleRef = doc(db, "stores", storeId, "sales", sale.id);
     const refundTransactionId = generateTransactionId();
     let memberRefundSummary = "";
     let memberWarning = "";
-
-    // Claim the refund first in a transaction so a double tap cannot
-    // restore stock or member balance twice.
     const claimedSale = await runTransaction(db, async (tx) => {
       const snap = await tx.get(saleRef);
       if (!snap.exists()) throw new Error("販売履歴が見つかりません");
@@ -7214,16 +7209,47 @@ tr.prod-drag-over {
         refunded: true,
         refundedAt: new Date().toISOString(),
         refundTransactionId,
-        refundedBy: getActiveCashierName()
+        refundedBy: getActiveCashierName(),
+        refundSource: options.source || "sales_history"
       });
       return fresh;
-    }).catch(e => {
-      alert(e?.message || "払い戻しに失敗しました");
-      return null;
     });
-    if (!claimedSale) return;
 
-    if (storeData.stockEnabled) {
+    // Cancel linked mobile orders.
+    try {
+      const orderIds = Array.isArray(claimedSale.orderIds) ? claimedSale.orderIds.filter(Boolean) : [];
+      let linkedOrders = [];
+      if (orderIds.length) {
+        for (const orderId of orderIds) {
+          const snap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
+          if (snap.exists()) linkedOrders.push({ id: snap.id, ...snap.data() });
+        }
+      } else if (claimedSale.transactionId) {
+        const snap = await getDocs(collection(db, "stores", storeId, "orders"));
+        snap.forEach(d => {
+          const order = { id: d.id, ...d.data() };
+          if (order.saleTransactionId === claimedSale.transactionId) linkedOrders.push(order);
+        });
+      }
+      for (const order of linkedOrders) {
+        if (order.status === "cancelled") continue;
+        await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
+          status: "cancelled",
+          paymentStatus: ["paid", "partial"].includes(order.paymentStatus) || order.checkoutCompletedAt
+            ? "refunded" : order.paymentStatus,
+          memberPaymentSettlementStatus: isReservedMemberPayment(order)
+            ? "cancelled" : (order.memberPaymentSettlementStatus || ""),
+          cancelledAt: new Date().toISOString(),
+          refundTransactionId,
+          updatedAt: new Date().toISOString()
+        });
+      }
+    } catch (e) {
+      console.error("[performSaleRefund] linked order cancel error", e);
+      memberWarning = `注文番号のキャンセルに失敗しました: ${e?.message || e}`;
+    }
+
+    if (options.restoreStock !== false && storeData.stockEnabled) {
       (claimedSale.items || []).forEach(item => {
         const prod = storeData.products.find(p => p.id === item.productId);
         if (prod) prod.stock += Number(item.qty || 0);
@@ -7234,7 +7260,33 @@ tr.prod-drag-over {
     const balanceReturn = Math.max(0, Math.round(Number(claimedSale.balanceUsed || 0)));
     const pointsReturn = Math.max(0, Math.round(Number(claimedSale.pointsUsed || 0)));
     const earnedClawBack = Math.max(0, Math.round(Number(claimedSale.earnedPoints || 0)));
-    if (claimedSale.memberId || claimedSale.memberCode) {
+    if (options.reservedOrder && isReservedMemberPayment(options.reservedOrder) && options.reservedOrder.memberId) {
+      try {
+        const order = options.reservedOrder;
+        await runTransaction(db, async (tx) => {
+          const memberRef = doc(db, "stores", storeId, "members", order.memberId);
+          const snap = await tx.get(memberRef);
+          if (!snap.exists()) throw new Error("会員が見つかりません");
+          const member = { id: snap.id, ...snap.data() };
+          const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
+          if (order.couponCode) {
+            const idx = memberCoupons.findIndex(c =>
+              String(c.code || "").toUpperCase() === String(order.couponCode).toUpperCase()
+              && c.reservedOrderId === order.id);
+            if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "" };
+          }
+          tx.update(memberRef, {
+            reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0)) - balanceReturn),
+            reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0)) - pointsReturn),
+            memberCoupons
+          });
+        });
+        memberRefundSummary = "残高・ポイントの予約を解除しました（まだ引かれていません）";
+      } catch (e) {
+        console.error("[performSaleRefund] reservation release error", e);
+        memberWarning = `予約の解除に失敗しました: ${e?.message || e}`;
+      }
+    } else if (claimedSale.memberId || claimedSale.memberCode) {
       try {
         const member = await applyMemberRefundAdjustment({
           memberId: claimedSale.memberId || "",
@@ -7249,7 +7301,7 @@ tr.prod-drag-over {
         memberRefundSummary = `残高 +¥${balanceReturn.toLocaleString()} / ポイント ${pointsReturn - earnedClawBack >= 0 ? "+" : ""}${(pointsReturn - earnedClawBack).toLocaleString()} pt（現在残高 ¥${Number(member.balance || 0).toLocaleString()} / ${Number(member.points || 0).toLocaleString()} pt）`;
         upsertMember(member);
       } catch (e) {
-        console.error("[refundSale] member adjustment error", e);
+        console.error("[performSaleRefund] member adjustment error", e);
         memberWarning = `会員残高・ポイントの戻しに失敗しました: ${e?.message || e}`;
       }
     }
@@ -7258,7 +7310,27 @@ tr.prod-drag-over {
       await updateDoc(saleRef, { memberRefundSummary, memberRefundWarning: memberWarning }).catch(() => {});
     }
     writeAuditLog("sale_refund", `${claimedSale.transactionId || claimedSale.id} ${yen(claimedSale.grandTotal)} ${memberRefundSummary}`);
+    return { claimedSale, refundTransactionId, memberRefundSummary, memberWarning };
+  }
 
+  window.refundSale = async (idx) => {
+    if (!requirePermission("admin", "販売履歴の払い戻し")) return;
+    const sale = loadedSales[idx];
+    if (!sale) return;
+    const memberNote = sale.memberCode
+      ? `\n会員 ${sale.memberName || ""} (${sale.memberCode}) の残高へ ¥${Number(sale.balanceUsed || 0).toLocaleString()}、ポイントへ ${Number(sale.pointsUsed || 0).toLocaleString()} pt を戻し、付与ポイント ${Number(sale.earnedPoints || 0).toLocaleString()} pt を差し引きます。`
+      : "";
+    const orderNote = sale.orderCodes?.length
+      ? `\nモバイル番号 ${sale.orderCodes.join(", ")} もキャンセルになります。`
+      : "";
+    if (!confirm(`¥${Math.abs(Math.round(Number(sale.grandTotal || 0))).toLocaleString()} の会計を払い戻し処理しますか？\n（商品の在庫も元に戻ります）${memberNote}${orderNote}`)) return;
+    let result;
+    try {
+      result = await performSaleRefund(sale, { source: "sales_history" });
+    } catch (e) {
+      return alert(e?.message || "払い戻しに失敗しました");
+    }
+    const { claimedSale, refundTransactionId, memberRefundSummary, memberWarning } = result;
     lastCompletedRefund = {
       ...claimedSale,
       refunded: true,
@@ -7267,8 +7339,8 @@ tr.prod-drag-over {
       cashier: storeData.staffTrackingEnabled ? (claimedSale.cashier || getActiveCashierName()) : "記録OFF",
       createdAt: new Date().toISOString()
     };
-
     await renderAdminSales();
+    await refreshOrderBoard().catch(() => {});
     document.getElementById("refund-complete-summary").textContent =
       `払戻合計: -¥${Math.abs(Math.round(Number(claimedSale.grandTotal || 0))).toLocaleString()}${memberRefundSummary ? ` / ${memberRefundSummary}` : ""}${memberWarning ? ` / ${memberWarning}` : ""}`;
     document.getElementById("refund-complete-modal").classList.remove("hidden");
@@ -9360,75 +9432,91 @@ tr.prod-drag-over {
   }
 
   async function cancelOrderById(orderId) {
-    const order = orderBoardOrders.find(o => o.id === orderId)
-      || (await getDoc(doc(db, "stores", storeId, "orders", orderId))).data();
-    if (!order) return alert("注文が見つかりません");
-    if (order.saleTransactionId) {
-      return alert("この注文はすでに売上として記録されています。販売履歴から払い戻してください。");
+    const snap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
+    if (!snap.exists()) return alert("注文が見つかりません");
+    const order = { id: snap.id, ...snap.data() };
+    if (["cancelled", "expired"].includes(order.status)) {
+      return alert("この注文はすでにキャンセル済みです。");
     }
+    const isPaid = ["paid", "partial"].includes(order.paymentStatus);
     const paidNote = isReservedMemberPayment(order)
-      ? "\n会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
-      : ["paid", "partial"].includes(order.paymentStatus)
-        ? `\n会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻し、付与ポイント ${Number(order.earnedPoints || 0).toLocaleString()} pt を差し引きます。`
+      ? "\n販売履歴に払い戻しとして記録し、会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
+      : isPaid
+        ? `\n販売履歴に払い戻しとして記録し、会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻します。`
         : "";
     if (!confirm(`注文番号 ${order.orderCode} をキャンセルしますか？${paidNote}`)) return;
-    if (["paid", "partial"].includes(order.paymentStatus) && !requirePermission("admin", "支払い済み注文のキャンセル")) return;
+    if (isPaid && !requirePermission("admin", "支払い済み注文のキャンセル")) return;
+
+    if (isPaid) {
+      try {
+        let sale = null;
+        const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
+        salesSnap.forEach(d => {
+          const candidate = { id: d.id, ...d.data() };
+          if (!sale && (
+            candidate.id === order.saleId
+            || (order.saleTransactionId && candidate.transactionId === order.saleTransactionId)
+            || (Array.isArray(candidate.orderIds) && candidate.orderIds.includes(order.id))
+          )) sale = candidate;
+        });
+        if (!sale) {
+          let member = null;
+          if (order.memberId) {
+            const memberSnap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
+            if (memberSnap.exists()) member = { id: memberSnap.id, ...memberSnap.data() };
+          }
+          const saleRecord = buildPrepaidOrderSaleRecord(order, generateTransactionId(), member);
+          const saleRef = await addDoc(collection(db, "stores", storeId, "sales"), saleRecord);
+          sale = { id: saleRef.id, ...saleRecord };
+        }
+        if (sale.refunded) {
+          // Already refunded in sales history: just make sure the order is cancelled.
+          await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
+            status: "cancelled",
+            paymentStatus: "refunded",
+            cancelledAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          });
+        } else {
+          await performSaleRefund(sale, {
+            source: "order_board_cancel",
+            restoreStock: Boolean(order.stockDeducted || order.checkoutCompletedAt),
+            reservedOrder: isReservedMemberPayment(order) ? order : null
+          });
+        }
+        writeAuditLog("order_cancel", `${order.orderCode} 販売履歴払い戻し`);
+        await refreshOrderBoard();
+        if (!byId("order-lookup-modal").classList.contains("hidden")) openOrderLookupModal();
+        // Go to the sales history and show the refunded record.
+        window.closeOrderBoardToPos();
+        if (typeof window.openAdminModal === "function") window.openAdminModal();
+        const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
+        if (typeof window.switchAdminTab === "function") window.switchAdminTab("tab-sales", salesBtn);
+        await renderAdminSales();
+        const saleIdx = loadedSales.findIndex(s => s.id === sale.id);
+        if (saleIdx >= 0) window.openSaleDetailModal(saleIdx);
+      } catch (e) {
+        console.error("[cancelOrderById] refund error", e);
+        alert(e?.message || "キャンセル／払い戻しに失敗しました");
+      }
+      return;
+    }
 
     const orderRef = doc(db, "stores", storeId, "orders", orderId);
     const claimed = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(orderRef);
-      if (!snap.exists()) throw new Error("注文が見つかりません");
-      const fresh = { id: snap.id, ...snap.data() };
+      const freshSnap = await tx.get(orderRef);
+      if (!freshSnap.exists()) throw new Error("注文が見つかりません");
+      const fresh = { id: freshSnap.id, ...freshSnap.data() };
       if (["completed", "cancelled"].includes(fresh.status)) throw new Error("この注文はすでに完了／キャンセル済みです");
-      let member = null;
-      if (isReservedMemberPayment(fresh) && fresh.memberId) {
-        const memberSnap = await tx.get(doc(db, "stores", storeId, "members", fresh.memberId));
-        if (memberSnap.exists()) member = { id: memberSnap.id, ...memberSnap.data() };
-      }
-      if (member) {
-        const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
-        if (fresh.couponCode) {
-          const idx = memberCoupons.findIndex(c =>
-            String(c.code || "").toUpperCase() === String(fresh.couponCode).toUpperCase()
-            && c.reservedOrderId === fresh.id);
-          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "" };
-        }
-        tx.update(doc(db, "stores", storeId, "members", member.id), {
-          reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0)) - Math.round(Number(fresh.balanceUsed || 0))),
-          reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0)) - Math.round(Number(fresh.pointsUsed || 0))),
-          memberCoupons
-        });
-      }
       tx.update(orderRef, {
         status: "cancelled",
-        paymentStatus: ["paid", "partial"].includes(fresh.paymentStatus) ? "refunded" : fresh.paymentStatus,
-        memberPaymentSettlementStatus: isReservedMemberPayment(fresh) ? "cancelled" : (fresh.memberPaymentSettlementStatus || ""),
         cancelledAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       });
       return fresh;
     }).catch(e => { alert(e.message); return null; });
     if (!claimed) return;
-
     await restoreOrderStock(claimed);
-    if (!isReservedMemberPayment(claimed)
-      && ["paid", "partial"].includes(claimed.paymentStatus) && (claimed.memberId || claimed.memberCode)) {
-      try {
-        const member = await applyMemberRefundAdjustment({
-          memberId: claimed.memberId || "",
-          memberCode: claimed.memberCode || "",
-          balanceReturn: Math.round(Number(claimed.balanceUsed || 0)),
-          pointsReturn: Math.round(Number(claimed.pointsUsed || 0)),
-          earnedPointsToClawBack: Math.round(Number(claimed.earnedPoints || 0)),
-          stampDelta: claimed.stampAwarded ? 1 : 0,
-          couponCode: claimed.couponCode || "",
-          detail: `モバイル注文キャンセル (${claimed.orderCode})`
-        });
-        upsertMember(member);
-      } catch (e) {
-        alert(`注文はキャンセルしましたが、会員への返金に失敗しました: ${e.message}`);
-      }
-    }
     writeAuditLog("order_cancel", `${claimed.orderCode} ${orderPaymentLabel(claimed)}`);
     await refreshOrderBoard();
     if (!byId("order-lookup-modal").classList.contains("hidden")) openOrderLookupModal();
