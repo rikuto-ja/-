@@ -715,7 +715,7 @@ tr.prod-drag-over {
   }
   .product-option-editor-head { font-size:13px; font-weight:bold; color:var(--dark-gray); }
   .product-option-editor-row button { padding:8px 10px; white-space:nowrap; }
-  .customer-payment-panel { width:100%; max-width:520px; border:3px solid var(--border); border-radius:8px; padding:16px; margin:4px 0 18px; background:#fff; text-align:left; }
+  .customer-payment-panel { width:100%; max-width:400px; border:3px solid var(--border); border-radius:8px; padding:16px; margin:4px 0 18px; background:#fff; text-align:left; }
   .customer-payment-panel h3 { text-align:center; font-size:20px; margin-bottom:10px; }
   .customer-payment-choices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
   .customer-payment-choices button { padding:16px 10px; font-size:17px; }
@@ -922,7 +922,6 @@ tr.prod-drag-over {
     <p id="completed-order-status-text" style="font-size: 15px; font-weight:bold;">受付済みです</p>
     <p style="font-size: 14px; color: var(--dark-gray);">レジにて以下の番号をお伝えください</p>
     <div id="completed-order-code-display" style="font-size: 56px; font-weight: bold; border: 3px solid var(--border); padding: 16px 36px; border-radius: 8px; margin: 20px 0;">----</div>
-    <div id="customer-payment-panel"></div>
     <div id="completed-order-payment-text" style="font-weight:bold; margin-bottom:8px;"></div>
     <div id="completed-order-pickup-text" class="feature-muted"></div>
     <div id="completed-order-items-preview" style="max-width: 400px; width: 100%; text-align: left; border-top: 1px solid #ccc; border-bottom: 1px solid #ccc; padding: 10px 0; margin-bottom: 24px; font-size: 14px;"></div>
@@ -930,6 +929,7 @@ tr.prod-drag-over {
       <button type="button" id="customer-edit-order-btn" style="flex: 1; padding: 14px;" onclick="editSubmittedCustomerOrder()">編集する</button>
       <button type="button" id="customer-delete-order-btn" class="danger" style="flex: 1; padding: 14px;" onclick="deleteSubmittedCustomerOrder()">キャンセルする</button>
     </div>
+    <div id="customer-payment-panel" style="width:100%; max-width:400px; margin-top:12px;"></div>
   </div>
 
   <div id="customer-order-deleted-view" class="hidden" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; text-align: center;">
@@ -1531,8 +1531,8 @@ tr.prod-drag-over {
           <label><input type="checkbox" id="feature-order-board" style="width:auto;"> 注文ボードと新規注文通知を使う</label>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
           <label><input type="checkbox" id="feature-mobile-accepting" style="width:auto;"> モバイル注文を受け付ける</label>
-          <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="10"></label>
-          <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="5" placeholder="60"></label>
+          <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="0"></label>
+          <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="0" placeholder="0"></label>
         </div>
         <div class="feature-grid" style="margin-top:14px;">
           <label style="font-weight:bold;">注文コメントの例（灰色の文字として表示）
@@ -2147,7 +2147,7 @@ tr.prod-drag-over {
         { name: "10%OFF", value: 10, type: "percent" }
       ],
       autoDiscounts: [],
-      featureDefaultsVersion: 1,
+      featureDefaultsVersion: 2,
       mobileMemberPaymentEnabled: true,
       orderCallDisplayEnabled: false,
       orderBoardEnabled: false,
@@ -2158,8 +2158,8 @@ tr.prod-drag-over {
       auditLogEnabled: true,
       permissionsEnabled: false,
       mobileOrderAccepting: true,
-      estimatedWaitMinutes: 10,
-      orderExpiryMinutes: 60,
+      estimatedWaitMinutes: 0,
+      orderExpiryMinutes: 0,
       pointExpiryDays: 0,
       displayToken: "",
       coupons: [],
@@ -2454,6 +2454,18 @@ tr.prod-drag-over {
           balanceCardEnabled: true,
           auditLogEnabled: true,
           featureDefaultsVersion: 1
+        }, { merge: true });
+      }
+      if (Number(snap.data().featureDefaultsVersion || 0) < 2) {
+        storeData.pickupTimeEnabled = false;
+        storeData.estimatedWaitMinutes = 0;
+        storeData.orderExpiryMinutes = 0;
+        storeData.featureDefaultsVersion = 2;
+        await setDoc(docRef, {
+          pickupTimeEnabled: false,
+          estimatedWaitMinutes: 0,
+          orderExpiryMinutes: 0,
+          featureDefaultsVersion: 2
         }, { merge: true });
       }
       if (!Array.isArray(storeData.selfCheckoutPaymentMethods)) {
@@ -5269,7 +5281,9 @@ tr.prod-drag-over {
       source: "pos",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + Math.max(5, Number(storeData.orderExpiryMinutes || 60)) * 60000).toISOString()
+      expiresAt: Number(storeData.orderExpiryMinutes || 0) > 0
+        ? new Date(Date.now() + Math.max(0, Number(storeData.orderExpiryMinutes || 0)) * 60000).toISOString()
+        : ""
     });
     printMobileOrderSlip(order.orderCode, itemsCopy);
     clearCart();
@@ -8045,35 +8059,29 @@ tr.prod-drag-over {
   function renderCustomerFeaturePanel() {
     const panel = byId("customer-feature-panel");
     if (!panel) return;
-    const memberPaymentAvailable = memberPaymentAvailableForCustomer();
     const couponDiscount = customerCouponDiscount();
-    const couponPending = Boolean(customerCouponCode && couponDiscount <= 0 && memberPaymentAvailable);
+    const couponPending = Boolean(customerCouponCode && couponDiscount <= 0 && memberPaymentAvailableForCustomer());
     panel.innerHTML = `
       ${!storeData.mobileOrderAccepting ? '<div class="feature-panel" style="color:var(--red); font-weight:bold;">現在モバイル注文の受付を停止しています。</div>' : ""}
-      <div class="feature-panel">
-        <h3>注文内容の確認</h3>
-        <p class="feature-muted">商品と金額を確定して番号を発行したあと、支払い方法を選べます。${memberPaymentAvailable ? "会員カード払いの場合は、番号発行後にQRコードをかざしてください。残高が合計に足りない場合は会員カードでは支払えず、全額現地払いになります。" : "お支払いは現地払いです。"}</p>
-        ${storeData.pickupTimeEnabled ? `
-          <label style="display:block; margin-top:10px; font-weight:bold;">受取希望
-            <select id="customer-pickup-choice">
-              <option value="asap">できるだけ早く（目安 ${Number(storeData.estimatedWaitMinutes || 10)}分）</option>
-              <option value="15">15分後</option>
-              <option value="30">30分後</option>
-              <option value="60">60分後</option>
-            </select>
-          </label>` : ""}
-        ${storeData.couponsEnabled ? `
-          <div class="feature-actions" style="margin-top:10px;">
-            <input type="text" id="customer-coupon-code" placeholder="クーポンコード" value="${escapeHtml(customerCouponCode)}" style="flex:1;">
-            <button type="button" onclick="applyCustomerCoupon()">適用</button>
-          </div>
-          ${couponPending ? '<p class="feature-muted" style="margin-top:6px;">このクーポンは、番号発行後に会員QRを読み取ったときに確認します。</p>' : ""}` : ""}
-      </div>`;
+      ${storeData.pickupTimeEnabled ? `
+        <label style="display:block; margin:10px 0; font-weight:bold;">受取希望
+          <select id="customer-pickup-choice">
+            <option value="asap">できるだけ早く${Number(storeData.estimatedWaitMinutes || 0) > 0 ? `（目安 ${Number(storeData.estimatedWaitMinutes)}分）` : ""}</option>
+            <option value="15">15分後</option>
+            <option value="30">30分後</option>
+            <option value="60">60分後</option>
+          </select>
+        </label>` : ""}
+      ${storeData.couponsEnabled ? `
+        <div class="feature-actions" style="margin:10px 0;">
+          <input type="text" id="customer-coupon-code" placeholder="クーポンコード" value="${escapeHtml(customerCouponCode)}" style="flex:1;">
+          <button type="button" onclick="applyCustomerCoupon()">適用</button>
+        </div>
+        ${couponPending ? '<p class="feature-muted" style="margin:6px 0;">このクーポンは、番号発行後に会員QRを読み取ったときに確認します。</p>' : ""}` : ""}`;
     const pickup = byId("customer-pickup-choice");
     if (pickup) pickup.value = customerPickupChoice;
     syncCustomerPaymentAmounts();
   }
-
 
   // Legacy hooks kept harmless: payment choice now happens after issuance.
   window.setCustomerPaymentChoice = () => {};
@@ -8173,7 +8181,7 @@ tr.prod-drag-over {
 
   function customerCommentButtonHtml() {
     const hasComment = Boolean(String(submittedOrderData?.note || "").trim());
-    return `<button type="button" onclick="openCustomerCommentEditor()">${hasComment ? "コメントを編集" : "コメント追加"}</button>`;
+    return `<button type="button" style="flex:1; padding:14px;" onclick="openCustomerCommentEditor()">${hasComment ? "コメントを編集" : "コメント追加"}</button>`;
   }
   function customerCommentEditorHtml() {
     const savedComment = String(submittedOrderData?.note || "").trim();
@@ -8193,7 +8201,7 @@ tr.prod-drag-over {
     </div>`;
   }
   function customerCommentSectionHtml() {
-    return `<div style="margin-top:12px;">${customerCommentButtonHtml()}${customerCommentEditorHtml()}</div>`;
+    return `<div style="display:flex; gap:12px; width:100%;">${customerCommentButtonHtml()}</div>${customerCommentEditorHtml()}`;
   }
 
   function renderCustomerPaymentPanel() {
@@ -8286,28 +8294,12 @@ tr.prod-drag-over {
       </div>`;
       return;
     }
-    if (customerLocalPaymentChosen) {
-      panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
-        <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
-        <div class="customer-payment-choices">
-          <button type="button" onclick="openCustomerMemberPaymentScanner()">やっぱり会員カードで払う</button>
-          ${customerCommentButtonHtml()}
-        </div>
-        ${customerCommentEditorHtml()}
-      </div>`;
-      return;
-    }
-    panel.innerHTML = `<div class="customer-payment-panel">
-      <h3>支払い方法を選んでください</h3>
-      <p style="text-align:center;">お支払い合計 <strong style="font-size:20px;">${yen(total)}</strong></p>
-      <div class="customer-payment-choices">
-        <button type="button" class="primary" onclick="openCustomerMemberPaymentScanner()">会員カードで払う</button>
+    panel.innerHTML = `
+      <div style="display:flex; gap:12px; width:100%;">
+        <button type="button" class="primary" style="flex:1; padding:14px;" onclick="openCustomerMemberPaymentScanner()">会員カードで支払う</button>
         ${customerCommentButtonHtml()}
-        <button type="button" style="grid-column:1 / -1;" onclick="chooseCustomerLocalPayment()">現地で払う</button>
       </div>
-      ${customerCommentEditorHtml()}
-      <p class="feature-muted" style="text-align:center; margin-top:10px;">会員カード払いは、次に表示される画面でQRコードをかざしてください。</p>
-    </div>`;
+      ${customerCommentEditorHtml()}`;
   }
 
   window.openCustomerCommentEditor = () => {
@@ -8642,11 +8634,14 @@ tr.prod-drag-over {
     return { id: orderId, ...data };
   }
 
-  function customerPickupAt() {
-    if (!storeData.pickupTimeEnabled || customerPickupChoice === "asap") {
-      return new Date(Date.now() + Math.max(0, Number(storeData.estimatedWaitMinutes || 10)) * 60000).toISOString();
+  function customerPickupAt(store = storeData) {
+    if (store.pickupTimeEnabled && customerPickupChoice !== "asap") {
+      return new Date(Date.now() + Math.max(0, Number(customerPickupChoice || 0)) * 60000).toISOString();
     }
-    return new Date(Date.now() + Math.max(0, Number(customerPickupChoice || 0)) * 60000).toISOString();
+    const waitMinutes = Math.max(0, Number(store.estimatedWaitMinutes || 0));
+    return waitMinutes > 0
+      ? new Date(Date.now() + waitMinutes * 60000).toISOString()
+      : "";
   }
 
 
@@ -8724,9 +8719,7 @@ tr.prod-drag-over {
               items: validated.items,
               status: "pending",
               paymentStatus: totalAmount <= 0 ? "paid" : "unpaid",
-              paymentMethodChoice: totalAmount <= 0
-                ? "none"
-                : memberPaymentAvailableForCustomer(freshStore) ? "pending" : "local",
+              paymentMethodChoice: totalAmount <= 0 ? "none" : "local",
               memberId: "",
               memberCode: "",
               balanceUsed: 0,
@@ -8740,16 +8733,16 @@ tr.prod-drag-over {
               totalAmount,
               paidAmount: 0,
               amountDue: totalAmount,
-              pickupAt: customerPickupAt(),
+              pickupAt: customerPickupAt(freshStore),
               note: String(existing?.note || ""),
               source: "customer",
               stockDeducted: false,
               memberPaymentAppliedAt: "",
               createdAt: existing?.createdAt || now,
               updatedAt: now,
-              expiresAt: totalAmount <= 0
+              expiresAt: totalAmount <= 0 || Number(freshStore.orderExpiryMinutes || 0) <= 0
                 ? ""
-                : new Date(Date.now() + Math.max(5, Number(freshStore.orderExpiryMinutes || 60)) * 60000).toISOString()
+                : new Date(Date.now() + Math.max(0, Number(freshStore.orderExpiryMinutes || 0)) * 60000).toISOString()
             };
             tx.set(orderRef, orderData, { merge: true });
             return { id: orderId, ...orderData };
@@ -8815,7 +8808,7 @@ tr.prod-drag-over {
     byId("completed-order-code-display").textContent = submittedOrderCode || order.orderCode || "----";
     byId("completed-order-heading").textContent = order.status === "ready"
       ? "できました"
-      : order.paymentMethodChoice === "pending" && order.paymentStatus === "unpaid" && !pendingMemberPayment
+      : order.paymentStatus === "unpaid" && !pendingMemberPayment
         ? "番号を発行しました"
         : "ご注文を受け付けました";
     byId("completed-order-status-text").textContent = orderStatusLabel(order.status || "pending");
@@ -9584,8 +9577,8 @@ tr.prod-drag-over {
       const el = byId(id);
       if (el) el.checked = Boolean(value);
     });
-    if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 10;
-    if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 60;
+    if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 0;
+    if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 0;
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     renderDisplayQrSettings();
@@ -9621,8 +9614,8 @@ tr.prod-drag-over {
     storeData.memberWalletEnabled = false;
     storeData.auditLogEnabled = true;
     storeData.mobileOrderAccepting = Boolean(byId("feature-mobile-accepting")?.checked);
-    storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 10)));
-    storeData.orderExpiryMinutes = Math.max(5, Math.floor(Number(byId("feature-order-expiry")?.value || 60)));
+    storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 0)));
+    storeData.orderExpiryMinutes = Math.max(0, Math.floor(Number(byId("feature-order-expiry")?.value || 0)));
     const normalizeExamples = (value) => String(value || "").split(/\r?\n/)
       .map(line => line.trim().slice(0, 80)).filter(Boolean).slice(0, 10).join("\n");
     storeData.orderNoteExamples = normalizeExamples(byId("feature-order-note-examples")?.value);
