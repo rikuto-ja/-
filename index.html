@@ -1841,9 +1841,10 @@ tr.prod-drag-over {
   const initialDisplayToken = urlParams.get("token") || "";
   let isMobileQrInvalidated = false;
 
-  function applyMobileQrLockState(currentStoreToken) {
+  async function applyMobileQrLockState(currentStoreTokenHash) {
     if (!isCustomerOrderMode) return;
-    const invalid = !initialQrToken || !currentStoreToken || initialQrToken !== currentStoreToken;
+    const initialHash = initialQrToken ? await hashText(initialQrToken) : "";
+    const invalid = !initialQrToken || !currentStoreTokenHash || initialHash !== currentStoreTokenHash;
     isMobileQrInvalidated = invalid;
     const overlay = document.getElementById("mobile-order-locked-overlay");
     const orderScreen = document.getElementById("customer-order-screen");
@@ -1857,11 +1858,13 @@ tr.prod-drag-over {
   }
 
   if (isCustomerOrderMode && targetStoreId) {
-    onSnapshot(doc(db, "stores", targetStoreId), (snap) => {
-      if (!snap.exists()) return;
+    onSnapshot(doc(db, "publicStores", targetStoreId), (snap) => {
+      if (!snap.exists()) {
+        applyMobileQrLockState("");
+        return;
+      }
       const data = snap.data() || {};
-      storeData.mobileOrderQrToken = data.mobileOrderQrToken || "";
-      applyMobileQrLockState(storeData.mobileOrderQrToken);
+      applyMobileQrLockState(data.mobileOrderQrTokenHash || "");
     });
   }
 
@@ -2171,6 +2174,7 @@ tr.prod-drag-over {
   let submittedOrderCode = null;
   let submittedOrderItems = [];
   let submittedOrderData = null;
+  let initialDisplayTokenHash = "";
   let loadedOrdersMeta = {};
   let appliedCoupon = null;
   let customerPaymentChoice = "local";
@@ -2312,11 +2316,16 @@ tr.prod-drag-over {
     updateHeaderAndUI();
     syncFeatureUi();
     startOrderBoardListener();
+    await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
+    if (storeData.mobileMemberPaymentEnabled || storeData.memberWalletEnabled) {
+      await loadMemberDirectory().catch(e => console.error("[member lookup sync]", e));
+    }
   }
 
   async function saveStoreData() {
     const docRef = doc(db, "stores", storeId);
     await setDoc(docRef, storeData, { merge: true });
+    await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
     updateHeaderAndUI();
     syncFeatureUi();
   }
@@ -3335,7 +3344,7 @@ tr.prod-drag-over {
       return window.processSelectedRefund();
     }
     if (isMobileQrInvalidated) {
-      applyMobileQrLockState(storeData.mobileOrderQrToken);
+      applyMobileQrLockState(storeData.mobileOrderQrTokenHash || "");
       return alert("QRコードが無効化されています。新しいQRコードを読み込み直してください。");
     }
     if (cart.length === 0) return alert("商品が選択されていません");
@@ -4207,6 +4216,7 @@ tr.prod-drag-over {
       .map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     renderMemberTable();
+    Promise.allSettled(memberDirectory.map(member => syncMemberQrLookup(member)));
     if (managedMember) {
       const fresh = memberDirectory.find(m => m.id === managedMember.id);
       if (fresh) { managedMember = fresh; renderManagedMember(); }
@@ -4281,6 +4291,7 @@ tr.prod-drag-over {
     byId("member-reg-name").value = "";
     byId("member-reg-birthdate").value = "";
     upsertMember(created);
+    await syncMemberQrLookup(created).catch(e => console.error("[member lookup]", e));
     printMemberCard(created);
     await openManagedMember(created.id);
   }
@@ -4293,6 +4304,7 @@ tr.prod-drag-over {
     const member = { id: snap.id, ...snap.data() };
     upsertMember(member);
     managedMember = member;
+    syncMemberQrLookup(member).catch(e => console.error("[member lookup]", e));
     renderManagedMember();
 
     const logsSnap = await getDocs(memberLogsRef(memberId));
@@ -4682,9 +4694,12 @@ tr.prod-drag-over {
       unsubscribeStoreProducts();
       unsubscribeStoreProducts = null;
     }
-    const docRef = doc(db, "stores", storeId);
+    const docRef = doc(db, "publicStores", storeId);
     unsubscribeStoreProducts = onSnapshot(docRef, (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        document.getElementById("cust-store-name").textContent = "店舗側で一度POSにログインしてください";
+        return;
+      }
       storeData = { ...createDefaultStoreData(), ...snap.data() };
       applyStockVisibilityState();
       document.getElementById("cust-store-name").textContent = `${storeData.name} 事前注文`;
@@ -7178,6 +7193,7 @@ tr.prod-drag-over {
       return { id: memberId, ...data, qrEnabled: false };
     });
     upsertMember(updated);
+    await syncMemberQrLookup(updated).catch(e => console.error("[member lookup]", e));
     renderManagedMember();
     writeAuditLog("member_qr_disable", `${updated.memberCode} ${updated.name}`);
     alert("会員QRを無効化しました。再発行するまでこのQRでは支払えません。");
@@ -7188,6 +7204,7 @@ tr.prod-drag-over {
     if (!confirm(`会員「${managedMember.name}」のQRコードを再発行しますか？\n以前のQRコードは使えなくなります。`)) return;
     if (!confirmMemberDataChange("会員QRの再発行")) return;
     const memberId = managedMember.id;
+    const previousMember = { ...managedMember };
     const updated = await runTransaction(db, async (tx) => {
       const ref = memberRef(memberId);
       const snap = await tx.get(ref);
@@ -7203,6 +7220,8 @@ tr.prod-drag-over {
       return { id: memberId, ...data, ...patch };
     });
     upsertMember(updated);
+    await deleteMemberQrLookup(previousMember).catch(e => console.error("[member lookup]", e));
+    await syncMemberQrLookup(updated).catch(e => console.error("[member lookup]", e));
     renderManagedMember();
     writeAuditLog("member_qr_reissue", `${updated.memberCode} ${updated.name}`);
     printMemberCard(updated);
@@ -7516,9 +7535,8 @@ tr.prod-drag-over {
     const parsed = parseMemberQrPayload(raw);
     if (!parsed.memberCode) return alert("会員QRを読み取れませんでした");
     try {
-      const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", parsed.memberCode)));
-      if (snap.empty) return alert("会員が見つかりません");
-      const member = { id: snap.docs[0].id, ...snap.docs[0].data() };
+      const member = await findMemberByQrForCustomer(parsed);
+      if (!member) return alert("会員が見つかりません。店舗側で一度会員カード画面を開いてから、もう一度お試しください。");
       const validation = validateMemberQr(member, parsed);
       if (!validation.ok) return alert(validation.message);
       customerMember = member;
@@ -7592,22 +7610,20 @@ tr.prod-drag-over {
   }
 
   async function createOrderWithUniqueCode(orderData) {
-    for (let attempt = 0; attempt < 30; attempt++) {
-      const orderCode = String(Math.floor(1000 + Math.random() * 9000));
-      const orderId = `${orderDateKey()}-${orderCode}`;
-      try {
-        return await runTransaction(db, async (tx) => {
-          const ref = doc(db, "stores", storeId, "orders", orderId);
-          if ((await tx.get(ref)).exists()) throw new Error("__order_code_collision__");
-          const data = { ...orderData, orderCode };
-          tx.set(ref, data);
-          return { id: orderId, ...data };
-        });
-      } catch (e) {
-        if (e?.message !== "__order_code_collision__") throw e;
+    const activeCodes = new Set((await fetchActiveOrders()).map(o => String(o.orderCode)));
+    let orderCode = "";
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const candidate = String(Math.floor(1000 + Math.random() * 9000));
+      if (!activeCodes.has(candidate)) {
+        orderCode = candidate;
+        break;
       }
     }
-    throw new Error("注文番号を発行できませんでした");
+    if (!orderCode) throw new Error("注文番号を発行できませんでした");
+    const orderId = `order_${randomToken(24)}`;
+    const data = { ...orderData, orderCode };
+    await setDoc(doc(db, "stores", storeId, "orders", orderId), data);
+    return { id: orderId, ...data };
   }
 
   function customerPickupAt() {
@@ -7633,14 +7649,28 @@ tr.prod-drag-over {
       const requestedBalanceUse = customerPaymentChoice === "member" ? customerBalanceUse : 0;
       const requestedPointsUse = customerPaymentChoice === "member" ? customerPointsUse : 0;
       let result = null;
+      const activeCodes = submittedOrderDocId
+        ? new Set()
+        : new Set((await fetchActiveOrders()).map(o => String(o.orderCode)));
+      let chosenOrderCode = submittedOrderCode || "";
+      if (!submittedOrderDocId) {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          const candidate = String(Math.floor(1000 + Math.random() * 9000));
+          if (!activeCodes.has(candidate)) {
+            chosenOrderCode = candidate;
+            break;
+          }
+        }
+        if (!chosenOrderCode) throw new Error("注文番号を発行できませんでした");
+      }
 
       for (let attempt = 0; attempt < 30 && !result; attempt++) {
         const isEdit = Boolean(submittedOrderDocId);
-        const orderCode = isEdit ? submittedOrderCode : String(Math.floor(1000 + Math.random() * 9000));
-        const orderId = isEdit ? submittedOrderDocId : `${orderDateKey()}-${orderCode}`;
+        const orderCode = chosenOrderCode;
+        const orderId = isEdit ? submittedOrderDocId : `order_${randomToken(24)}`;
         try {
           result = await runTransaction(db, async (tx) => {
-            const storeRef = doc(db, "stores", storeId);
+            const storeRef = doc(db, "publicStores", storeId);
             const orderRef = doc(db, "stores", storeId, "orders", orderId);
             const storeSnap = await tx.get(storeRef);
             if (!storeSnap.exists()) throw new Error("店舗情報が見つかりません");
@@ -7696,7 +7726,6 @@ tr.prod-drag-over {
               paymentMethodChoice: customerPaymentChoice,
               memberId: member?.id || "",
               memberCode: member?.memberCode || "",
-              memberName: member?.name || "",
               balanceUsed,
               pointsUsed,
               earnedPoints,
@@ -8246,13 +8275,15 @@ tr.prod-drag-over {
     setInterval(() => {
       byId("display-clock").textContent = new Date().toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
     }, 1000);
-    onSnapshot(doc(db, "stores", storeId), (snap) => {
+    hashText(initialDisplayToken).then(hash => { initialDisplayTokenHash = hash; });
+    onSnapshot(doc(db, "publicStores", storeId), async (snap) => {
       if (!snap.exists()) return;
       storeData = { ...createDefaultStoreData(), ...snap.data() };
       byId("display-store-name").textContent = `${storeData.name} 呼び出し画面`;
+      if (!initialDisplayTokenHash) initialDisplayTokenHash = await hashText(initialDisplayToken);
       const valid = storeData.orderCallDisplayEnabled
-        && storeData.displayToken
-        && initialDisplayToken === storeData.displayToken;
+        && storeData.displayTokenHash
+        && initialDisplayTokenHash === storeData.displayTokenHash;
       statusEl.textContent = valid
         ? "番号が表示されたら受渡口へお越しください"
         : "呼び出し画面はOFF、またはQRコードが無効です。店舗で新しいQRを読み込んでください。";
@@ -8264,7 +8295,7 @@ tr.prod-drag-over {
     });
     const q = query(collection(db, "stores", storeId, "orders"), where("status", "in", ["pending", "preparing", "ready"]));
     onSnapshot(q, (snap) => {
-      if (!storeData.orderCallDisplayEnabled || initialDisplayToken !== storeData.displayToken) return;
+      if (!storeData.orderCallDisplayEnabled || !initialDisplayTokenHash || initialDisplayTokenHash !== storeData.displayTokenHash) return;
       const orders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => String(a.calledAt || a.createdAt || "").localeCompare(String(b.calledAt || b.createdAt || "")));
       const ready = orders.filter(o => o.status === "ready");
@@ -8448,16 +8479,15 @@ tr.prod-drag-over {
     const statusEl = byId("wallet-status-text");
     const bodyEl = byId("wallet-body");
     try {
-      const storeSnap = await getDoc(doc(db, "stores", storeId));
+      const storeSnap = await getDoc(doc(db, "publicStores", storeId));
       if (!storeSnap.exists()) throw new Error("店舗が見つかりません");
       storeData = { ...createDefaultStoreData(), ...storeSnap.data() };
       byId("wallet-store-name").textContent = `${storeData.name} 会員ページ`;
       if (!storeData.memberWalletEnabled) throw new Error("会員ページは現在OFFです");
       const code = urlParams.get("member") || "";
       const token = urlParams.get("token") || "";
-      const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", code)));
-      if (snap.empty) throw new Error("会員が見つかりません");
-      const member = { id: snap.docs[0].id, ...snap.docs[0].data() };
+      const member = await findMemberByQrForCustomer({ memberCode: code, token });
+      if (!member) throw new Error("会員が見つかりません");
       const validation = validateMemberQr(member, { memberCode: code, token });
       if (!validation.ok) throw new Error(validation.message);
       const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
@@ -8881,6 +8911,73 @@ tr.prod-drag-over {
     window.print();
     writeAuditLog("daily_report_print", body.dataset.reportDate || "");
   };
+
+
+  // Public mirror: never publish staffPass, staff roles, raw QR tokens or
+  // device settings to customer/display/wallet devices.
+  async function publicStoreData() {
+    const fields = [
+      "name", "address", "phone", "invoiceNo", "receiptFooter",
+      "stockEnabled", "pointCardEnabled", "balanceCardEnabled", "pointRatePercent",
+      "products", "categories", "paymentMethods", "selfCheckoutPaymentMethods",
+      "presetDiscounts", "autoDiscounts",
+      "mobileMemberPaymentEnabled", "orderCallDisplayEnabled", "orderBoardEnabled",
+      "productOptionsEnabled", "pickupTimeEnabled", "memberWalletEnabled",
+      "couponsEnabled", "stampsEnabled", "mobileOrderAccepting",
+      "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
+      "coupons", "stampRequired", "stampRewardYen"
+    ];
+    const data = {};
+    fields.forEach(field => {
+      if (storeData[field] !== undefined) data[field] = storeData[field];
+    });
+    data.mobileOrderQrTokenHash = storeData.mobileOrderQrToken
+      ? await hashText(storeData.mobileOrderQrToken)
+      : "";
+    data.displayTokenHash = storeData.displayToken
+      ? await hashText(storeData.displayToken)
+      : "";
+    data.updatedAt = new Date().toISOString();
+    return data;
+  }
+
+  async function syncPublicStoreData() {
+    if (!currentUser || !storeId) return;
+    await setDoc(doc(db, "publicStores", storeId), await publicStoreData());
+  }
+
+  async function memberQrLookupId(memberCode, token) {
+    return hashText(`rapi-member:${storeId}:${memberCode}:${token || ""}`);
+  }
+
+  async function syncMemberQrLookup(member) {
+    if (!currentUser || !storeId || !member?.memberCode || !member?.id) return;
+    const lookupId = await memberQrLookupId(member.memberCode, member.qrToken || "");
+    await setDoc(doc(db, "stores", storeId, "memberQrLookups", lookupId), {
+      memberId: member.id,
+      memberCode: member.memberCode,
+      qrEnabled: member.qrEnabled !== false,
+      updatedAt: new Date().toISOString()
+    });
+  }
+
+  async function deleteMemberQrLookup(member) {
+    if (!currentUser || !storeId || !member?.memberCode) return;
+    const lookupId = await memberQrLookupId(member.memberCode, member.qrToken || "");
+    await deleteDoc(doc(db, "stores", storeId, "memberQrLookups", lookupId));
+  }
+
+  async function findMemberByQrForCustomer(parsed) {
+    const lookupId = await memberQrLookupId(parsed.memberCode, parsed.token || "");
+    const lookupSnap = await getDoc(doc(db, "stores", storeId, "memberQrLookups", lookupId));
+    let memberId = lookupSnap.exists() ? lookupSnap.data().memberId : "";
+    // Migration fallback for members whose document ID is the member code.
+    // The token is still validated against the member document afterwards.
+    if (!memberId) memberId = parsed.memberCode;
+    const memberSnap = await getDoc(doc(db, "stores", storeId, "members", memberId));
+    if (!memberSnap.exists()) return null;
+    return { id: memberSnap.id, ...memberSnap.data() };
+  }
 
   // 共通テンキー: HTML側は data-numpad の置き場所だけを持ち、ボタン生成と
   // 入力処理はここに一本化する。
