@@ -493,40 +493,47 @@ tr.prod-drag-over {
     .receipt-bold { font-weight: bold; }
   }
 
-  /* QRコードモーダル印刷用（#qr-modalが開いている時のみ有効） */
+  /* モバイル注文QRだけを印刷する */
   @media print {
-    body.printing-qr * { visibility: hidden; }
-    body.printing-qr #admin-modal,
-    body.printing-qr #admin-modal .modal-content,
-    body.printing-qr #admin-modal .modal-body,
-    body.printing-qr #tab-mobile-qr,
-    body.printing-qr #tab-mobile-qr * {
-      visibility: visible;
-    }
-    body.printing-qr #admin-modal {
+    @page { margin: 10mm; }
+    body.printing-mobile-qr > *:not(#print-area) { display: none !important; }
+    body.printing-mobile-qr #print-area {
+      display: block !important;
       position: static !important;
-      display: block !important;
-      background: #fff !important;
+      width: auto !important;
+      margin: 0 auto !important;
       padding: 0 !important;
+      text-align: center;
+      background: #fff !important;
+      visibility: visible !important;
     }
-    body.printing-qr #admin-modal .modal-header,
-    body.printing-qr #admin-modal .admin-tabs,
-    body.printing-qr #admin-modal .modal-body > *:not(#tab-mobile-qr),
-    body.printing-qr #tab-mobile-qr > h3,
-    body.printing-qr #tab-mobile-qr button {
-      display: none !important;
+    body.printing-mobile-qr #print-area * { visibility: visible !important; }
+    body.printing-mobile-qr .mobile-qr-print {
+      display: block;
+      text-align: center;
+      background: #fff;
     }
-    body.printing-qr #admin-modal .modal-content {
-      border: none !important;
-      box-shadow: none !important;
-      max-width: 100% !important;
-      width: 100% !important;
+    body.printing-mobile-qr #mobile-qr-print-code {
+      position: relative;
+      width: 70mm;
+      height: 70mm;
+      margin: 0 auto;
+      background: #fff;
     }
-    body.printing-qr #admin-mobile-qrcode-container canvas {
-      display: none !important;
-    }
-    body.printing-qr #admin-mobile-qrcode-container img {
+    body.printing-mobile-qr #mobile-qr-print-code img,
+    body.printing-mobile-qr #mobile-qr-print-code canvas {
       display: block !important;
+      position: absolute !important;
+      inset: 0 !important;
+      width: 70mm !important;
+      height: 70mm !important;
+      margin: 0 !important;
+    }
+    body.printing-mobile-qr #mobile-qr-print-code img { z-index: 1; }
+    body.printing-mobile-qr #mobile-qr-print-code table {
+      width: 70mm !important;
+      height: 70mm !important;
+      margin: 0 auto !important;
     }
   }
 
@@ -729,14 +736,30 @@ tr.prod-drag-over {
   }
 
   .admin-tabs {
-    position:sticky; top:-20px; background:var(--bg); z-index:2;
-    display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+    position:static; top:auto; background:var(--bg);
+    display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+    align-items:start;
     gap:8px; padding:8px 0 12px; margin-bottom:8px; border-bottom:2px solid var(--border);
   }
-  .admin-tab-group { border:1px solid var(--border); border-radius:8px; padding:8px; background:var(--gray); }
-  .admin-tab-group-label { font-size:12px; font-weight:bold; color:var(--dark-gray); margin-bottom:6px; }
-  .admin-tab-group-buttons { display:flex; flex-wrap:wrap; gap:6px; }
-  .admin-tab-group-buttons button { padding:8px 10px; font-size:14px; }
+  .admin-tab-group { border:1px solid var(--border); border-radius:8px; padding:6px; background:var(--gray); }
+  .admin-tab-group-toggle {
+    display:flex; align-items:center; justify-content:space-between;
+    width:100%; min-height:44px; margin:0; padding:10px;
+    border:1px solid var(--border); border-radius:6px;
+    background:var(--bg); color:var(--fg);
+    font:inherit; font-size:15px; font-weight:bold; text-align:left; cursor:pointer;
+  }
+  .admin-tab-group-toggle::after { content:"▼"; font-size:12px; margin-left:8px; }
+  .admin-tab-group.open .admin-tab-group-toggle { background:var(--fg); color:var(--bg); }
+  .admin-tab-group.open .admin-tab-group-toggle::after { content:"▲"; }
+  .admin-tab-group.has-active .admin-tab-group-toggle { box-shadow:inset 0 0 0 2px var(--fg); }
+  .admin-tab-group-buttons { display:none; }
+  .admin-tab-group.open .admin-tab-group-buttons {
+    display:grid; grid-template-columns:1fr; gap:6px; margin-top:6px;
+  }
+  .admin-tab-group-buttons button {
+    width:100%; min-height:44px; padding:10px; text-align:left; font-size:14px;
+  }
   #order-board-screen {
     position:fixed; inset:0; z-index:2400; overflow:auto;
     background:var(--bg); color:var(--fg); padding:20px;
@@ -752,11 +775,14 @@ tr.prod-drag-over {
   .staff-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; align-items:end; }
   .staff-form-grid label { font-weight:bold; display:grid; gap:4px; }
   @media (max-width:640px) {
-    .admin-tabs { grid-template-columns:1fr 1fr; }
-    .admin-tab-group-buttons button { flex:1 1 auto; }
+    .admin-tabs { grid-template-columns:1fr 1fr; gap:6px; padding:6px 0 10px; }
+    .admin-tab-group.open { grid-column:1 / -1; }
+    .admin-tab-group.open .admin-tab-group-buttons { grid-template-columns:1fr 1fr; }
+    #admin-modal { padding:8px; }
+    #admin-modal .modal-content { padding:14px; max-height:96dvh; }
+    #admin-modal .modal-header { margin-bottom:8px; }
     #order-board-screen { padding:14px; }
   }
-  .admin-tabs { position:sticky; top:-20px; background:var(--bg); z-index:2; }
   @media (max-width:768px) {
     #call-display-screen, #member-wallet-screen { padding:14px; }
     .display-number { padding:16px 22px; }
@@ -1122,7 +1148,7 @@ tr.prod-drag-over {
 
     <div class="admin-tabs">
       <div class="admin-tab-group">
-        <div class="admin-tab-group-label">業務</div>
+        <button type="button" class="admin-tab-group-toggle" aria-expanded="false" onclick="toggleAdminTabGroup(this)"><span>業務</span></button>
         <div class="admin-tab-group-buttons">
           <button type="button" data-admin-action="order-board" onclick="openOrderBoard()">注文ボード</button>
           <button type="button" data-admin-tab="tab-sales" onclick="switchAdminTab('tab-sales', this)">販売履歴</button>
@@ -1130,7 +1156,7 @@ tr.prod-drag-over {
         </div>
       </div>
       <div class="admin-tab-group">
-        <div class="admin-tab-group-label">商品・会計</div>
+        <button type="button" class="admin-tab-group-toggle" aria-expanded="false" onclick="toggleAdminTabGroup(this)"><span>商品・会計</span></button>
         <div class="admin-tab-group-buttons">
           <button type="button" class="active" data-admin-tab="tab-products" onclick="switchAdminTab('tab-products', this)">商品</button>
           <button type="button" data-admin-tab="tab-inventory" onclick="switchAdminTab('tab-inventory', this)">在庫</button>
@@ -1139,14 +1165,14 @@ tr.prod-drag-over {
         </div>
       </div>
       <div class="admin-tab-group">
-        <div class="admin-tab-group-label">会員・モバイル</div>
+        <button type="button" class="admin-tab-group-toggle" aria-expanded="false" onclick="toggleAdminTabGroup(this)"><span>会員・モバイル</span></button>
         <div class="admin-tab-group-buttons">
           <button type="button" data-admin-tab="tab-members" onclick="switchAdminTab('tab-members', this)">会員カード</button>
           <button type="button" data-admin-tab="tab-mobile-qr" onclick="switchAdminTab('mobile-qr', this)">モバイル・呼び出し</button>
         </div>
       </div>
       <div class="admin-tab-group">
-        <div class="admin-tab-group-label">設定・データ</div>
+        <button type="button" class="admin-tab-group-toggle" aria-expanded="false" onclick="toggleAdminTabGroup(this)"><span>設定・データ</span></button>
         <div class="admin-tab-group-buttons">
           <button type="button" data-admin-tab="tab-staff" onclick="switchAdminTab('tab-staff', this)">担当者・権限</button>
           <button type="button" data-admin-tab="tab-store" onclick="switchAdminTab('tab-store', this)">店舗・レシート</button>
@@ -4900,7 +4926,7 @@ tr.prod-drag-over {
     if (typeof window.openAdminModal === "function") {
       window.openAdminModal();
     }
-    const tabBtn = document.querySelector(`.admin-tabs button[onclick*="'tab-mobile-qr'"]`);
+    const tabBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-mobile-qr"]');
     if (typeof window.switchAdminTab === "function") {
       window.switchAdminTab("tab-mobile-qr", tabBtn);
     } else {
@@ -4908,10 +4934,46 @@ tr.prod-drag-over {
     }
   };
 
-  window.printQrModal = () => {
-    document.body.classList.add("printing-qr");
+  window.printQrModal = async () => {
+    const baseUrl = window.location.href.split("?")[0];
+    const token = storeData.mobileOrderQrToken || "";
+    const currentStoreId = storeId || targetStoreId || "";
+    if (!currentStoreId || !token) {
+      return alert("モバイル注文QRがまだ設定されていません。機能設定を保存してから印刷してください。");
+    }
+    const orderUrl = `${baseUrl}?mode=order&store=${encodeURIComponent(currentStoreId)}&qr=${encodeURIComponent(token)}`;
+    const area = document.getElementById("print-area");
+    if (!area || !window.QRCode) return alert("QRコードを作成できませんでした。");
+    area.innerHTML = '<div class="mobile-qr-print"><div id="mobile-qr-print-code"></div></div>';
+    const codeEl = document.getElementById("mobile-qr-print-code");
+    new QRCode(codeEl, {
+      text: orderUrl,
+      width: 320,
+      height: 320
+    });
+    const qrImage = codeEl.querySelector("img");
+    if (qrImage && !qrImage.complete) {
+      await Promise.race([
+        new Promise(resolve => {
+          qrImage.addEventListener("load", resolve, { once: true });
+          qrImage.addEventListener("error", resolve, { once: true });
+        }),
+        new Promise(resolve => setTimeout(resolve, 1000))
+      ]);
+    }
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    document.body.classList.add("printing-mobile-qr");
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      document.body.classList.remove("printing-mobile-qr");
+      window.removeEventListener("afterprint", scheduleCleanup);
+    };
+    const scheduleCleanup = () => setTimeout(cleanup, 1000);
+    window.addEventListener("afterprint", scheduleCleanup);
     window.print();
-    document.body.classList.remove("printing-qr");
+    setTimeout(cleanup, 15000);
   };
 
   async function loadStoreDataForCustomer() {
@@ -5265,6 +5327,20 @@ tr.prod-drag-over {
   // =========================================================================
   // 11. 裏メニュー（管理画面内タブで完結：商品・割引・支払・売上・店舗・在庫・担当者・設定・初期化）
   // =========================================================================
+  function setAdminTabGroupOpen(group, open) {
+    group.classList.toggle("open", open);
+    group.querySelector(".admin-tab-group-toggle")?.setAttribute("aria-expanded", String(open));
+  }
+  function collapseAdminTabGroups() {
+    document.querySelectorAll(".admin-tab-group").forEach(group => setAdminTabGroupOpen(group, false));
+  }
+  window.toggleAdminTabGroup = (toggleBtn) => {
+    const group = toggleBtn.closest(".admin-tab-group");
+    if (!group) return;
+    const wasOpen = group.classList.contains("open");
+    collapseAdminTabGroups();
+    if (!wasOpen) setAdminTabGroupOpen(group, true);
+  };
   window.openAdminModal = async () => {
     if (isSelfCheckout) return;
     if (!requirePermission("cashier", "メニュー")) return;
@@ -5281,6 +5357,7 @@ tr.prod-drag-over {
     renderPermissionAdmin();
     applyAdminPermissionUi();
     syncPosActionStatesForMode();
+    collapseAdminTabGroups();
     document.getElementById("admin-modal").classList.remove("hidden");
   };
 
@@ -5294,14 +5371,14 @@ tr.prod-drag-over {
     if (!sectionEl) return;
 
     document.querySelectorAll(".admin-section").forEach(el => el.classList.remove("active"));
-    document.querySelectorAll(".admin-tabs button").forEach(el => el.classList.remove("active"));
+    document.querySelectorAll(".admin-tab-group-buttons button").forEach(el => el.classList.remove("active"));
     sectionEl.classList.add("active");
+    collapseAdminTabGroups();
 
-    if (btnEl) {
-      btnEl.classList.add("active");
-    } else {
-      document.querySelector(`.admin-tabs button[data-admin-tab="${normalizedId}"]`)?.classList.add("active");
-    }
+    const activeBtn = btnEl || document.querySelector(`.admin-tabs button[data-admin-tab="${normalizedId}"]`);
+    activeBtn?.classList.add("active");
+    document.querySelectorAll(".admin-tab-group").forEach(group => group.classList.remove("has-active"));
+    activeBtn?.closest(".admin-tab-group")?.classList.add("has-active");
 
     if (normalizedId === "tab-staff") renderStaffTabUI();
     if (normalizedId === "tab-mobile-qr") renderAdminMobileQrTab();
@@ -9687,12 +9764,12 @@ tr.prod-drag-over {
       cashier: ["order-board", "tab-products", "tab-inventory", "tab-discounts", "tab-members", "tab-sales", "tab-mobile-qr", "tab-payments", "tab-staff", "tab-ops-settings"],
       viewer: ["tab-sales", "tab-report", "tab-staff"]
     }[role];
-    document.querySelectorAll(".admin-tabs button").forEach(btn => {
+    document.querySelectorAll(".admin-tab-group-buttons button").forEach(btn => {
       const key = btn.dataset.adminAction || btn.dataset.adminTab || "";
       btn.classList.toggle("hidden", Boolean(allowed && !allowed.includes(key)));
     });
     document.querySelectorAll(".admin-tab-group").forEach(group => {
-      const buttons = [...group.querySelectorAll("button")];
+      const buttons = [...group.querySelectorAll(".admin-tab-group-buttons button")];
       group.classList.toggle("hidden", buttons.length > 0 && buttons.every(btn => btn.classList.contains("hidden")));
     });
   }
