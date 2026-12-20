@@ -495,9 +495,11 @@ tr.prod-drag-over {
 
   /* モバイル注文QRだけを印刷する */
   @media print {
-    @page { margin: 10mm; }
+    /* Named page: the 10mm margin must not leak into receipt printing. */
+    @page mobile-qr { margin: 10mm; }
     body.printing-mobile-qr > *:not(#print-area) { display: none !important; }
     body.printing-mobile-qr #print-area {
+      page: mobile-qr;
       display: block !important;
       position: static !important;
       width: auto !important;
@@ -1312,7 +1314,7 @@ tr.prod-drag-over {
         <h3>3. クーポン・スタンプ</h3>
         <p class="feature-muted" style="margin-bottom:10px;">使い方：ここでコードを作り、POS会計画面またはお客様注文画面でコードを入力します。円引き／％引き、最低利用金額、有効期限、会員限定、誕生日当日限定を設定できます。通常クーポンは期限まで繰り返し使え、スタンプ特典クーポンは会員ごとに1回だけ使えます。1回の注文で使えるクーポンは1つです。</p>
         <label style="display:flex; gap:8px; align-items:center; font-weight:bold;">
-          <input type="checkbox" id="feature-coupons-enabled" style="width:auto;"> クーポン機能を使う（デフォルトOFF）
+          <input type="checkbox" id="feature-coupons-enabled" style="width:auto;"> クーポン機能を使う
         </label>
         <div class="feature-grid" style="margin-top:10px;">
           <input type="text" id="coupon-code" placeholder="コード 例: WELCOME10">
@@ -1328,7 +1330,7 @@ tr.prod-drag-over {
         <div id="admin-coupon-list" style="margin-top:12px;"></div>
         <hr style="margin:16px 0;">
         <label style="display:flex; gap:8px; align-items:center; font-weight:bold;">
-          <input type="checkbox" id="feature-stamps-enabled" style="width:auto;"> スタンプ機能を使う（デフォルトOFF）
+          <input type="checkbox" id="feature-stamps-enabled" style="width:auto;"> スタンプ機能を使う
         </label>
         <div class="feature-grid" style="margin-top:10px;">
           <label>必要スタンプ数 <input type="number" id="stamp-required" min="1" placeholder="例: 10"></label>
@@ -1523,7 +1525,6 @@ tr.prod-drag-over {
     <!-- タブ8：設定（効果音・セルフレジ・払戻・テストモード） -->
     <div id="tab-mobile-qr" class="admin-section">
       <h3>モバイル注文・会員QR払い・呼び出し画面</h3>
-      <p class="feature-muted">新しい機能はすべてデフォルトOFFです。必要なものだけONにしてください。会員QR払いをONにする場合は、残高カード機能もONにしてください。</p>
       <div class="feature-panel">
         <div class="feature-grid">
           <label><input type="checkbox" id="feature-mobile-member-payment" style="width:auto;"> お客様端末で会員QR払いを許可</label>
@@ -1532,20 +1533,18 @@ tr.prod-drag-over {
           <label><input type="checkbox" id="feature-product-options" style="width:auto;"> 商品オプションを使う</label>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
           <label><input type="checkbox" id="feature-member-wallet" style="width:auto;"> 会員ウォレットページを使う</label>
-          <label><input type="checkbox" id="feature-audit-log" style="width:auto;"> 操作履歴を記録する（返金・設定変更など）</label>
           <label><input type="checkbox" id="feature-mobile-accepting" style="width:auto;"> モバイル注文を受け付ける</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="10"></label>
           <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="5" placeholder="60"></label>
         </div>
         <div class="feature-grid" style="margin-top:14px;">
-          <label style="font-weight:bold;">注文メモの例（1行に1つ）
+          <label style="font-weight:bold;">注文コメントの例（灰色の文字として表示）
             <textarea id="feature-order-note-examples" rows="3" style="width:100%; margin-top:4px;" placeholder="例：袋は不要です"></textarea>
           </label>
-          <label style="font-weight:bold;">商品メモの例（1行に1つ）
+          <label style="font-weight:bold;">商品メモの例（灰色の文字として表示）
             <textarea id="feature-product-note-examples" rows="3" style="width:100%; margin-top:4px;" placeholder="例：色は青でお願いします"></textarea>
           </label>
         </div>
-        <p class="feature-muted" style="margin-top:6px;">最初の例が入力欄の薄い文字になり、すべての例がタップで入れられる候補として表示されます。空欄にすると例は表示されません。</p>
         <div class="feature-actions" style="margin-top:12px;">
           <button type="button" class="primary" onclick="saveFeatureSettings()">機能設定を保存</button>
         </div>
@@ -1802,8 +1801,7 @@ tr.prod-drag-over {
     </div>
     <div id="product-options-list"></div>
     <label id="product-options-note-label" style="font-weight:bold; display:block; margin:12px 0 4px;">メモ（任意）</label>
-    <input type="text" id="product-options-note" placeholder="任意">
-    <div id="product-options-note-examples" class="example-chips"></div>
+    <textarea id="product-options-note" rows="3" placeholder="任意" style="width:100%;"></textarea>
     <div style="display:flex; gap:8px; align-items:center; margin-top:14px;">
       <button type="button" onclick="changeOptionQty(-1)">−</button>
       <strong id="product-options-qty" style="min-width:36px; text-align:center;">1</strong>
@@ -2141,7 +2139,7 @@ tr.prod-drag-over {
       staffPass: "",
       stockEnabled: false,
       pointCardEnabled: false,
-      balanceCardEnabled: false,
+      balanceCardEnabled: true,
       mobileOrderQrToken: "",
       pointRatePercent: 1,
       staffTrackingEnabled: false,
@@ -2164,8 +2162,8 @@ tr.prod-drag-over {
         { name: "10%OFF", value: 10, type: "percent" }
       ],
       autoDiscounts: [],
-      // v2 features. New customer-facing functions are opt-in (default OFF).
-      mobileMemberPaymentEnabled: false,
+      featureDefaultsVersion: 1,
+      mobileMemberPaymentEnabled: true,
       orderCallDisplayEnabled: false,
       orderBoardEnabled: false,
       productOptionsEnabled: false,
@@ -2173,7 +2171,7 @@ tr.prod-drag-over {
       memberWalletEnabled: false,
       couponsEnabled: false,
       stampsEnabled: false,
-      auditLogEnabled: false,
+      auditLogEnabled: true,
       permissionsEnabled: false,
       mobileOrderAccepting: true,
       estimatedWaitMinutes: 10,
@@ -2368,6 +2366,9 @@ tr.prod-drag-over {
   let customerCouponCode = "";
   let customerPickupChoice = "asap";
   let customerOrderNote = "";
+  let customerCommentEditorOpen = false;
+  let customerCommentDraft = "";
+  let isSavingCustomerComment = false;
   let pendingMemberPayment = null;
   let customerLocalPaymentChosen = false;
   let isPayingCustomerOrder = false;
@@ -2453,6 +2454,20 @@ tr.prod-drag-over {
     const snap = await getDoc(docRef);
     if (snap.exists()) {
       storeData = { ...createDefaultStoreData(), ...snap.data() };
+      storeData.auditLogEnabled = true;
+      if (Number(snap.data().featureDefaultsVersion || 0) < 1) {
+        storeData.mobileMemberPaymentEnabled = true;
+        storeData.mobileOrderAccepting = true;
+        storeData.balanceCardEnabled = true;
+        storeData.featureDefaultsVersion = 1;
+        await setDoc(docRef, {
+          mobileMemberPaymentEnabled: true,
+          mobileOrderAccepting: true,
+          balanceCardEnabled: true,
+          auditLogEnabled: true,
+          featureDefaultsVersion: 1
+        }, { merge: true });
+      }
       if (!Array.isArray(storeData.selfCheckoutPaymentMethods)) {
         storeData.selfCheckoutPaymentMethods = ["現金", ...(storeData.paymentMethods || [])];
       }
@@ -7909,12 +7924,6 @@ tr.prod-drag-over {
     noteInput.value = "";
     noteInput.placeholder = noteExamplePlaceholder("product");
     byId("product-options-note-label").textContent = "メモ（任意）";
-    const examplesEl = byId("product-options-note-examples");
-    if (examplesEl) {
-      examplesEl.innerHTML = noteExampleLines("product")
-        .map((example, idx) => `<button type="button" class="example-chip" onclick="applyProductNoteExample(${idx})">${escapeHtml(example)}</button>`)
-        .join("");
-    }
     byId("product-options-qty").textContent = "1";
     renderProductOptionSelection();
     byId("product-options-modal").classList.remove("hidden");
@@ -8057,7 +8066,7 @@ tr.prod-drag-over {
   }
 
   function noteExamplePlaceholder(kind) {
-    return noteExampleLines(kind)[0] || "任意";
+    return noteExampleLines(kind).join("\n") || "任意";
   }
 
   function memberPaymentAvailableForCustomer(store = storeData) {
@@ -8089,12 +8098,6 @@ tr.prod-drag-over {
               <option value="60">60分後</option>
             </select>
           </label>` : ""}
-        <label style="display:block; margin-top:10px; font-weight:bold;">注文メモ
-          <input type="text" id="customer-order-note" placeholder="${escapeHtml(noteExamplePlaceholder("order"))}" value="${escapeHtml(customerOrderNote)}">
-        </label>
-        <div class="example-chips">
-          ${noteExampleLines("order").map((example, idx) => `<button type="button" class="example-chip" onclick="applyCustomerOrderNoteExample(${idx})">${escapeHtml(example)}</button>`).join("")}
-        </div>
         ${storeData.couponsEnabled ? `
           <div class="feature-actions" style="margin-top:10px;">
             <input type="text" id="customer-coupon-code" placeholder="クーポンコード" value="${escapeHtml(customerCouponCode)}" style="flex:1;">
@@ -8107,22 +8110,6 @@ tr.prod-drag-over {
     syncCustomerPaymentAmounts();
   }
 
-
-  window.applyCustomerOrderNoteExample = (idx) => {
-    const text = noteExampleText(noteExampleLines("order")[idx]);
-    if (text && !customerOrderNote.includes(text)) {
-      customerOrderNote = customerOrderNote.trim() ? `${customerOrderNote.trim()} ${text}` : text;
-    }
-    renderCustomerFeaturePanel();
-    byId("customer-order-note")?.focus();
-  };
-  window.applyProductNoteExample = (idx) => {
-    const text = noteExampleText(noteExampleLines("product")[idx]);
-    const input = byId("product-options-note");
-    if (!input || !text) return;
-    if (!input.value.includes(text)) input.value = input.value.trim() ? `${input.value.trim()} ${text}` : text;
-    input.focus();
-  };
 
   // Legacy hooks kept harmless: payment choice now happens after issuance.
   window.setCustomerPaymentChoice = () => {};
@@ -8220,6 +8207,31 @@ tr.prod-drag-over {
     };
   }
 
+  function customerCommentButtonHtml() {
+    const hasComment = Boolean(String(submittedOrderData?.note || "").trim());
+    return `<button type="button" onclick="openCustomerCommentEditor()">${hasComment ? "コメントを編集" : "コメント追加"}</button>`;
+  }
+  function customerCommentEditorHtml() {
+    const savedComment = String(submittedOrderData?.note || "").trim();
+    if (!customerCommentEditorOpen) {
+      return savedComment
+        ? `<p style="margin-top:12px;"><strong>コメント：</strong>${escapeHtml(savedComment)}</p>`
+        : "";
+    }
+    return `<div style="margin-top:14px; text-align:left;">
+      <label style="font-weight:bold;">コメント
+        <textarea id="customer-order-comment" rows="4" maxlength="200" placeholder="${escapeHtml(noteExamplePlaceholder("order"))}" style="width:100%; margin-top:6px;">${escapeHtml(customerCommentDraft)}</textarea>
+      </label>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+        <button type="button" class="primary" onclick="saveCustomerOrderComment()" ${isSavingCustomerComment ? "disabled" : ""}>${isSavingCustomerComment ? "保存中…" : "コメントを保存"}</button>
+        <button type="button" onclick="cancelCustomerCommentEditor()" ${isSavingCustomerComment ? "disabled" : ""}>キャンセル</button>
+      </div>
+    </div>`;
+  }
+  function customerCommentSectionHtml() {
+    return `<div style="margin-top:12px;">${customerCommentButtonHtml()}${customerCommentEditorHtml()}</div>`;
+  }
+
   function renderCustomerPaymentPanel() {
     const panel = byId("customer-payment-panel");
     if (!panel) return;
@@ -8234,6 +8246,7 @@ tr.prod-drag-over {
       panel.innerHTML = `<div class="customer-payment-panel"><h3>お支払い完了</h3>
         <p style="text-align:center; font-weight:bold;">${total <= 0 ? "お支払いは不要です。" : "会員カードでお支払い済みです。"}</p>
         ${order.balanceUsed || order.pointsUsed ? `<p class="feature-muted" style="text-align:center;">残高利用 ${yen(order.balanceUsed)} / ポイント利用 ${Number(order.pointsUsed || 0).toLocaleString()} pt</p>` : ""}
+        ${customerCommentSectionHtml()}
       </div>`;
       return;
     }
@@ -8241,6 +8254,7 @@ tr.prod-drag-over {
       panel.innerHTML = `<div class="customer-payment-panel"><h3>一部お支払い済み</h3>
         <p style="text-align:center;">会員カードで ${yen(order.paidAmount)} をお支払い済みです。</p>
         <p style="text-align:center; font-weight:bold; font-size:18px;">残り ${yen(amountDue)} は現地でお支払いください。</p>
+        ${customerCommentSectionHtml()}
       </div>`;
       return;
     }
@@ -8249,12 +8263,14 @@ tr.prod-drag-over {
         <p style="text-align:center;">会員カードを確認しました。</p>
         <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
         ${order.earnedPoints ? `<p class="feature-muted" style="text-align:center;">付与予定 ${Number(order.earnedPoints).toLocaleString()} pt</p>` : ""}
+        ${customerCommentSectionHtml()}
       </div>`;
       return;
     }
     if (!memberPaymentAvailableForCustomer()) {
       panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
         <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
+        ${customerCommentSectionHtml()}
       </div>`;
       return;
     }
@@ -8275,8 +8291,10 @@ tr.prod-drag-over {
           <p class="feature-muted">残高不足の場合は一部支払いはできません。会員価格・クーポン・ポイント付与は適用されず、全額を現地でお支払いください。</p>
           <div style="display:grid; gap:8px; margin-top:12px;">
             <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="chooseCustomerLocalPayment()">現地払いに進む</button>
+            ${customerCommentButtonHtml()}
             <button type="button" onclick="cancelPendingMemberPayment()">やめる</button>
           </div>
+          ${customerCommentEditorHtml()}
         </div>`;
         return;
       }
@@ -8297,15 +8315,21 @@ tr.prod-drag-over {
         <div style="display:grid; gap:8px;">
           <button type="button" aria-pressed="${pendingMemberPayment.usePoints}" onclick="togglePendingMemberPaymentUse('points')">ポイントも使う：${pendingMemberPayment.usePoints ? "ON" : "OFF"}</button>
           <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="confirmPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>${isPayingCustomerOrder ? "処理中…" : `会員カードで全額 ${yen(preview.totalAmount)} 支払う`}</button>
+          ${customerCommentButtonHtml()}
           <button type="button" onclick="cancelPendingMemberPayment()" ${isPayingCustomerOrder ? "disabled" : ""}>やめる</button>
         </div>
+        ${customerCommentEditorHtml()}
       </div>`;
       return;
     }
     if (customerLocalPaymentChosen) {
       panel.innerHTML = `<div class="customer-payment-panel"><h3>現地払い</h3>
         <p style="text-align:center; font-weight:bold; font-size:18px;">${yen(amountDue)} を現地でお支払いください。</p>
-        <button type="button" style="width:100%; margin-top:12px;" onclick="openCustomerMemberPaymentScanner()">やっぱり会員カードで払う</button>
+        <div class="customer-payment-choices">
+          <button type="button" onclick="openCustomerMemberPaymentScanner()">やっぱり会員カードで払う</button>
+          ${customerCommentButtonHtml()}
+        </div>
+        ${customerCommentEditorHtml()}
       </div>`;
       return;
     }
@@ -8314,11 +8338,54 @@ tr.prod-drag-over {
       <p style="text-align:center;">お支払い合計 <strong style="font-size:20px;">${yen(total)}</strong></p>
       <div class="customer-payment-choices">
         <button type="button" class="primary" onclick="openCustomerMemberPaymentScanner()">会員カードで払う</button>
-        <button type="button" onclick="chooseCustomerLocalPayment()">現地で払う</button>
+        ${customerCommentButtonHtml()}
+        <button type="button" style="grid-column:1 / -1;" onclick="chooseCustomerLocalPayment()">現地で払う</button>
       </div>
+      ${customerCommentEditorHtml()}
       <p class="feature-muted" style="text-align:center; margin-top:10px;">会員カード払いは、次に表示される画面でQRコードをかざしてください。</p>
     </div>`;
   }
+
+  window.openCustomerCommentEditor = () => {
+    if (!submittedOrderDocId) return alert("先に商品を確定して番号を発行してください");
+    customerCommentDraft = String(submittedOrderData?.note || "");
+    customerCommentEditorOpen = true;
+    renderCustomerPaymentPanel();
+    byId("customer-order-comment")?.focus();
+  };
+  window.cancelCustomerCommentEditor = () => {
+    customerCommentEditorOpen = false;
+    customerCommentDraft = String(submittedOrderData?.note || "");
+    renderCustomerPaymentPanel();
+  };
+  window.saveCustomerOrderComment = async () => {
+    if (!submittedOrderDocId || isSavingCustomerComment) return;
+    const status = submittedOrderData?.status || "pending";
+    if (!["pending", "preparing", "ready"].includes(status)) {
+      return alert("この注文にはコメントを追加できません");
+    }
+    const note = String(byId("customer-order-comment")?.value ?? customerCommentDraft)
+      .trim().slice(0, 200);
+    isSavingCustomerComment = true;
+    renderCustomerPaymentPanel();
+    try {
+      const updatedAt = new Date().toISOString();
+      await updateDoc(doc(db, "stores", storeId, "orders", submittedOrderDocId), {
+        note,
+        updatedAt
+      });
+      submittedOrderData = { ...(submittedOrderData || {}), note, updatedAt };
+      customerOrderNote = note;
+      customerCommentDraft = note;
+      customerCommentEditorOpen = false;
+    } catch (e) {
+      console.error("[saveCustomerOrderComment]", e);
+      alert("コメントを保存できませんでした。通信状況を確認してください。");
+    } finally {
+      isSavingCustomerComment = false;
+      renderCustomerPaymentPanel();
+    }
+  };
 
   window.chooseCustomerLocalPayment = () => {
     pendingMemberPayment = null;
@@ -8388,7 +8455,7 @@ tr.prod-drag-over {
   window.loadCustomerMemberByQr = loadCustomerMemberByQr;
 
   document.addEventListener("input", (e) => {
-    if (e.target.id === "customer-order-note") customerOrderNote = e.target.value;
+    if (e.target.id === "customer-order-comment") customerCommentDraft = e.target.value;
   });
   document.addEventListener("change", (e) => {
     if (e.target.id === "customer-pickup-choice") customerPickupChoice = e.target.value;
@@ -8710,7 +8777,7 @@ tr.prod-drag-over {
               paidAmount: 0,
               amountDue: totalAmount,
               pickupAt: customerPickupAt(),
-              note: customerOrderNote.trim(),
+              note: String(existing?.note || ""),
               source: "customer",
               stockDeducted: false,
               memberPaymentAppliedAt: "",
@@ -8742,7 +8809,9 @@ tr.prod-drag-over {
       customerBalanceUse = 0;
       customerPointsUse = 0;
       customerCouponCode = "";
-      customerOrderNote = "";
+      customerOrderNote = String(result.note || "");
+      customerCommentDraft = customerOrderNote;
+      customerCommentEditorOpen = false;
       renderCustCart();
       renderCustomerFeaturePanel();
       showCustomerOrderCompleteView();
@@ -8853,6 +8922,8 @@ tr.prod-drag-over {
     custCart = JSON.parse(JSON.stringify(submittedOrderItems || []));
     customerCouponCode = order.couponCode || "";
     customerOrderNote = order.note || "";
+    customerCommentDraft = customerOrderNote;
+    customerCommentEditorOpen = false;
     customerMember = null;
     customerMemberQrPayload = "";
     pendingMemberPayment = null;
@@ -8896,6 +8967,8 @@ tr.prod-drag-over {
     customerPointsUse = 0;
     customerCouponCode = "";
     customerOrderNote = "";
+    customerCommentDraft = "";
+    customerCommentEditorOpen = false;
     renderCustCart();
     renderCustomerFeaturePanel();
     switchCustomerView("cust-main-pos");
@@ -9591,7 +9664,6 @@ tr.prod-drag-over {
       "feature-product-options": storeData.productOptionsEnabled,
       "feature-pickup-time": storeData.pickupTimeEnabled,
       "feature-member-wallet": storeData.memberWalletEnabled,
-      "feature-audit-log": storeData.auditLogEnabled,
       "feature-mobile-accepting": storeData.mobileOrderAccepting !== false
     };
     Object.entries(values).forEach(([id, value]) => {
@@ -9633,7 +9705,7 @@ tr.prod-drag-over {
     storeData.productOptionsEnabled = Boolean(byId("feature-product-options")?.checked);
     storeData.pickupTimeEnabled = Boolean(byId("feature-pickup-time")?.checked);
     storeData.memberWalletEnabled = Boolean(byId("feature-member-wallet")?.checked);
-    storeData.auditLogEnabled = Boolean(byId("feature-audit-log")?.checked);
+    storeData.auditLogEnabled = true;
     storeData.mobileOrderAccepting = Boolean(byId("feature-mobile-accepting")?.checked);
     storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 10)));
     storeData.orderExpiryMinutes = Math.max(5, Math.floor(Number(byId("feature-order-expiry")?.value || 60)));
@@ -9790,7 +9862,7 @@ tr.prod-drag-over {
   };
 
   function writeAuditLog(action, detail) {
-    if (!storeData.auditLogEnabled || !currentUser || !storeId) return;
+    if (!currentUser || !storeId) return;
     addDoc(collection(db, "stores", storeId, "auditLogs"), {
       action,
       detail: String(detail || ""),
