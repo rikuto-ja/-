@@ -1175,7 +1175,7 @@ tr.prod-drag-over {
       <div class="admin-tab-group">
         <button type="button" class="admin-tab-group-toggle" aria-expanded="false" onclick="toggleAdminTabGroup(this)"><span>設定・データ</span></button>
         <div class="admin-tab-group-buttons">
-          <button type="button" data-admin-tab="tab-staff" onclick="switchAdminTab('tab-staff', this)">担当者・権限</button>
+          <button type="button" data-admin-tab="tab-staff" onclick="switchAdminTab('tab-staff', this)">担当者</button>
           <button type="button" data-admin-tab="tab-store" onclick="switchAdminTab('tab-store', this)">店舗・レシート</button>
           <button type="button" data-admin-tab="tab-ops-settings" onclick="switchAdminTab('tab-ops-settings', this)">動作設定</button>
           <button type="button" data-admin-tab="tab-reset" onclick="switchAdminTab('tab-reset', this)">データ</button>
@@ -1195,7 +1195,7 @@ tr.prod-drag-over {
       <h3 style="margin-top:22px;">操作履歴</h3>
       <div class="feature-actions">
         <button type="button" onclick="loadAuditLogs()">操作履歴を読み込む</button>
-        <span class="feature-muted">操作日時・操作内容・担当者・権限・端末IDを保存します。返金、会員QR無効化／再発行、注文受渡／キャンセル、クーポンや設定の変更などが対象で、最新100件を表示します。</span>
+        <span class="feature-muted">操作日時・操作内容・担当者・端末IDを保存します。返金、会員QR無効化／再発行、注文受渡／キャンセル、クーポンや設定の変更などが対象で、最新100件を表示します。</span>
       </div>
       <div id="audit-log-body" style="margin-top:10px;"></div>
     </div>
@@ -1425,29 +1425,20 @@ tr.prod-drag-over {
       </div>
     </div>
 
-    <!-- 担当者（社員登録・現在の担当者・権限） -->
+    <!-- 担当者（登録・この端末の担当者） -->
     <div id="tab-staff" class="admin-section">
-      <h3>担当者・権限</h3>
-      <div style="margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid #ccc; display:flex; flex-direction:column; gap:10px;">
+      <h3>担当者</h3>
+      <div style="margin-bottom:14px; padding-bottom:12px; border-bottom:1px solid #ccc;">
         <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
-          <input type="checkbox" id="staff-tracking-enabled" style="width:auto; transform:scale(1.2);" onchange="toggleStaffTrackingEnabled()">
-          <span>レジ打ち担当者記録機能を有効にする</span>
-        </label>
-        <label id="staff-print-cashier-row" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
           <input type="checkbox" id="print-cashier-on-receipt" style="width:auto; transform:scale(1.2);" onchange="togglePrintCashierOnReceipt()">
           <span>レシート・領収書・払戻伝票にレジ打ち担当者を記載する</span>
         </label>
-        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
-          <input type="checkbox" id="feature-permissions-enabled" style="width:auto; transform:scale(1.2);" onchange="toggleStaffPermissionsEnabled()">
-          <span>担当者ごとの権限を使う</span>
-        </label>
-        <p id="staff-permissions-help" class="feature-muted hidden">管理者: 全操作 / レジ担当: 会計・注文・会員チャージ / 閲覧のみ: 売上・レポート確認。返金、設定変更、会員削除、QR無効化は管理者のみです。権限とPINは担当者の「編集」から変更できます。</p>
       </div>
 
       <div id="staff-management-controls">
         <div id="staff-list-view">
           <div class="feature-panel" style="margin-top:0;">
-            <label style="font-weight:bold; display:block; margin-bottom:6px;">今レジ打ちしている担当者</label>
+            <label style="font-weight:bold; display:block; margin-bottom:6px;">この端末の担当者</label>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <select id="current-cashier-select" style="flex:1; min-width:200px;"></select>
               <button type="button" class="primary" onclick="applyCurrentCashier()">担当に設定</button>
@@ -1460,7 +1451,7 @@ tr.prod-drag-over {
           </div>
           <div class="staff-table-wrap">
             <table>
-              <thead><tr><th>担当者名</th><th>状態</th><th class="staff-permission-column">権限</th><th class="staff-permission-column">PIN</th><th>操作</th></tr></thead>
+              <thead><tr><th>担当者名</th><th>状態</th><th>操作</th></tr></thead>
               <tbody id="staff-member-list"></tbody>
             </table>
           </div>
@@ -1475,16 +1466,6 @@ tr.prod-drag-over {
             <label>担当者名
               <input type="text" id="staff-register-name" placeholder="例: 田中 太郎">
             </label>
-            <label class="staff-permission-fields">権限
-              <select id="staff-register-role">
-                <option value="cashier">レジ担当</option>
-                <option value="admin">管理者</option>
-                <option value="viewer">閲覧のみ</option>
-              </select>
-            </label>
-            <label class="staff-permission-fields">PIN（任意）
-              <input type="password" id="staff-register-pin" placeholder="担当切替時に使うPIN">
-            </label>
             <button type="button" class="primary" style="padding:12px;" onclick="registerStaffMember()">登録する</button>
           </div>
         </div>
@@ -1497,19 +1478,6 @@ tr.prod-drag-over {
           <div class="staff-form-grid">
             <label>担当者名
               <input type="text" id="staff-edit-name" placeholder="担当者名">
-            </label>
-            <label class="staff-permission-fields">権限
-              <select id="staff-edit-role">
-                <option value="cashier">レジ担当</option>
-                <option value="admin">管理者</option>
-                <option value="viewer">閲覧のみ</option>
-              </select>
-            </label>
-            <label class="staff-permission-fields">PIN変更（任意）
-              <input type="password" id="staff-edit-pin" placeholder="変更する場合だけ入力">
-            </label>
-            <label class="staff-permission-fields" style="display:flex; align-items:center; gap:8px;">
-              <input type="checkbox" id="staff-edit-clear-pin" style="width:auto;"> PINを削除する
             </label>
           </div>
           <div class="feature-actions" style="margin-top:14px;">
@@ -1903,7 +1871,7 @@ tr.prod-drag-over {
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
   // =========================================================================
   // 1. Firebase設定
@@ -2038,6 +2006,22 @@ tr.prod-drag-over {
     return id;
   }
   const deviceId = getOrCreateDeviceId();
+  let deviceCurrentCashier = "";
+  let sharedStoreSettingsUnsubscribe = null;
+
+  function currentCashierStorageKey() {
+    return `rapireji_current_cashier:${storeId || "unknown"}`;
+  }
+  function setDeviceCurrentCashier(name, options = {}) {
+    deviceCurrentCashier = String(name || "").trim();
+    storeData.currentCashier = deviceCurrentCashier;
+    try {
+      if (deviceCurrentCashier) localStorage.setItem(currentCashierStorageKey(), deviceCurrentCashier);
+      else localStorage.removeItem(currentCashierStorageKey());
+    } catch (_) {}
+    if (typeof updateCashierBadge === "function") updateCashierBadge();
+    if (options.save !== false && storeId) saveDeviceOpsSettings();
+  }
 
   function getDeviceOpsDocRef(targetStoreId = storeId) {
     return doc(db, "stores", targetStoreId, "devices", deviceId);
@@ -2055,6 +2039,7 @@ tr.prod-drag-over {
       isSelfCheckout: Boolean(isSelfCheckout),
       isRefundMode: Boolean(isRefundMode),
       isTestMode: Boolean(isTestMode),
+      currentCashier: deviceCurrentCashier,
       updatedAt: new Date().toISOString()
     };
   }
@@ -2069,12 +2054,23 @@ tr.prod-drag-over {
   async function loadAndApplyDeviceOpsSettings() {
     if (!storeId) return;
     try {
+      const localCashier = String(localStorage.getItem(currentCashierStorageKey()) || "").trim();
+      if (localCashier) setDeviceCurrentCashier(localCashier, { save: false });
       const snap = await getDoc(getDeviceOpsDocRef(storeId));
       if (!snap.exists()) {
+        if (!deviceCurrentCashier && storeData.currentCashier) {
+          setDeviceCurrentCashier(storeData.currentCashier, { save: false });
+        }
         await setDoc(getDeviceOpsDocRef(storeId), getCurrentOpsSettings(), { merge: true });
         return;
       }
       const data = snap.data() || {};
+      if (typeof data.currentCashier === "string") {
+        setDeviceCurrentCashier(data.currentCashier, { save: false });
+      } else if (!deviceCurrentCashier && storeData.currentCashier) {
+        setDeviceCurrentCashier(storeData.currentCashier, { save: false });
+        saveDeviceOpsSettings();
+      }
       if (data.sound) {
         storeData.soundSettings = {
           ...(storeData.soundSettings || {}),
@@ -2123,7 +2119,6 @@ tr.prod-drag-over {
       balanceCardEnabled: true,
       mobileOrderQrToken: "",
       pointRatePercent: 1,
-      staffTrackingEnabled: false,
       printCashierOnReceipt: true,
       soundSettings: {
         buttonClick: true,
@@ -2152,7 +2147,6 @@ tr.prod-drag-over {
       couponsEnabled: false,
       stampsEnabled: false,
       auditLogEnabled: true,
-      permissionsEnabled: false,
       mobileOrderAccepting: true,
       estimatedWaitMinutes: 0,
       orderExpiryMinutes: 0,
@@ -2162,8 +2156,7 @@ tr.prod-drag-over {
       stampRequired: 10,
       stampRewardYen: 300,
       orderNoteExamples: "例：袋は不要です\n例：ギフト用に包装してください\n例：受取時に声をかけてください",
-      productNoteExamples: "例：色は青でお願いします\n例：サイズを確認してください\n例：包装してください",
-      staffRoles: {}
+      productNoteExamples: "例：色は青でお願いします\n例：サイズを確認してください\n例：包装してください"
     };
   }
 
@@ -2413,6 +2406,10 @@ tr.prod-drag-over {
         }
       } else {
         currentUser = null;
+        if (sharedStoreSettingsUnsubscribe) {
+          sharedStoreSettingsUnsubscribe();
+          sharedStoreSettingsUnsubscribe = null;
+        }
         activeMember = null;
         memberDirectory = [];
         managedMember = null;
@@ -2452,11 +2449,52 @@ tr.prod-drag-over {
   // =========================================================================
   // 5. 店舗データ読み書き・表示反映
   // =========================================================================
+  function startSharedStoreSettingsListener() {
+    if (!currentUser || !storeId || isCallDisplayMode) return;
+    if (sharedStoreSettingsUnsubscribe) sharedStoreSettingsUnsubscribe();
+    sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data() || {};
+      const nextOrderBoardEnabled = Boolean(data.orderBoardEnabled);
+      const orderBoardChanged = nextOrderBoardEnabled !== Boolean(storeData.orderBoardEnabled);
+      storeData.orderBoardEnabled = nextOrderBoardEnabled;
+      if (Array.isArray(data.staffMembers)) {
+        storeData.staffMembers = data.staffMembers;
+        if (deviceCurrentCashier && !storeData.staffMembers.includes(deviceCurrentCashier)) {
+          setDeviceCurrentCashier("");
+        }
+        renderStaffTabUI();
+      }
+      if (orderBoardChanged) {
+        if (!nextOrderBoardEnabled) {
+          byId("order-board-screen")?.classList.add("hidden");
+          document.body.style.overflow = "";
+        }
+        startOrderBoardListener();
+      }
+      syncPosActionStatesForMode();
+      syncFeatureUi();
+      applyAdminMenuVisibility();
+    }, (err) => console.error("[shared store settings]", err));
+  }
+
   async function loadStoreData() {
     const docRef = doc(db, "stores", storeId);
     const snap = await getDoc(docRef);
     if (snap.exists()) {
       storeData = { ...createDefaultStoreData(), ...snap.data() };
+      if (["currentCashier", "staffTrackingEnabled", "permissionsEnabled", "staffRoles"]
+          .some(field => Object.prototype.hasOwnProperty.call(snap.data(), field))) {
+        await updateDoc(docRef, {
+          currentCashier: deleteField(),
+          staffTrackingEnabled: deleteField(),
+          permissionsEnabled: deleteField(),
+          staffRoles: deleteField()
+        }).catch(e => console.error("[staff settings migration]", e));
+      }
+      delete storeData.staffTrackingEnabled;
+      delete storeData.permissionsEnabled;
+      delete storeData.staffRoles;
       storeData.auditLogEnabled = true;
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
@@ -2509,7 +2547,8 @@ tr.prod-drag-over {
     } else {
       storeData = createDefaultStoreData();
       storeData.mobileOrderQrToken = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-      await setDoc(docRef, storeData);
+      const { currentCashier, ...sharedStoreData } = storeData;
+      await setDoc(docRef, sharedStoreData);
     }
     const tokenEl = document.getElementById("current-mobile-qr-token-text");
     if (tokenEl) {
@@ -2546,6 +2585,7 @@ tr.prod-drag-over {
     updateHeaderAndUI();
     syncFeatureUi();
     startOrderBoardListener();
+    startSharedStoreSettingsListener();
     await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
     if (storeData.mobileMemberPaymentEnabled) {
       await loadMemberDirectory().catch(e => console.error("[member lookup sync]", e));
@@ -2554,7 +2594,15 @@ tr.prod-drag-over {
 
   async function saveStoreData() {
     const docRef = doc(db, "stores", storeId);
-    await setDoc(docRef, storeData, { merge: true });
+    const {
+      currentCashier,
+      orderBoardEnabled,
+      staffTrackingEnabled,
+      permissionsEnabled,
+      staffRoles,
+      ...sharedStoreData
+    } = storeData;
+    await setDoc(docRef, sharedStoreData, { merge: true });
     await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
     updateHeaderAndUI();
     syncFeatureUi();
@@ -2581,18 +2629,13 @@ tr.prod-drag-over {
   function updateCashierBadge() {
     const badge = document.getElementById("current-cashier-badge");
     if (!badge) return;
-    if (!storeData.staffTrackingEnabled) {
-      badge.classList.add("hidden");
-      return;
-    }
     badge.classList.remove("hidden");
-    const name = String(storeData.currentCashier || "").trim() || "未設定";
+    const name = String(deviceCurrentCashier || storeData.currentCashier || "").trim() || "未設定";
     badge.textContent = `担当: ${name}`;
   }
 
   function getActiveCashierName() {
-    if (!storeData.staffTrackingEnabled) return "記録OFF";
-    return String(storeData.currentCashier || "").trim() || "未設定";
+    return String(deviceCurrentCashier || storeData.currentCashier || "").trim() || "未設定";
   }
 
   function syncPosActionStatesForMode() {
@@ -4200,7 +4243,7 @@ tr.prod-drag-over {
       ? sale.taxBreakdown.map(t => `<div class="receipt-row"><span>(内消費税 ${t.rate}%)</span><span>¥${Number(t.taxAmount || 0).toLocaleString()}</span></div>`).join("")
       : `<div class="receipt-row"><span>(内消費税)</span><span>¥${Number(sale.tax || 0).toLocaleString()}</span></div>`;
 
-    const shouldPrintCashier = storeData.printCashierOnReceipt !== false && sale.cashier && sale.cashier !== "記録OFF";
+    const shouldPrintCashier = storeData.printCashierOnReceipt !== false && sale.cashier && sale.cashier !== "記録OFF" && sale.cashier !== "未設定";
     const cashierHtml = shouldPrintCashier
       ? `<div>担当: ${escapeHtml(sale.cashier)}</div>`
       : "";
@@ -4291,7 +4334,7 @@ tr.prod-drag-over {
       ? `<div class="receipt-row"><span>金額調整</span><span>${adjustmentSigned > 0 ? "+" : "-"}¥${Math.abs(adjustmentSigned).toLocaleString()}</span></div>`
       : "";
 
-    const cashierHtml = sale.cashier && sale.cashier !== "記録OFF"
+    const cashierHtml = sale.cashier && sale.cashier !== "記録OFF" && sale.cashier !== "未設定"
       ? `<div>担当: ${escapeHtml(sale.cashier)}</div>`
       : "";
 
@@ -4661,6 +4704,8 @@ tr.prod-drag-over {
             pointsUsed: Number(order.pointsUsed || 0),
             earnedPoints: Number(order.earnedPoints || 0),
             cashier: "",
+            orderIds: [order.id],
+            isOrderOnlySale: true,
             refunded: order.status === "cancelled",
             createdAt: order.memberPaymentAppliedAt || order.createdAt || log.createdAt
           };
@@ -4669,9 +4714,20 @@ tr.prod-drag-over {
       if (!sale) {
         return alert("対応する販売履歴が見つかりませんでした。モバイル注文の場合は、受け取り完了またはPOS会計後に販売履歴へ記録されます。");
       }
-      loadedSales = [sale, ...loadedSales.filter(s => s.id !== sale.id)];
-      filteredSales = [...loadedSales];
-      window.openSaleDetailModal(0);
+      const sortedSales = [...sales].sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+      loadedSales = sortedSales.some(s => s.id === sale.id)
+        ? sortedSales
+        : [sale, ...sortedSales];
+      filteredSales = [sale];
+      if (byId("sales-filter-start")) byId("sales-filter-start").value = "";
+      if (byId("sales-filter-end")) byId("sales-filter-end").value = "";
+      if (byId("sales-filter-txid")) byId("sales-filter-txid").value = sale.transactionId || "";
+      document.getElementById("admin-modal")?.classList.remove("hidden");
+      const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
+      window.switchAdminTab("tab-sales", salesBtn);
+      renderSalesTable(filteredSales);
+      closeModal("sale-detail-modal");
     } catch (e) {
       console.error("[openMemberLogSaleHistory]", e);
       alert("販売履歴を読み込めませんでした。通信状況を確認してください。");
@@ -5465,7 +5521,6 @@ tr.prod-drag-over {
   };
   window.openAdminModal = async () => {
     if (isSelfCheckout) return;
-    if (!requirePermission("cashier", "メニュー")) return;
     renderAdminProducts();
     ensureProductOptionEditor();
     renderAdminInventory();
@@ -5476,8 +5531,7 @@ tr.prod-drag-over {
     loadStoreSettingsToForm();
     renderFeatureSettings();
     renderCouponAdmin();
-    renderPermissionAdmin();
-    applyAdminPermissionUi();
+    applyAdminMenuVisibility();
     syncPosActionStatesForMode();
     collapseAdminTabGroups();
     document.getElementById("admin-modal").classList.remove("hidden");
@@ -6133,13 +6187,20 @@ tr.prod-drag-over {
     }
 
     if (data.storeSettings && typeof data.storeSettings === "object") {
-      const keepKeys = ["products", "categories", "sales"];
+      const keepKeys = [
+        "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
+        "staffTrackingEnabled", "permissionsEnabled", "staffRoles"
+      ];
       const merged = { ...storeData };
       for (const [k, v] of Object.entries(data.storeSettings)) {
         if (!keepKeys.includes(k) && v !== undefined) {
           merged[k] = v;
         }
       }
+      merged.currentCashier = deviceCurrentCashier;
+      delete merged.staffTrackingEnabled;
+      delete merged.permissionsEnabled;
+      delete merged.staffRoles;
       storeData = merged;
     }
 
@@ -6156,7 +6217,9 @@ tr.prod-drag-over {
     if (!confirm("店舗設定・商品・販売履歴をすべて初期化しますか？この操作は元に戻せません。")) return;
     await deleteAllSalesDocuments();
     storeData = createDefaultStoreData();
-    await setDoc(doc(db, "stores", storeId), storeData);
+    setDeviceCurrentCashier("");
+    const { currentCashier, ...sharedStoreData } = storeData;
+    await setDoc(doc(db, "stores", storeId), sharedStoreData);
     clearCart();
     updateHeaderAndUI();
     loadStoreSettingsToForm();
@@ -6172,9 +6235,6 @@ tr.prod-drag-over {
   // 担当者タブ操作（モーダルを開かず管理画面内で完結）
   let editingStaffName = "";
 
-  function staffRoleLabel(role) {
-    return { admin: "管理者", cashier: "レジ担当", viewer: "閲覧のみ" }[role] || "レジ担当";
-  }
   function showStaffView(view) {
     byId("staff-list-view")?.classList.toggle("hidden", view !== "list");
     byId("staff-register-view")?.classList.toggle("hidden", view !== "register");
@@ -6187,8 +6247,6 @@ tr.prod-drag-over {
   };
   window.showStaffRegister = () => {
     if (byId("staff-register-name")) byId("staff-register-name").value = "";
-    if (byId("staff-register-role")) byId("staff-register-role").value = "cashier";
-    if (byId("staff-register-pin")) byId("staff-register-pin").value = "";
     showStaffView("register");
     byId("staff-register-name")?.focus();
   };
@@ -6200,38 +6258,24 @@ tr.prod-drag-over {
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
     const rows = members.map((name, idx) => ({ name, idx }))
       .filter(({ name }) => !keyword || String(name).toLowerCase().includes(keyword));
-    list.innerHTML = rows.length ? rows.map(({ name, idx }) => {
-      const role = storeData.staffRoles?.[name]?.role || "cashier";
-      const hasPin = Boolean(storeData.staffRoles?.[name]?.pinHash);
-      return `<tr>
+    list.innerHTML = rows.length ? rows.map(({ name, idx }) => `
+      <tr>
         <td><strong>${escapeHtml(name)}</strong></td>
-        <td>${storeData.currentCashier === name ? "現在の担当" : "-"}</td>
-        <td class="staff-permission-column ${storeData.permissionsEnabled ? "" : "hidden"}">${escapeHtml(staffRoleLabel(role))}</td>
-        <td class="staff-permission-column ${storeData.permissionsEnabled ? "" : "hidden"}">${hasPin ? "設定済み" : "未設定"}</td>
+        <td>${deviceCurrentCashier === name ? "この端末の担当" : "-"}</td>
         <td><div style="display:flex; gap:6px; flex-wrap:wrap;">
           <button type="button" style="padding:4px 10px; font-size:12px;" onclick="editStaffMember(${idx})">編集</button>
           <button type="button" style="padding:4px 10px; font-size:12px;" onclick="printStaffQrByIndex(${idx})">QR印刷</button>
           <button type="button" class="danger" style="padding:4px 10px; font-size:12px;" onclick="deleteStaffMember(${idx})">削除</button>
         </div></td>
-      </tr>`;
-    }).join("") : `<tr><td colspan="5">担当者はいません。「+ 新規追加」から登録してください。</td></tr>`;
+      </tr>`).join("")
+      : `<tr><td colspan="3">担当者はいません。「+ 新規追加」から登録してください。</td></tr>`;
   }
   window.renderStaffList = renderStaffList;
 
   function renderStaffTabUI() {
-    const trackingEnabled = Boolean(storeData.staffTrackingEnabled);
-    const permissionsEnabled = Boolean(storeData.permissionsEnabled);
-    if (byId("staff-tracking-enabled")) byId("staff-tracking-enabled").checked = trackingEnabled;
-    if (byId("print-cashier-on-receipt")) byId("print-cashier-on-receipt").checked = storeData.printCashierOnReceipt !== false;
-    if (byId("feature-permissions-enabled")) byId("feature-permissions-enabled").checked = permissionsEnabled;
-    byId("staff-print-cashier-row")?.classList.toggle("hidden", !trackingEnabled);
-    byId("staff-management-controls")?.classList.toggle("hidden", !trackingEnabled);
-    byId("staff-permissions-help")?.classList.toggle("hidden", !permissionsEnabled);
-    document.querySelectorAll(".staff-permission-fields, .staff-permission-column").forEach(el => {
-      el.classList.toggle("hidden", !permissionsEnabled);
-    });
-    if (!trackingEnabled) showStaffView("list");
-
+    if (byId("print-cashier-on-receipt")) {
+      byId("print-cashier-on-receipt").checked = storeData.printCashierOnReceipt !== false;
+    }
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
     const sel = byId("current-cashier-select");
     if (sel) {
@@ -6240,35 +6284,17 @@ tr.prod-drag-over {
         const opt = document.createElement("option");
         opt.value = name;
         opt.textContent = name;
-        if (storeData.currentCashier === name) opt.selected = true;
+        if (deviceCurrentCashier === name) opt.selected = true;
         sel.appendChild(opt);
       });
     }
     renderStaffList();
+    updateCashierBadge();
   }
 
-  window.toggleStaffTrackingEnabled = async () => {
-    storeData.staffTrackingEnabled = Boolean(byId("staff-tracking-enabled")?.checked);
-    await saveStoreData();
-    renderStaffTabUI();
-    await renderAdminSales();
-  };
   window.togglePrintCashierOnReceipt = async () => {
     storeData.printCashierOnReceipt = Boolean(byId("print-cashier-on-receipt")?.checked);
     await saveStoreData();
-  };
-  window.toggleStaffPermissionsEnabled = async () => {
-    const wasEnabled = Boolean(storeData.permissionsEnabled);
-    const nextEnabled = Boolean(byId("feature-permissions-enabled")?.checked);
-    if (wasEnabled && !nextEnabled && !requirePermission("admin", "権限設定の変更")) {
-      renderStaffTabUI();
-      return;
-    }
-    storeData.permissionsEnabled = nextEnabled;
-    await saveStoreData();
-    renderStaffTabUI();
-    applyAdminPermissionUi();
-    writeAuditLog("permission_settings", `権限:${storeData.permissionsEnabled}`);
   };
 
   function buildStaffQrPayload(staffId) {
@@ -6307,16 +6333,8 @@ tr.prod-drag-over {
     if (!Array.isArray(storeData.staffMembers)) storeData.staffMembers = [];
     if (storeData.staffMembers.includes(name)) return alert("同じ名前の担当者がすでに登録されています");
     storeData.staffMembers.push(name);
-    if (storeData.permissionsEnabled) {
-      const role = byId("staff-register-role")?.value || "cashier";
-      const pin = String(byId("staff-register-pin")?.value || "");
-      storeData.staffRoles = {
-        ...(storeData.staffRoles || {}),
-        [name]: { role, ...(pin ? { pinHash: await hashText(pin) } : {}) }
-      };
-    }
-    if (!storeData.currentCashier) storeData.currentCashier = name;
     await saveStoreData();
+    if (!deviceCurrentCashier) setDeviceCurrentCashier(name);
     writeAuditLog("staff_add", name);
     window.showStaffList();
   };
@@ -6328,9 +6346,6 @@ tr.prod-drag-over {
     editingStaffName = name;
     byId("staff-edit-title").textContent = name;
     byId("staff-edit-name").value = name;
-    byId("staff-edit-role").value = storeData.staffRoles?.[name]?.role || "cashier";
-    byId("staff-edit-pin").value = "";
-    byId("staff-edit-clear-pin").checked = false;
     renderStaffTabUI();
     showStaffView("edit");
     byId("staff-edit-name")?.focus();
@@ -6346,23 +6361,9 @@ tr.prod-drag-over {
     if (newName !== oldName && members.includes(newName)) return alert("同じ名前の担当者がすでに登録されています");
     members[idx] = newName;
     storeData.staffMembers = members;
-    if (storeData.currentCashier === oldName) storeData.currentCashier = newName;
-
-    const roles = { ...(storeData.staffRoles || {}) };
-    const roleData = { ...(roles[oldName] || {}) };
-    delete roles[oldName];
-    if (storeData.permissionsEnabled) {
-      roleData.role = byId("staff-edit-role")?.value || "cashier";
-      const pin = String(byId("staff-edit-pin")?.value || "");
-      if (byId("staff-edit-clear-pin")?.checked) delete roleData.pinHash;
-      if (pin) roleData.pinHash = await hashText(pin);
-    }
-    if (Object.keys(roleData).length) roles[newName] = roleData;
-    storeData.staffRoles = roles;
-
     await saveStoreData();
+    if (deviceCurrentCashier === oldName) setDeviceCurrentCashier(newName);
     writeAuditLog("staff_edit", oldName === newName ? newName : `${oldName} -> ${newName}`);
-    applyAdminPermissionUi();
     window.showStaffList();
     alert("担当者を保存しました。");
   };
@@ -6371,13 +6372,9 @@ tr.prod-drag-over {
     const removed = storeData.staffMembers?.[idx];
     if (!removed || !confirm(`担当者「${removed}」を削除しますか？`)) return;
     storeData.staffMembers.splice(idx, 1);
-    if (storeData.currentCashier === removed) storeData.currentCashier = "";
-    const roles = { ...(storeData.staffRoles || {}) };
-    delete roles[removed];
-    storeData.staffRoles = roles;
     await saveStoreData();
+    if (deviceCurrentCashier === removed) setDeviceCurrentCashier("");
     writeAuditLog("staff_delete", removed);
-    applyAdminPermissionUi();
     window.showStaffList();
   };
   window.removeStaffMember = (idx) => window.deleteStaffMember(idx);
@@ -6388,18 +6385,9 @@ tr.prod-drag-over {
 
   window.applyCurrentCashier = async () => {
     const nextCashier = document.getElementById("current-cashier-select").value;
-    if (storeData.permissionsEnabled && nextCashier) {
-      const role = storeData.staffRoles?.[nextCashier] || {};
-      if (role.pinHash) {
-        const pin = prompt(`${nextCashier} のPINを入力してください`);
-        if (!pin || await hashText(pin) !== role.pinHash) return alert("PINが違います");
-      }
-    }
-    storeData.currentCashier = nextCashier;
-    await saveStoreData();
+    setDeviceCurrentCashier(nextCashier);
     renderStaffTabUI();
-    applyAdminPermissionUi();
-    alert(`現在のレジ打ち担当者を「${storeData.currentCashier || "未設定"}」に設定しました。`);
+    alert(`この端末の担当者を「${deviceCurrentCashier || "未設定"}」に設定しました。`);
   };
 
   function renderAdminDiscounts() {
@@ -6724,10 +6712,12 @@ tr.prod-drag-over {
       const dateStr = new Date(s.createdAt).toLocaleString("ja-JP", {
         year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit"
       });
-      const cashierDisplay = storeData.staffTrackingEnabled
-        ? escapeHtml(s.cashier || "未設定")
-        : "-";
+      const cashierDisplay = escapeHtml(
+        s.cashier && s.cashier !== "記録OFF" ? s.cashier : "未設定");
 
+      const refundButtonHtml = s.isOrderOnlySale && s.orderIds?.[0]
+        ? `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="cancelOrderById('${escapeJsSingle(s.orderIds[0])}')">払戻</button>`
+        : `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="refundSale(${originalIdx})">払戻</button>`;
       const actionButtonsHtml = s.refunded
         ? `
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
@@ -6737,7 +6727,7 @@ tr.prod-drag-over {
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'receipt')">レシート</button>
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'invoice')">領収書</button>
-          <button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="refundSale(${originalIdx})">払戻</button>
+          ${refundButtonHtml}
         `;
 
       const cashlessBreakdownText = formatCashlessBreakdownText(s);
@@ -6781,9 +6771,8 @@ tr.prod-drag-over {
       ? sale.taxBreakdown.map(t => `<div>税率 ${t.rate}%: 対象 ¥${Math.round(Number(t.taxableAmount || 0)).toLocaleString()} / 内税 ¥${Math.round(Number(t.taxAmount || 0)).toLocaleString()}</div>`).join("")
       : `<div>内消費税: ¥${Math.round(Number(sale.tax || 0)).toLocaleString()}</div>`;
 
-    const cashierLine = storeData.staffTrackingEnabled
-      ? `<div><strong>レジ打ち担当者:</strong> ${escapeHtml(sale.cashier || "未設定")}</div>`
-      : `<div><strong>レジ打ち担当者:</strong> 記録OFF</div>`;
+    const cashierLine = `<div><strong>レジ打ち担当者:</strong> ${escapeHtml(
+      sale.cashier && sale.cashier !== "記録OFF" ? sale.cashier : "未設定")}</div>`;
 
     const txIdLine = sale.transactionId
       ? `<div><strong>処理ID:</strong> ${escapeHtml(sale.transactionId)}</div>`
@@ -7029,7 +7018,7 @@ tr.prod-drag-over {
         "性別": memberInfo.gender,
         "年齢": memberInfo.age !== null ? memberInfo.age : "",
         "年齢層": memberInfo.ageGroup,
-        "担当者": storeData.staffTrackingEnabled ? (s.cashier || "未設定") : "記録OFF",
+        "担当者": s.cashier && s.cashier !== "記録OFF" ? s.cashier : "未設定",
         "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
         "小計": Math.round(Number(s.subtotal || 0)),
         "割引額": Math.round(Number(s.totalDiscount || 0)),
@@ -7320,7 +7309,6 @@ tr.prod-drag-over {
   }
 
   window.refundSale = async (idx) => {
-    if (!requirePermission("admin", "販売履歴の払い戻し")) return;
     const sale = loadedSales[idx];
     if (!sale) return;
     const memberNote = sale.memberCode
@@ -7342,7 +7330,9 @@ tr.prod-drag-over {
       refunded: true,
       memberRefundSummary,
       transactionId: claimedSale.transactionId || refundTransactionId,
-      cashier: storeData.staffTrackingEnabled ? (claimedSale.cashier || getActiveCashierName()) : "記録OFF",
+      cashier: claimedSale.cashier && claimedSale.cashier !== "記録OFF"
+        ? claimedSale.cashier
+        : getActiveCashierName(),
       createdAt: new Date().toISOString()
     };
     await renderAdminSales();
@@ -7383,7 +7373,6 @@ tr.prod-drag-over {
     if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
   }
   window.saveMemberCardSettings = async () => {
-    if (!requirePermission("admin", "会員カード設定の変更")) return;
     const rateVal = Number(byId("set-point-rate")?.value);
     storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? Math.min(100, rateVal) : 1;
     storeData.pointCardEnabled = Boolean(byId("set-point-card-enabled")?.checked);
@@ -7398,7 +7387,6 @@ tr.prod-drag-over {
   };
 
   window.saveStoreSettings = async () => {
-    if (!requirePermission("admin", "店舗設定の変更")) return;
     storeData.name = document.getElementById("set-store-name").value.trim();
     storeData.address = document.getElementById("set-store-address").value.trim();
     storeData.phone = document.getElementById("set-store-phone").value.trim();
@@ -7620,7 +7608,7 @@ tr.prod-drag-over {
     const staffMembers = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
     const staffTarget = code.startsWith("STAFF:") ? code.slice(6).trim() : "";
     const matchedStaff = staffTarget
-      ? (staffMembers.find(n => String(n) === staffTarget) || staffTarget)
+      ? staffMembers.find(n => String(n) === staffTarget)
       : staffMembers.find(n => String(n) === code);
 
     if (matchedStaff) {
@@ -7635,7 +7623,7 @@ tr.prod-drag-over {
         void window.closeBarcodeScannerModal();
       }
 
-      storeData.currentCashier = String(matchedStaff);
+      setDeviceCurrentCashier(String(matchedStaff));
       if (typeof isSelfCheckout !== "undefined") {
         isSelfCheckout = false;
       }
@@ -7660,7 +7648,6 @@ tr.prod-drag-over {
 
       if (typeof syncPosActionStatesForMode === "function") syncPosActionStatesForMode();
       if (typeof renderCart === "function") renderCart();
-      if (typeof saveStoreData === "function") saveStoreData();
       if (typeof saveDeviceOpsSettings === "function") saveDeviceOpsSettings();
       if (typeof renderStaffTabUI === "function") renderStaffTabUI();
       if (typeof window.openAdminModal === "function") {
@@ -7825,7 +7812,7 @@ tr.prod-drag-over {
   }
 
   async function disableManagedMemberQr() {
-    if (!managedMember || !requirePermission("admin", "会員QRの無効化")) return;
+    if (!managedMember) return;
     if (!confirm(`会員「${managedMember.name}」のQRコードを無効化しますか？\n古いカードやQR画像では支払えなくなります。`)) return;
     if (!confirmMemberDataChange("会員QRの無効化")) return;
     const memberId = managedMember.id;
@@ -7845,7 +7832,7 @@ tr.prod-drag-over {
   }
 
   async function reissueManagedMemberQr() {
-    if (!managedMember || !requirePermission("admin", "会員QRの再発行")) return;
+    if (!managedMember) return;
     if (!confirm(`会員「${managedMember.name}」のQRコードを再発行しますか？\n以前のQRコードは使えなくなります。`)) return;
     if (!confirmMemberDataChange("会員QRの再発行")) return;
     const memberId = managedMember.id;
@@ -9194,7 +9181,6 @@ tr.prod-drag-over {
 
   window.openOrderBoard = async () => {
     if (!storeData.orderBoardEnabled) return alert("注文ボードはOFFです。動作設定でONにしてください。");
-    if (!requirePermission("cashier", "注文ボードの操作")) return;
     closeModal("admin-modal");
     byId("order-board-screen").classList.remove("hidden");
     document.body.style.overflow = "hidden";
@@ -9451,7 +9437,6 @@ tr.prod-drag-over {
         ? `\n販売履歴に払い戻しとして記録し、会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻します。`
         : "";
     if (!confirm(`注文番号 ${order.orderCode} をキャンセルしますか？${paidNote}`)) return;
-    if (isPaid && !requirePermission("admin", "支払い済み注文のキャンセル")) return;
 
     if (isPaid) {
       try {
@@ -10092,7 +10077,6 @@ tr.prod-drag-over {
   }
 
   window.saveFeatureSettings = async () => {
-    if (!requirePermission("admin", "機能設定の変更")) return;
     storeData.mobileMemberPaymentEnabled = Boolean(byId("feature-mobile-member-payment")?.checked);
     storeData.orderCallDisplayEnabled = Boolean(byId("feature-call-display")?.checked);
     storeData.productOptionsEnabled = true;
@@ -10116,9 +10100,21 @@ tr.prod-drag-over {
   };
 
   window.toggleOrderBoardEnabled = async () => {
-    if (!requirePermission("admin", "注文ボード設定の変更")) return;
-    storeData.orderBoardEnabled = !storeData.orderBoardEnabled;
-    await saveStoreData();
+    const previousOrderBoardEnabled = Boolean(storeData.orderBoardEnabled);
+    const nextOrderBoardEnabled = !previousOrderBoardEnabled;
+    storeData.orderBoardEnabled = nextOrderBoardEnabled;
+    try {
+      await setDoc(doc(db, "stores", storeId), {
+        orderBoardEnabled: nextOrderBoardEnabled
+      }, { merge: true });
+      await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
+    } catch (e) {
+      storeData.orderBoardEnabled = previousOrderBoardEnabled;
+      syncPosActionStatesForMode();
+      syncFeatureUi();
+      applyAdminMenuVisibility();
+      return alert("注文ボード設定を保存できませんでした。通信状況を確認してください。");
+    }
     if (!storeData.orderBoardEnabled) {
       byId("order-board-screen")?.classList.add("hidden");
       document.body.style.overflow = "";
@@ -10126,7 +10122,7 @@ tr.prod-drag-over {
     startOrderBoardListener();
     syncPosActionStatesForMode();
     syncFeatureUi();
-    applyAdminPermissionUi();
+    applyAdminMenuVisibility();
     writeAuditLog("order_board_settings", `注文ボード:${storeData.orderBoardEnabled ? "ON" : "OFF"}`);
   };
 
@@ -10154,7 +10150,6 @@ tr.prod-drag-over {
   }
 
   window.addCoupon = async () => {
-    if (!requirePermission("admin", "クーポンの追加")) return;
     const code = (byId("coupon-code")?.value || "").trim().toUpperCase();
     if (!code) return alert("クーポンコードを入力してください");
     if ((storeData.coupons || []).some(c => String(c.code).toUpperCase() === code)) return alert("同じコードのクーポンがあります");
@@ -10175,7 +10170,6 @@ tr.prod-drag-over {
     writeAuditLog("coupon_add", code);
   };
   window.deleteCoupon = async (idx) => {
-    if (!requirePermission("admin", "クーポンの削除")) return;
     const coupon = storeData.coupons?.[idx];
     if (!coupon || !confirm(`クーポン ${coupon.code} を削除しますか？`)) return;
     storeData.coupons.splice(idx, 1);
@@ -10184,7 +10178,6 @@ tr.prod-drag-over {
     writeAuditLog("coupon_delete", coupon.code);
   };
   window.saveCouponStampSettings = async () => {
-    if (!requirePermission("admin", "クーポン・スタンプ設定の変更")) return;
     storeData.couponsEnabled = Boolean(byId("feature-coupons-enabled")?.checked);
     storeData.stampsEnabled = Boolean(byId("feature-stamps-enabled")?.checked);
     storeData.stampRequired = Math.max(1, Math.floor(Number(byId("stamp-required")?.value || 10)));
@@ -10215,40 +10208,15 @@ tr.prod-drag-over {
       : '<p class="feature-muted">在庫警告はありません</p>');
   }
 
-  function currentRole() {
-    if (!storeData.permissionsEnabled) return "admin";
-    const roles = storeData.staffRoles || {};
-    if (!Object.keys(roles).length) return "admin";
-    return roles[storeData.currentCashier]?.role || "viewer";
-  }
-  function roleRank(role) {
-    return { viewer: 1, cashier: 2, admin: 3 }[role] || 0;
-  }
-  function requirePermission(requiredRole, actionLabel) {
-    if (!storeData.permissionsEnabled) return true;
-    if (roleRank(currentRole()) >= roleRank(requiredRole)) return true;
-    alert(`${actionLabel}には${requiredRole === "admin" ? "管理者" : "レジ担当"}権限が必要です。現在の担当者: ${storeData.currentCashier || "未設定"}（${currentRole()}）`);
-    return false;
-  }
-  function applyAdminPermissionUi() {
-    const role = currentRole();
-    const allowed = {
-      admin: null,
-      cashier: ["order-board", "tab-products", "tab-inventory", "tab-discounts", "tab-members", "tab-sales", "tab-mobile-qr", "tab-payments", "tab-staff", "tab-ops-settings"],
-      viewer: ["tab-sales", "tab-report", "tab-staff"]
-    }[role];
+  function applyAdminMenuVisibility() {
     document.querySelectorAll(".admin-tab-group-buttons button").forEach(btn => {
       const key = btn.dataset.adminAction || btn.dataset.adminTab || "";
-      btn.classList.toggle("hidden", Boolean((allowed && !allowed.includes(key))
-        || (key === "order-board" && !storeData.orderBoardEnabled)));
+      btn.classList.toggle("hidden", key === "order-board" && !storeData.orderBoardEnabled);
     });
     document.querySelectorAll(".admin-tab-group").forEach(group => {
       const buttons = [...group.querySelectorAll(".admin-tab-group-buttons button")];
       group.classList.toggle("hidden", buttons.length > 0 && buttons.every(btn => btn.classList.contains("hidden")));
     });
-  }
-  function renderPermissionAdmin() {
-    renderStaffTabUI();
   }
   async function hashText(text) {
     if (window.crypto?.subtle) {
@@ -10259,9 +10227,6 @@ tr.prod-drag-over {
     for (const ch of String(text)) hash = ((hash << 5) - hash + ch.charCodeAt(0)) | 0;
     return `fallback-${hash}`;
   }
-  window.savePermissionSettings = async () => {
-    await window.toggleStaffPermissionsEnabled();
-  };
 
   function writeAuditLog(action, detail) {
     if (!currentUser || !storeId) return;
@@ -10269,7 +10234,6 @@ tr.prod-drag-over {
       action,
       detail: String(detail || ""),
       cashier: getActiveCashierName(),
-      role: currentRole(),
       deviceId,
       createdAt: new Date().toISOString()
     }).catch(e => console.error("[audit]", e));
@@ -10418,7 +10382,7 @@ tr.prod-drag-over {
   };
 
 
-  // Public mirror: never publish staffPass, staff roles, raw QR tokens or
+  // Public mirror: never publish staffPass, staff settings, raw QR tokens or
   // device settings to customer/display devices.
   async function publicStoreData() {
     const fields = [
