@@ -1353,11 +1353,12 @@ tr.prod-drag-over {
     <!-- タブ4：売上履歴・再発行・払い戻し -->
     <div id="tab-sales" class="admin-section">
       <div style="border: 1px solid var(--border); padding: 10px; margin: 10px 0; border-radius: 4px; background: var(--gray);">
-        <div style="font-weight: bold; margin-bottom: 6px;">日時・処理ID検索 & Excel出力</div>
+        <div style="font-weight: bold; margin-bottom: 6px;">日時・処理ID・会員検索 & Excel出力</div>
         <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
           <label style="font-size: 13px;">開始: <input type="datetime-local" id="sales-filter-start" style="width: auto;"></label>
           <label style="font-size: 13px;">終了: <input type="datetime-local" id="sales-filter-end" style="width: auto;"></label>
           <label style="font-size: 13px;">処理ID: <input type="text" id="sales-filter-txid" placeholder="TX-..." style="width: 190px;" oninput="applySalesFilter()"></label>
+          <label style="font-size: 13px;">会員: <input type="text" id="sales-filter-member" placeholder="会員名・会員番号" style="width: 190px;" oninput="applySalesFilter()"></label>
           <button type="button" onclick="applySalesFilter()">絞り込み</button>
           <button type="button" onclick="resetSalesFilter()">解除</button>
           <button type="button" class="primary" onclick="exportSalesToExcel()">Excel(.xlsx)出力</button>
@@ -1369,7 +1370,7 @@ tr.prod-drag-over {
       </div>
       <table>
         <thead>
-          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>決済内訳・入金</th><th>担当者</th><th>状態</th><th>操作</th></tr>
+          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>決済内訳・入金</th><th>会員</th><th>担当者</th><th>状態</th><th>操作</th></tr>
         </thead>
         <tbody id="admin-sales-list"></tbody>
       </table>
@@ -1377,7 +1378,7 @@ tr.prod-drag-over {
 
     <!-- タブ5：店舗・レシート設定 -->
     <div id="tab-store" class="admin-section">
-      <h3>レシート・領収書印字情報＆ロック設定</h3>
+      <h3>レシート・領収書印字情報</h3>
       <div style="display: grid; gap: 10px; margin-top: 10px;">
         <div><label>店舗名</label><input type="text" id="set-store-name"></div>
         <div><label>住所</label><input type="text" id="set-store-address"></div>
@@ -1400,7 +1401,6 @@ tr.prod-drag-over {
             <input type="text" id="set-revenue-stamp-office" placeholder="例: 渋谷">
           </div>
         </div>
-        <div><label>セルフレジ解除用パスワード（未入力時はセルフレジ切替不可）</label><input type="text" id="set-staff-pass" placeholder="例: 1234"></div>
         <button type="button" class="primary" style="padding: 14px;" onclick="saveStoreSettings()">設定を保存する</button>
       </div>
     </div>
@@ -1558,10 +1558,17 @@ tr.prod-drag-over {
     <div id="tab-ops-settings" class="admin-section">
       <h3>レジ動作設定</h3>
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 6px;">
-        効果音・セルフレジ・払い戻し・テストモードを端末ごとの設定です。
+        効果音・セルフレジ・払い戻し・テストモードは端末ごとの設定です。セルフレジ用パスコードと注文ボードはアカウント共通です。
       </p>
       <div id="current-device-id-text" style="font-size: 12px; color: var(--dark-gray); margin-bottom: 14px;">
         端末ID: 自動発行中
+      </div>
+      <div class="feature-panel" style="margin-bottom:20px;">
+        <label style="font-weight:bold; display:block; margin-bottom:6px;">セルフレジ解除用パスコード（未入力時はセルフレジ切替不可）</label>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input type="text" id="ops-staff-pass" placeholder="例: 1234" style="flex:1; min-width:200px;">
+          <button type="button" class="primary" onclick="saveSelfCheckoutPasscode()">パスコードを保存</button>
+        </div>
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 20px;">
         <button type="button" id="sound-click-toggle-btn" onclick="toggleIndividualSound('buttonClick')">ボタン操作音: ON</button>
@@ -1575,7 +1582,7 @@ tr.prod-drag-over {
         <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
       </div>
       <div style="border-top: 1px solid #ccc; padding-top: 12px; font-size: 13px; color: var(--dark-gray); line-height: 1.6;">
-        <div><strong>※セルフレジボタンについて:</strong> 「店舗・レシート設定」でセルフレジ解除用パスワードを設定してください。</div>
+        <div><strong>※セルフレジボタンについて:</strong> 上の欄でセルフレジ解除用パスコードを設定してください。</div>
         <div>※らぴレジに関するお問い合わせはこちらから→<a href="https://docs.google.com/forms/d/e/1FAIpQLSfvlhXZz0kiJ03ii4lFBBtK8QY3Q54M1ykejPiV0uDl8fR2SA/viewform">お問い合わせ（外部サイトへ遷移します）</a></div>
       </div>
     </div>
@@ -2479,6 +2486,12 @@ tr.prod-drag-over {
     sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data() || {};
+      if (typeof data.staffPass === "string" && data.staffPass !== storeData.staffPass) {
+        storeData.staffPass = data.staffPass;
+        const passInput = byId("ops-staff-pass");
+        if (passInput && document.activeElement !== passInput) passInput.value = data.staffPass;
+        updateSelfCheckoutButtonState();
+      }
       const nextOrderBoardEnabled = Boolean(data.orderBoardEnabled);
       const orderBoardChanged = nextOrderBoardEnabled !== Boolean(storeData.orderBoardEnabled);
       storeData.orderBoardEnabled = nextOrderBoardEnabled;
@@ -2622,6 +2635,7 @@ tr.prod-drag-over {
     const {
       currentCashier,
       orderBoardEnabled,
+      staffPass,
       permissionsEnabled,
       staffRoles,
       ...sharedStoreData
@@ -2646,7 +2660,7 @@ tr.prod-drag-over {
     const adminBtn = document.getElementById("admin-self-checkout-btn");
     if (adminBtn) {
       adminBtn.disabled = !hasPass;
-      adminBtn.title = hasPass ? "" : "店舗設定でセルフレジ解除用パスワードを入力してください";
+      adminBtn.title = hasPass ? "" : "動作設定でセルフレジ解除用パスコードを入力してください";
     }
   }
 
@@ -3455,7 +3469,7 @@ tr.prod-drag-over {
   // =========================================================================
   window.enableSelfCheckout = async () => {
     if (!String(storeData.staffPass || "").trim()) {
-      return alert("セルフレジ解除用パスワードが設定されていません。店舗設定からパスワードを入力してください。");
+      return alert("セルフレジ解除用パスコードが設定されていません。動作設定からパスコードを入力してください。");
     }
     isSelfCheckout = true;
     storeData.isSelfCheckout = true;
@@ -3479,7 +3493,7 @@ tr.prod-drag-over {
 
   window.enableSelfCheckoutFromAdmin = () => {
     if (!String(storeData.staffPass || "").trim()) {
-      return alert("セルフレジ解除用パスワードが設定されていません。店舗設定からパスワードを入力してください。");
+      return alert("セルフレジ解除用パスコードが設定されていません。動作設定からパスコードを入力してください。");
     }
     closeModal("admin-modal");
     window.enableSelfCheckout();
@@ -4714,7 +4728,7 @@ tr.prod-drag-over {
           if (Number(order.amountDue || 0) > 0) payments.push({ method: "現地払い予定", amount: Number(order.amountDue) });
           sale = {
             id: `order-${order.id}`,
-            transactionId: order.saleTransactionId || `注文 ${order.orderCode || ""}（売上未計上）`,
+            transactionId: order.saleTransactionId || `予約 ${order.orderCode || ""}`.trim(),
             items: order.items || [],
             subtotal: Number(order.subtotal || 0),
             totalDiscount: Number(order.couponDiscount || 0),
@@ -4735,6 +4749,9 @@ tr.prod-drag-over {
             cashier: "",
             orderIds: [order.id],
             isOrderOnlySale: true,
+            isReservationSale: ["pending", "preparing", "ready"].includes(order.status)
+              && ["paid", "partial"].includes(order.paymentStatus)
+              && !order.saleTransactionId,
             refunded: order.status === "cancelled",
             createdAt: order.memberPaymentAppliedAt || order.createdAt || log.createdAt
           };
@@ -4752,6 +4769,7 @@ tr.prod-drag-over {
       if (byId("sales-filter-start")) byId("sales-filter-start").value = "";
       if (byId("sales-filter-end")) byId("sales-filter-end").value = "";
       if (byId("sales-filter-txid")) byId("sales-filter-txid").value = sale.transactionId || "";
+      if (byId("sales-filter-member")) byId("sales-filter-member").value = "";
       document.getElementById("admin-modal")?.classList.remove("hidden");
       const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
       window.switchAdminTab("tab-sales", salesBtn);
@@ -6218,7 +6236,7 @@ tr.prod-drag-over {
     if (data.storeSettings && typeof data.storeSettings === "object") {
       const keepKeys = [
         "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
-        "permissionsEnabled", "staffRoles"
+        "staffPass", "permissionsEnabled", "staffRoles"
       ];
       const merged = { ...storeData };
       for (const [k, v] of Object.entries(data.storeSettings)) {
@@ -6876,26 +6894,119 @@ tr.prod-drag-over {
     renderAdminPayments();
   };
 
+  function reservationSaleFromOrder(order) {
+    const payments = [];
+    if (Number(order.balanceUsed || 0) > 0) {
+      payments.push({ method: "カード残高利用", amount: Number(order.balanceUsed) });
+    }
+    if (Number(order.pointsUsed || 0) > 0) {
+      payments.push({ method: "ポイント利用", amount: Number(order.pointsUsed) });
+    }
+    if (Number(order.amountDue || 0) > 0) {
+      payments.push({ method: "現地払い予定", amount: Number(order.amountDue) });
+    }
+    const member = memberDirectory.find(m =>
+      (order.memberId && m.id === order.memberId)
+      || (order.memberCode && m.memberCode === order.memberCode));
+    const tax = (order.items || []).reduce((sum, item) => {
+      const amount = Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0));
+      return sum + calcIncludedTaxInt(amount, taxRateTenths(item.taxRate));
+    }, 0);
+    return {
+      id: `order-${order.id}`,
+      transactionId: order.saleTransactionId || `予約 ${order.orderCode || ""}`.trim(),
+      items: order.items || [],
+      subtotal: Number(order.subtotal || 0),
+      totalDiscount: Number(order.autoDiscountAmount || 0) + Number(order.couponDiscount || 0),
+      autoDiscountAmount: Number(order.autoDiscountAmount || 0),
+      grandTotal: Number(order.totalAmount || 0),
+      tax,
+      taxBreakdown: [],
+      paymentMethod: order.paymentStatus === "partial"
+        ? orderPaymentLabel(order)
+        : "事前支払い（予約）",
+      payments,
+      deposit: Number(order.paidAmount || 0),
+      change: 0,
+      memberId: order.memberId || "",
+      memberCode: order.memberCode || "",
+      memberName: order.memberName || member?.name || "",
+      orderIds: [order.id],
+      orderCodes: order.orderCode ? [order.orderCode] : [],
+      couponCode: order.couponCode || "",
+      couponDiscount: Number(order.couponDiscount || 0),
+      balanceUsed: Number(order.balanceUsed || 0),
+      pointsUsed: Number(order.pointsUsed || 0),
+      earnedPoints: Number(order.earnedPoints || 0),
+      cashier: "",
+      refunded: false,
+      isOrderOnlySale: true,
+      isReservationSale: true,
+      createdAt: order.memberPaymentReservedAt
+        || order.memberPaymentAppliedAt
+        || order.createdAt
+        || new Date().toISOString()
+    };
+  }
+
   async function renderAdminSales() {
-    const q = query(collection(db, "stores", storeId, "sales"), orderBy("createdAt", "desc"));
-    const snap = await getDocs(q);
-    loadedSales = [];
-
-    snap.forEach((d) => {
-      loadedSales.push({ id: d.id, ...d.data() });
-    });
-
+    const [salesSnap, ordersSnap] = await Promise.all([
+      getDocs(query(collection(db, "stores", storeId, "sales"), orderBy("createdAt", "desc"))),
+      getDocs(collection(db, "stores", storeId, "orders")).catch(e => {
+        console.error("[renderAdminSales orders]", e);
+        return { docs: [] };
+      })
+    ]);
+    const confirmedSales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const confirmedOrderIds = new Set(
+      confirmedSales.flatMap(s => Array.isArray(s.orderIds) ? s.orderIds : []));
+    const reservationSales = ordersSnap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(order =>
+        ["pending", "preparing", "ready"].includes(order.status)
+        && ["paid", "partial"].includes(order.paymentStatus)
+        && Number(order.totalAmount || 0) > 0
+        && !order.saleTransactionId
+        && !confirmedOrderIds.has(order.id))
+      .map(reservationSaleFromOrder);
+    loadedSales = [...confirmedSales, ...reservationSales]
+      .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     filteredSales = [...loadedSales];
     renderSalesTable(filteredSales);
   }
+
+  window.openSaleMember = async (idx) => {
+    const sale = loadedSales[idx];
+    if (!sale || (!sale.memberId && !sale.memberCode)) return;
+    closeModal("sale-detail-modal");
+    document.getElementById("admin-modal")?.classList.remove("hidden");
+    const membersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-members"]');
+    window.switchAdminTab("tab-members", membersBtn);
+    try {
+      await loadMemberDirectory();
+    } catch (e) {
+      console.error("[openSaleMember]", e);
+      return alert("会員情報を読み込めませんでした。通信状況を確認してください。");
+    }
+    const member = memberDirectory.find(m =>
+      (sale.memberId && m.id === sale.memberId)
+      || (sale.memberCode && m.memberCode === sale.memberCode));
+    if (!member) return alert("対応する会員情報が見つかりませんでした。");
+    await openManagedMember(member.id);
+  };
 
   function renderSalesTable(rows) {
     const tbody = document.getElementById("admin-sales-list");
     tbody.innerHTML = "";
     let validTotal = 0;
+    let reservationTotal = 0;
 
     rows.forEach((s) => {
-      if (!s.refunded) validTotal += Math.round(Number(s.grandTotal || 0));
+      if (s.isReservationSale) {
+        reservationTotal += Math.round(Number(s.grandTotal || 0));
+      } else if (!s.refunded) {
+        validTotal += Math.round(Number(s.grandTotal || 0));
+      }
       const originalIdx = loadedSales.findIndex(item => item.id === s.id);
       const tr = document.createElement("tr");
       const dateStr = new Date(s.createdAt).toLocaleString("ja-JP", {
@@ -6904,6 +7015,12 @@ tr.prod-drag-over {
       const cashierDisplay = storeData.staffTrackingEnabled
         ? escapeHtml(s.cashier || "未設定")
         : "-";
+      const memberLabel = [s.memberName, s.memberCode].filter(Boolean).join(" / ");
+      const memberDisplay = memberLabel
+        ? `<button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleMember(${originalIdx})">${escapeHtml(memberLabel)}</button>`
+        : "-";
+      const statusLabel = s.refunded ? "払戻" : s.isReservationSale ? "予約" : "完了";
+      const statusColor = s.refunded ? "var(--red)" : s.isReservationSale ? "#b45309" : "inherit";
 
       const refundButtonHtml = s.isOrderOnlySale && s.orderIds?.[0]
         ? `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="cancelOrderById('${escapeJsSingle(s.orderIds[0])}')">払戻</button>`
@@ -6913,15 +7030,22 @@ tr.prod-drag-over {
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintRefundSlipFromHistory(${originalIdx})">払い戻し伝票</button>
         `
-        : `
-          <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
-          <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'receipt')">レシート</button>
-          <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'invoice')">領収書</button>
-          ${refundButtonHtml}
-        `;
+        : s.isReservationSale
+          ? `
+            <button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="cancelOrderById('${escapeJsSingle(s.orderIds?.[0] || "")}')">キャンセル</button>
+            <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
+          `
+          : `
+            <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
+            <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'receipt')">レシート</button>
+            <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintSale(${originalIdx}, 'invoice')">領収書</button>
+            ${refundButtonHtml}
+          `;
 
       const cashlessBreakdownText = formatCashlessBreakdownText(s);
-      const settlementStatusText = formatCashlessSettlementStatus(s);
+      const settlementStatusText = s.isReservationSale
+        ? "未確定"
+        : formatCashlessSettlementStatus(s);
       tr.innerHTML = `
         <td>${dateStr}</td>
         <td>¥${Math.round(Number(s.grandTotal || 0)).toLocaleString()}</td>
@@ -6930,14 +7054,16 @@ tr.prod-drag-over {
           <div>${escapeHtml(cashlessBreakdownText)}</div>
           <div style="font-size: 12px;">状態: ${escapeHtml(settlementStatusText)}</div>
         </td>
+        <td>${memberDisplay}</td>
         <td>${cashierDisplay}</td>
-        <td style="color:${s.refunded ? 'var(--red)' : 'inherit'}; font-weight:bold;">${s.refunded ? "払戻" : "完了"}</td>
+        <td style="color:${statusColor}; font-weight:bold;">${statusLabel}</td>
         <td>${actionButtonsHtml}</td>
       `;
       tbody.appendChild(tr);
     });
 
-    document.getElementById("sales-summary").textContent = `表示期間 有効売上合計: ¥${validTotal.toLocaleString()}`;
+    document.getElementById("sales-summary").textContent =
+      `表示期間 完了売上合計: ¥${validTotal.toLocaleString()} / 予約合計: ¥${reservationTotal.toLocaleString()}`;
   }
 
   window.openSaleDetailModal = (idx) => {
@@ -6974,7 +7100,7 @@ tr.prod-drag-over {
       ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${Math.round(Number(p.amount || 0)).toLocaleString()}</li>`).join("")
       : "<li>該当なし</li>";
     const settlementStatus = formatCashlessSettlementStatus(sale);
-    const canToggleSettlement = !sale.refunded && cashlessList.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
+    const canToggleSettlement = !sale.refunded && !sale.isReservationSale && cashlessList.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
     const settlementBtnHtml = canToggleSettlement
       ? `<button type="button" style="margin-left: 8px; padding: 2px 8px; font-size: 12px;" onclick="toggleCashlessSettlement(${idx}); openSaleDetailModal(${idx});">入金状態切替</button>`
       : "";
@@ -6987,8 +7113,8 @@ tr.prod-drag-over {
         <div><strong>支払方法:</strong> ${escapeHtml(sale.paymentMethod)}</div>
         <div><strong>キャッシュレス内訳:</strong><ul style="margin: 4px 0 6px 18px;">${cashlessDetailHtml}</ul></div>
         <div><strong>入金確認ステータス:</strong> ${escapeHtml(settlementStatus)}${settlementBtnHtml}</div>
-        <div><strong>状態:</strong> ${sale.refunded ? "払戻/取消" : "完了"}</div>
-        ${sale.memberCode ? `<div><strong>会員:</strong> ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)}) / 残高利用 ¥${Number(sale.balanceUsed || 0).toLocaleString()} / ポイント利用 ${Number(sale.pointsUsed || 0).toLocaleString()} pt / 付与 ${Number(sale.earnedPoints || 0).toLocaleString()} pt</div>` : ""}
+        <div><strong>状態:</strong> ${sale.refunded ? "払戻/取消" : sale.isReservationSale ? "予約" : "完了"}</div>
+        ${sale.memberCode ? `<div><strong>会員:</strong> ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)}) / 残高利用 ¥${Number(sale.balanceUsed || 0).toLocaleString()} / ポイント利用 ${Number(sale.pointsUsed || 0).toLocaleString()} pt / 付与 ${Number(sale.earnedPoints || 0).toLocaleString()} pt <button type="button" style="padding:2px 8px; font-size:12px;" onclick="openSaleMember(${idx})">会員情報を見る</button></div>` : ""}
         ${sale.orderCodes?.length ? `<div><strong>モバイル番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
         ${sale.couponCode ? `<div><strong>クーポン:</strong> ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
         ${sale.memberRefundSummary ? `<div><strong>会員払戻:</strong> ${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
@@ -7013,14 +7139,20 @@ tr.prod-drag-over {
     const startVal = document.getElementById("sales-filter-start").value;
     const endVal = document.getElementById("sales-filter-end").value;
     const txQuery = (document.getElementById("sales-filter-txid")?.value || "").trim().toLowerCase();
+    const memberQuery = (document.getElementById("sales-filter-member")?.value || "").trim().toLowerCase();
     const startTime = startVal ? new Date(startVal).getTime() : -Infinity;
     const endTime = endVal ? new Date(endVal).getTime() : Infinity;
 
     filteredSales = loadedSales.filter(s => {
       const t = new Date(s.createdAt).getTime();
       const matchesTime = t >= startTime && t <= endTime;
-      const matchesTx = !txQuery || String(s.transactionId || "").toLowerCase().includes(txQuery);
-      return matchesTime && matchesTx;
+      const matchesTx = !txQuery
+        || String(s.transactionId || "").toLowerCase().includes(txQuery)
+        || (s.orderCodes || []).join(" ").toLowerCase().includes(txQuery);
+      const memberText = [s.memberName, s.memberCode, s.memberId]
+        .filter(Boolean).join(" ").toLowerCase();
+      const matchesMember = !memberQuery || memberText.includes(memberQuery);
+      return matchesTime && matchesTx && matchesMember;
     });
     renderSalesTable(filteredSales);
   };
@@ -7030,6 +7162,8 @@ tr.prod-drag-over {
     document.getElementById("sales-filter-end").value = "";
     const txInput = document.getElementById("sales-filter-txid");
     if (txInput) txInput.value = "";
+    const memberInput = document.getElementById("sales-filter-member");
+    if (memberInput) memberInput.value = "";
     filteredSales = [...loadedSales];
     renderSalesTable(filteredSales);
   };
@@ -7184,11 +7318,15 @@ tr.prod-drag-over {
   }
 
   window.exportSalesToExcel = async () => {
-    const targetRows = filteredSales.length > 0 || document.getElementById("sales-filter-start").value || document.getElementById("sales-filter-end").value
-      ? filteredSales
-      : loadedSales;
+    const hasSalesFilter = Boolean(
+      document.getElementById("sales-filter-start").value
+      || document.getElementById("sales-filter-end").value
+      || document.getElementById("sales-filter-txid")?.value
+      || document.getElementById("sales-filter-member")?.value);
+    const sourceRows = hasSalesFilter ? filteredSales : loadedSales;
+    const targetRows = sourceRows.filter(s => !s.isReservationSale);
 
-    if (targetRows.length === 0) return alert("出力する売上データがありません");
+    if (targetRows.length === 0) return alert("出力する完了売上データがありません");
 
     const lookupMaps = await fetchMembersLookupMap();
 
@@ -7552,8 +7690,25 @@ tr.prod-drag-over {
     const stampOffice = document.getElementById("set-revenue-stamp-office");
     if (stampOffice) stampOffice.value = storeData.revenueStampOffice || "";
     syncRevenueStampSettingsUI();
-    document.getElementById("set-staff-pass").value = storeData.staffPass || "";
+    const passInput = document.getElementById("ops-staff-pass");
+    if (passInput) passInput.value = storeData.staffPass || "";
   }
+
+  window.saveSelfCheckoutPasscode = async () => {
+    const nextPasscode = document.getElementById("ops-staff-pass")?.value.trim() || "";
+    try {
+      await setDoc(doc(db, "stores", storeId), {
+        staffPass: nextPasscode
+      }, { merge: true });
+    } catch (e) {
+      console.error("[saveSelfCheckoutPasscode]", e);
+      return alert("セルフレジ用パスコードを保存できませんでした。通信状況を確認してください。");
+    }
+    storeData.staffPass = nextPasscode;
+    updateSelfCheckoutButtonState();
+    writeAuditLog("self_checkout_passcode_settings", nextPasscode ? "設定" : "未設定");
+    alert("セルフレジ用パスコードを保存しました。");
+  };
 
   function renderMemberCardSettings() {
     if (byId("set-point-rate")) byId("set-point-rate").value = storeData.pointRatePercent ?? 1;
@@ -7585,7 +7740,6 @@ tr.prod-drag-over {
     storeData.revenueStampMode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
     storeData.revenueStampOffice = (document.getElementById("set-revenue-stamp-office")?.value || "").trim();
     renderMemberCheckoutStatus();
-    storeData.staffPass = document.getElementById("set-staff-pass").value.trim();
     await saveStoreData();
     writeAuditLog("store_settings", "店舗・レシート設定を保存");
     alert("店舗設定を保存しました。");
