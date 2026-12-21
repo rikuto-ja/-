@@ -1370,7 +1370,7 @@ tr.prod-drag-over {
       </div>
       <table>
         <thead>
-          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>決済内訳・入金</th><th>会員</th><th>担当者</th><th>状態</th><th>操作</th></tr>
+          <tr><th>日時</th><th>合計</th><th>支払方法</th><th>決済内訳・入金</th><th>担当者</th><th>状態</th><th>操作</th></tr>
         </thead>
         <tbody id="admin-sales-list"></tbody>
       </table>
@@ -1611,7 +1611,7 @@ tr.prod-drag-over {
         </div>
         <div class="member-table-wrap">
           <table>
-            <thead><tr><th>会員番号</th><th>名前</th><th>性別</th><th>生年月日</th><th>残高</th><th>ポイント</th><th>状態</th></tr></thead>
+            <thead><tr><th>会員番号</th><th>名前</th><th>性別</th><th>生年月日</th><th>状態</th></tr></thead>
             <tbody id="members-table-body"></tbody>
           </table>
         </div>
@@ -4614,12 +4614,10 @@ tr.prod-drag-over {
           <td>${escapeHtml(m.name)}</td>
           <td>${escapeHtml(m.gender || "未回答")}</td>
           <td>${escapeHtml(m.birthdate || "-")}</td>
-          <td>${yen(m.balance)}</td>
-          <td>${pointsText(m.points)}</td>
           <td style="color:${m.suspended || m.qrEnabled === false ? "var(--red)" : "inherit"}; font-weight:bold;">${m.suspended ? "一時停止" : m.qrEnabled === false ? "QR無効" : "有効"}</td>
         </tr>`);
     byId("members-table-body").innerHTML = rows.join("")
-      || `<tr><td colspan="7">該当する会員はいません</td></tr>`;
+      || `<tr><td colspan="5">該当する会員はいません</td></tr>`;
   }
 
   function validateMemberForm(name, birthdate) {
@@ -7015,10 +7013,6 @@ tr.prod-drag-over {
       const cashierDisplay = storeData.staffTrackingEnabled
         ? escapeHtml(s.cashier || "未設定")
         : "-";
-      const memberLabel = [s.memberName, s.memberCode].filter(Boolean).join(" / ");
-      const memberDisplay = memberLabel
-        ? `<button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleMember(${originalIdx})">${escapeHtml(memberLabel)}</button>`
-        : "-";
       const statusLabel = s.refunded ? "払戻" : s.isReservationSale ? "予約" : "完了";
       const statusColor = s.refunded ? "var(--red)" : s.isReservationSale ? "#b45309" : "inherit";
 
@@ -7054,7 +7048,6 @@ tr.prod-drag-over {
           <div>${escapeHtml(cashlessBreakdownText)}</div>
           <div style="font-size: 12px;">状態: ${escapeHtml(settlementStatusText)}</div>
         </td>
-        <td>${memberDisplay}</td>
         <td>${cashierDisplay}</td>
         <td style="color:${statusColor}; font-weight:bold;">${statusLabel}</td>
         <td>${actionButtonsHtml}</td>
