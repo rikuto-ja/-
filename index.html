@@ -319,7 +319,7 @@
     margin-top: 10px !important;
   }
 
-  /* 払い戻しモード表示 */
+  /* 返品モード表示 */
   body.refund-mode .cart-area {
     border: 3px solid var(--red);
   }
@@ -472,7 +472,7 @@ tr.prod-drag-over {
     background: var(--bg);
   }
 
-  /* 印刷用レシート・領収書・払戻伝票スタイル */
+  /* 印刷用レシート・領収書・払い戻し伝票スタイル */
   #print-area { display: none; }
   @media print {
     body * { visibility: hidden; }
@@ -860,15 +860,14 @@ tr.prod-drag-over {
       <div class="discount-badges" id="auto-discount-info"></div>
       <div class="totals-box">
         <div class="total-row"><span>小計</span><span id="subtotal-amount">¥0</span></div>
-        <div class="total-row" style="color: var(--red);"><span>割引合計</span><span id="discount-amount">-¥0</span></div>
+        <div class="total-row" style="color: var(--red);"><span id="discount-label">割引合計</span><span id="discount-amount">-¥0</span></div>
         <div class="total-row" id="tax-summary-lines"><span>内消費税</span><span>¥0</span></div>
         <div class="total-row grand-total"><span>合計</span><span id="total-amount">¥0</span></div>
       </div>
       <div id="refund-member-panel" class="feature-panel hidden">
-        <strong>会員へ払い戻す場合</strong>
+        <strong>会員へ返品分を戻す場合</strong>
         <div class="feature-actions" style="margin-top:8px;">
           <button type="button" onclick="openBarcodeScannerModal('member')">会員QR読取</button>
-          <label><input type="checkbox" id="refund-to-member-balance" style="width:auto;"> 合計をカード残高へ戻し、付与ポイントを差し引く</label>
         </div>
         <div id="refund-member-status" class="feature-muted"></div>
       </div>
@@ -934,7 +933,7 @@ tr.prod-drag-over {
 
   <div id="customer-order-deleted-view" class="hidden" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; text-align: center;">
     <h2 style="font-size: 26px; margin-bottom: 12px; color: var(--red);">削除されました</h2>
-    <p style="font-size: 15px; color: var(--dark-gray); margin-bottom: 24px;">このご注文はキャンセル（削除）されました。</p>
+    <p style="font-size: 15px; color: var(--dark-gray); margin-bottom: 24px;">このご注文はキャンセルされました。</p>
     <button type="button" class="primary" style="padding: 14px 28px; font-size: 16px;" onclick="startNewCustomerOrder()">新しい注文を始める</button>
   </div>
 
@@ -1031,7 +1030,7 @@ tr.prod-drag-over {
       <h2 id="discount-modal-title">割引設定</h2>
       <button type="button" onclick="closeModal('discount-modal')">閉じる</button>
     </div>
-    <p style="margin-bottom: 8px; font-weight: bold;">プリセット割引ボタン</p>
+    <p id="preset-discount-label" style="margin-bottom: 8px; font-weight: bold;">プリセット割引ボタン</p>
     <div id="preset-discount-buttons" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px;"></div>
     <p style="margin-bottom: 8px; font-weight: bold;">手動入力</p>
     <div style="display: flex; gap: 8px; margin-bottom: 16px; align-items: center;">
@@ -1043,10 +1042,10 @@ tr.prod-drag-over {
       <button type="button" class="primary" onclick="applyCustomDiscount()">適用</button>
     </div>
     <div style="margin-bottom: 16px; border-top: 1px solid #ccc; padding-top: 12px;">
-      <p style="margin-bottom: 8px; font-weight: bold;">現在の割引適用状況</p>
+      <p id="applied-discount-label" style="margin-bottom: 8px; font-weight: bold;">現在の割引適用状況</p>
       <div id="applied-discounts-list" style="font-size: 14px; line-height: 1.6; background: var(--gray); padding: 8px 10px; border-radius: 4px;"></div>
     </div>
-    <button type="button" class="danger" style="width: 100%;" onclick="removeDiscount()">割引を解除する</button>
+    <button type="button" id="remove-discount-btn" class="danger" style="width: 100%;" onclick="removeDiscount()">割引を解除する</button>
   </div>
 </div>
 
@@ -1125,15 +1124,15 @@ tr.prod-drag-over {
   </div>
 </div>
 
-<!-- 払い戻し完了モーダル -->
+<!-- 払い戻し・返品・キャンセル完了モーダル -->
 <div id="refund-complete-modal" class="modal-overlay hidden" style="z-index: 2500;">
   <div class="modal-content" style="text-align: center; max-width: 440px;">
     <div class="modal-header">
-      <h2>払い戻し完了</h2>
+      <h2 id="refund-complete-title">払い戻し完了</h2>
     </div>
     <p id="refund-complete-summary" style="font-size: 18px; font-weight: bold; margin: 16px 0;"></p>
     <div style="display: flex; flex-direction: column; gap: 10px;">
-      <button type="button" class="primary" style="padding: 14px; font-size: 16px;" onclick="printCompletedRefundSlip()">払い戻し伝票を印刷する</button>
+      <button type="button" id="refund-complete-print-btn" class="primary" style="padding: 14px; font-size: 16px;" onclick="printCompletedRefundSlip()">払い戻し伝票を印刷する</button>
       <button type="button" style="padding: 12px;" onclick="closeRefundCompleteModal()">印刷せずに閉じる</button>
     </div>
   </div>
@@ -1195,7 +1194,7 @@ tr.prod-drag-over {
       <h3 style="margin-top:22px;">操作履歴</h3>
       <div class="feature-actions">
         <button type="button" onclick="loadAuditLogs()">操作履歴を読み込む</button>
-        <span class="feature-muted">操作日時・操作内容・担当者・端末IDを保存します。返金、会員QR無効化／再発行、注文受渡／キャンセル、クーポンや設定の変更などが対象で、最新100件を表示します。</span>
+        <span class="feature-muted">操作日時・操作内容・担当者・端末IDを保存します。払い戻し・返品、会員QR無効化／再発行、注文受渡／キャンセル、クーポンや設定の変更などが対象で、最新100件を表示します。</span>
       </div>
       <div id="audit-log-body" style="margin-top:10px;"></div>
     </div>
@@ -1435,7 +1434,7 @@ tr.prod-drag-over {
         </label>
         <label id="staff-print-cashier-row" style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:bold;">
           <input type="checkbox" id="print-cashier-on-receipt" style="width:auto; transform:scale(1.2);" onchange="togglePrintCashierOnReceipt()">
-          <span>レシート・領収書・払戻伝票にレジ打ち担当者を記載する</span>
+          <span>レシート・領収書・払い戻し／返品／キャンセル伝票にレジ打ち担当者を記載する</span>
         </label>
       </div>
 
@@ -1511,7 +1510,7 @@ tr.prod-drag-over {
       </div>
     </div>
 
-    <!-- タブ8：設定（効果音・セルフレジ・払戻・テストモード） -->
+    <!-- タブ8：設定（効果音・セルフレジ・払い戻し・テストモード） -->
     <div id="tab-mobile-qr" class="admin-section">
       <h3>モバイル注文・会員QR払い・呼び出し画面</h3>
       <div class="feature-panel">
@@ -1558,7 +1557,7 @@ tr.prod-drag-over {
     <div id="tab-ops-settings" class="admin-section">
       <h3>レジ動作設定</h3>
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 6px;">
-        効果音・セルフレジ・払い戻し・テストモードは端末ごとの設定です。セルフレジ用パスコードと注文ボードはアカウント共通です。
+        効果音・セルフレジ・返品・テストモードは端末ごとの設定です。セルフレジ用パスコードと注文ボードはアカウント共通です。
       </p>
       <div id="current-device-id-text" style="font-size: 12px; color: var(--dark-gray); margin-bottom: 14px;">
         端末ID: 自動発行中
@@ -1576,7 +1575,7 @@ tr.prod-drag-over {
         <button type="button" id="sound-staffcall-toggle-btn" onclick="toggleIndividualSound('staffCall')">店員呼出音: ON</button>
         <button type="button" id="sound-barcode-toggle-btn" onclick="toggleIndividualSound('barcodeScan')">読取音: ON</button>
         <button type="button" id="admin-self-checkout-btn" onclick="enableSelfCheckoutFromAdmin()">セルフレジ</button>
-        <button type="button" class="danger" id="admin-refund-mode-btn" onclick="toggleRefundMode()">払い戻し: OFF</button>
+        <button type="button" class="danger" id="admin-refund-mode-btn" onclick="toggleRefundMode()">返品: OFF</button>
         <button type="button" id="admin-test-mode-btn" onclick="toggleTestMode()">テストモード: OFF</button>
         <button type="button" id="order-board-toggle-btn" onclick="toggleOrderBoardEnabled()">注文ボード: OFF</button>
         <button type="button" class="danger" onclick="handleLogout()">ログアウト</button>
@@ -1600,7 +1599,7 @@ tr.prod-drag-over {
         </div>
         <div class="feature-actions" style="margin-top:10px;">
           <button type="button" class="primary" onclick="saveMemberCardSettings()">会員カード設定を保存</button>
-          <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
+          <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能またはポイントカード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
         </div>
       </div>
       <div id="member-search-view">
@@ -1791,7 +1790,7 @@ tr.prod-drag-over {
   </div>
 </div>
 
-<!-- ==================== 6. 印刷用レシート・領収書・払戻伝票領域 ==================== -->
+<!-- ==================== 6. 印刷用レシート・領収書・払い戻し伝票領域 ==================== -->
 <div id="print-area"></div>
 
 <!-- 会計完了モーダル -->
@@ -2706,7 +2705,7 @@ tr.prod-drag-over {
     }
     const adminRefundBtn = document.getElementById("admin-refund-mode-btn");
     if (adminRefundBtn) {
-      adminRefundBtn.textContent = `払い戻し: ${isRefundMode ? "ON" : "OFF"}`;
+      adminRefundBtn.textContent = `返品: ${isRefundMode ? "ON" : "OFF"}`;
       adminRefundBtn.classList.toggle("solid", isRefundMode);
     }
     const barcodeBtn = document.getElementById("toggle-left-camera-btn");
@@ -2785,7 +2784,7 @@ tr.prod-drag-over {
       btn.type = "button";
       btn.className = "product-btn";
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
-      if (soldOut) btn.classList.add("out-of-stock");
+      if (soldOut && !isRefundMode) btn.classList.add("out-of-stock");
       const rate = normalizeTaxRate(p.taxRate);
       const displayPrice = productUnitPrice(p, activeMember);
       btn.innerHTML = `
@@ -3087,7 +3086,35 @@ tr.prod-drag-over {
     };
   }
 
+  function discountTerm() {
+    return isRefundMode ? "金額調整" : "割引";
+  }
+  function syncDiscountLabels() {
+    const term = discountTerm();
+    const label = document.getElementById("discount-label");
+    if (label) label.textContent = `${term}合計`;
+    const globalBtn = document.getElementById("btn-global-discount");
+    if (globalBtn) globalBtn.textContent = `全体${term}`;
+    const presetLabel = document.getElementById("preset-discount-label");
+    if (presetLabel) presetLabel.textContent = `プリセット${term}ボタン`;
+    const appliedLabel = document.getElementById("applied-discount-label");
+    if (appliedLabel) appliedLabel.textContent = `現在の${term}適用状況`;
+    const removeBtn = document.getElementById("remove-discount-btn");
+    if (removeBtn) removeBtn.textContent = `${term}を解除する`;
+    const customInput = document.getElementById("custom-discount-val");
+    if (customInput) {
+      customInput.placeholder = "タップして数値入力";
+      customInput.onclick = () => openNumpadForInput("custom-discount-val", `${term}値`);
+    }
+    const typeSelect = document.getElementById("custom-discount-type");
+    if (typeSelect?.options?.length >= 2) {
+      typeSelect.options[0].textContent = isRefundMode ? "円調整" : "円引き";
+      typeSelect.options[1].textContent = isRefundMode ? "%調整" : "%引き";
+    }
+  }
+
   function renderCart() {
+    syncDiscountLabels();
     if (cart.length === 0) {
       disabledAutoDiscountIds.clear();
     }
@@ -3104,7 +3131,7 @@ tr.prod-drag-over {
           : ` (${item.discount.value}%OFF)`;
       }
       const rate = normalizeTaxRate(item.taxRate);
-      const discBtnHtml = isSelfCheckout ? "" : `<button type="button" onclick="openItemDiscountModal(${idx})">割引</button>`;
+      const discBtnHtml = isSelfCheckout ? "" : `<button type="button" onclick="openItemDiscountModal(${idx})">${discountTerm()}</button>`;
 
       div.innerHTML = `
         <div class="cart-item-info">
@@ -3131,7 +3158,7 @@ tr.prod-drag-over {
       autoInfoEl.innerHTML = (prepaidAmountForCart > 0
         ? `<div style="color:var(--red); font-weight:bold;">事前支払い済み: -¥${prepaidAmountForCart.toLocaleString()}</div>`
         : "") + (totals.autoDiscountEntries || []).map(entry => {
-        const safeText = escapeHtml(entry.text);
+        const safeText = escapeHtml(isRefundMode ? entry.text.replaceAll("自動割引", "自動金額調整") : entry.text);
         const safeId = escapeHtml(entry.ruleId);
         if (isSelfCheckout) {
           return `<div>${safeText}</div>`;
@@ -3182,7 +3209,8 @@ tr.prod-drag-over {
   window.openItemDiscountModal = (index) => {
     if (isSelfCheckout) return;
     discountTargetIndex = index;
-    document.getElementById("discount-modal-title").textContent = `商品割引: ${cart[index].name}`;
+    syncDiscountLabels();
+    document.getElementById("discount-modal-title").textContent = `商品${discountTerm()}: ${cart[index].name}`;
     renderPresetDiscountButtons();
     document.getElementById("discount-modal").classList.remove("hidden");
   };
@@ -3190,7 +3218,8 @@ tr.prod-drag-over {
   window.openGlobalDiscountModal = () => {
     if (isSelfCheckout) return;
     discountTargetIndex = null;
-    document.getElementById("discount-modal-title").textContent = "全体割引設定";
+    syncDiscountLabels();
+    document.getElementById("discount-modal-title").textContent = `全体${discountTerm()}設定`;
     renderPresetDiscountButtons();
     document.getElementById("discount-modal").classList.remove("hidden");
   };
@@ -3198,7 +3227,9 @@ tr.prod-drag-over {
   function formatDiscountLabel(disc) {
     if (!disc) return "";
     const val = Math.round(Number(disc.value || 0));
-    return disc.type === "yen" ? `${val.toLocaleString()}円引き` : `${val}%OFF`;
+    return disc.type === "yen"
+      ? `${val.toLocaleString()}円${isRefundMode ? "調整" : "引き"}`
+      : `${val}%${isRefundMode ? "調整" : "OFF"}`;
   }
 
   function mergeDiscountRule(prevDisc, addVal, addType) {
@@ -3222,16 +3253,16 @@ tr.prod-drag-over {
 
     if (discountTargetIndex === null) {
       if (!globalDiscount) {
-        listEl.innerHTML = `<span style="color: var(--dark-gray);">全体割引は適用されていません。</span>`;
+        listEl.innerHTML = `<span style="color: var(--dark-gray);">全体${discountTerm()}は適用されていません。</span>`;
         return;
       }
-      listEl.innerHTML = `<div>全体割引: <strong>${escapeHtml(formatDiscountLabel(globalDiscount))}</strong></div>`;
+      listEl.innerHTML = `<div>全体${discountTerm()}: <strong>${escapeHtml(formatDiscountLabel(globalDiscount))}</strong></div>`;
       return;
     }
 
     const item = cart[discountTargetIndex];
     if (!item || !item.discount) {
-      listEl.innerHTML = `<span style="color: var(--dark-gray);">この商品に割引は適用されていません。</span>`;
+      listEl.innerHTML = `<span style="color: var(--dark-gray);">この商品に${discountTerm()}は適用されていません。</span>`;
       return;
     }
     listEl.innerHTML = `<div>${escapeHtml(item.name)}: <strong>${escapeHtml(formatDiscountLabel(item.discount))}</strong></div>`;
@@ -3294,20 +3325,26 @@ tr.prod-drag-over {
     document.body.classList.toggle("refund-mode", isRefundMode);
     const btn = document.getElementById("refund-mode-btn");
     if (btn) {
-      btn.textContent = `払い戻し: ${isRefundMode ? "ON" : "OFF"}`;
+      btn.textContent = `返品: ${isRefundMode ? "ON" : "OFF"}`;
       btn.classList.toggle("solid", isRefundMode);
     }
 
     cart = [];
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
+    appliedCoupon = null;
+    loadedOrderDocIds = [];
+    loadedOrdersMeta = {};
+    renderLoadedOrderNotice();
+    updateMobileOrderSaveButtonState();
     const actionBtn = document.getElementById("main-action-btn");
-    actionBtn.textContent = isRefundMode ? "選択した商品を払い戻し確定" : "お会計へ進む";
+    actionBtn.textContent = isRefundMode ? "選択した商品を返品確定" : "お会計へ進む";
     actionBtn.classList.toggle("danger", isRefundMode);
     actionBtn.classList.toggle("solid", isRefundMode);
     actionBtn.classList.toggle("primary", !isRefundMode);
 
     storeData.isRefundMode = isRefundMode;
+    syncDiscountLabels();
     syncPosActionStatesForMode();
     saveDeviceOpsSettings();
     saveStoreData();
@@ -3316,9 +3353,9 @@ tr.prod-drag-over {
   };
 
   window.processSelectedRefund = async () => {
-    if (cart.length === 0) return alert("払い戻しする商品をタップして選択してください");
+    if (cart.length === 0) return alert("返品する商品をタップして選択してください");
     const totals = calculateTotals();
-    if (!confirm(`以下の合計 ¥${totals.grandTotal.toLocaleString()} を払い戻し処理しますか？`)) return;
+    if (!confirm(`以下の合計 ¥${totals.grandTotal.toLocaleString()} を返品処理しますか？`)) return;
 
     const cashierName = getActiveCashierName();
 
@@ -3331,7 +3368,10 @@ tr.prod-drag-over {
     }
 
     const transactionId = generateTransactionId();
-    const refundToMember = Boolean(activeMember && document.getElementById("refund-to-member-balance")?.checked);
+    const refundToMember = Boolean(activeMember && memberQrAvailable());
+    const refundBalanceReturn = refundToMember && storeData.balanceCardEnabled
+      ? totals.grandTotal
+      : 0;
     const refundEarnedPoints = refundToMember && storeData.pointCardEnabled
       ? Math.floor((totals.grandTotal * Number(storeData.pointRatePercent ?? 1)) / 100)
       : 0;
@@ -3341,7 +3381,7 @@ tr.prod-drag-over {
       memberId: refundToMember ? activeMember.id : "",
       memberCode: refundToMember ? activeMember.memberCode : "",
       memberName: refundToMember ? activeMember.name : "",
-      balanceUsed: refundToMember ? totals.grandTotal : 0,
+      balanceUsed: refundBalanceReturn,
       pointsUsed: 0,
       earnedPoints: refundEarnedPoints,
       memberRefundApplied: refundToMember,
@@ -3349,14 +3389,22 @@ tr.prod-drag-over {
       totalDiscount: -totals.totalDiscount,
       grandTotal: -totals.grandTotal,
       tax: -totals.tax,
-      taxBreakdown: totals.taxBreakdown,
-      paymentMethod: "払い戻し",
+      taxBreakdown: totals.taxBreakdown.map(t => ({
+        rate: t.rate,
+        taxableAmount: -Math.abs(Math.round(Number(t.taxableAmount || 0))),
+        taxAmount: -Math.abs(Math.round(Number(t.taxAmount || 0)))
+      })),
+      paymentMethod: "返品",
+      payments: [{
+        method: refundBalanceReturn > 0 ? "カード残高利用" : "現金",
+        amount: totals.grandTotal
+      }],
       deposit: 0,
       change: 0,
       cashier: cashierName,
       isTest: isTestMode,
       addressee: (document.getElementById("receipt-addressee")?.value || "").trim() || "上様",
-      proviso: "払い戻し明細",
+      proviso: "返品明細",
       refunded: true,
       isItemRefund: true,
       createdAt: new Date().toISOString()
@@ -3367,20 +3415,24 @@ tr.prod-drag-over {
       if (refundToMember) {
         activeMember = await applyMemberRefundAdjustment({
           memberId: activeMember.id,
-          balanceReturn: totals.grandTotal,
+          balanceReturn: refundBalanceReturn,
           pointsReturn: 0,
           earnedPointsToClawBack: refundEarnedPoints,
           stampDelta: storeData.stampsEnabled ? 1 : 0,
-          detail: `商品払い戻し (${transactionId})`
+          detail: `商品返品 (${transactionId})`
         });
+        activeMember = await ensureMemberProfile(activeMember);
         upsertMember(activeMember);
+        syncFeatureUi();
       }
-      writeAuditLog("item_refund", `${transactionId} ${yen(totals.grandTotal)}`);
+      writeAuditLog("item_return", `${transactionId} ${yen(totals.grandTotal)}`);
     }
 
     lastCompletedRefund = refundRecord;
+    document.getElementById("refund-complete-title").textContent = "返品完了";
+    document.getElementById("refund-complete-print-btn").textContent = "返品伝票を印刷する";
     document.getElementById("refund-complete-summary").textContent =
-      `${isTestMode ? "[テストモード] " : ""}払戻合計: -¥${totals.grandTotal.toLocaleString()}`;
+      `${isTestMode ? "[テストモード] " : ""}返品合計: -¥${totals.grandTotal.toLocaleString()}`;
     document.getElementById("refund-complete-modal").classList.remove("hidden");
     clearCart();
   };
@@ -3567,7 +3619,7 @@ tr.prod-drag-over {
   };
 
   // =========================================================================
-  // 9. 会計処理・お釣り計算・レシート/領収書/払戻伝票印刷
+  // 9. 会計処理・お釣り計算・レシート/領収書/払い戻し伝票印刷
   // =========================================================================
   function getSplitPaidTotal() {
     return splitPayments.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
@@ -3735,7 +3787,11 @@ tr.prod-drag-over {
     }
     el.classList.remove("hidden");
     if (!activeMember) {
-      el.textContent = "会員カード: 未読取（QR読取で残高決済＆ポイント付与が可能）";
+      const features = [
+        storeData.balanceCardEnabled ? "残高決済" : "",
+        storeData.pointCardEnabled ? "ポイント利用・付与" : ""
+      ].filter(Boolean).join("＆");
+      el.textContent = `会員カード: 未読取（QR読取で${features}が可能）`;
       return;
     }
     const parts = [`会員: ${activeMember.name} (${activeMember.memberCode})`];
@@ -3833,7 +3889,7 @@ tr.prod-drag-over {
         listEl.innerHTML = splitPayments.map((p, idx) => `
           <div style="display:flex; justify-content:space-between; align-items:center; padding:2px 0; border-top:1px dashed #bbb; ${p.prepaid ? "color:var(--red); font-weight:bold;" : ""}">
             <span>${p.prepaid ? "事前支払い済み（" : ""}${escapeHtml(p.method)}${p.prepaid ? "）" : ""}: ${p.prepaid ? "-" : ""}¥${Number(p.amount).toLocaleString()}${p.change > 0 ? ` (釣¥${Number(p.change).toLocaleString()})` : ""}</span>
-            ${p.prepaid ? "" : `<button type="button" class="danger" style="padding:1px 6px; font-size:11px;" onclick="removeSplitPayment(${idx})">取消</button>`}
+            ${p.prepaid ? "" : `<button type="button" class="danger" style="padding:1px 6px; font-size:11px;" onclick="removeSplitPayment(${idx})">削除</button>`}
           </div>
         `).join("");
       }
@@ -3991,7 +4047,7 @@ tr.prod-drag-over {
         try {
           const freshSnap = await getDoc(doc(db, "stores", storeId, "members", activeMember.id));
           if (!freshSnap.exists()) return alert("会員情報が見つかりません");
-          const fresh = { id: freshSnap.id, ...freshSnap.data() };
+          const fresh = await ensureMemberProfile({ id: freshSnap.id, ...freshSnap.data() });
           if (fresh.suspended || fresh.qrEnabled === false) return alert("この会員カードは現在利用できません");
           if (newBalanceUsed > Math.max(0, Math.round(Number(fresh.balance || 0)) - Math.round(Number(fresh.reservedBalance || 0)))) {
             activeMember = fresh;
@@ -4371,20 +4427,20 @@ tr.prod-drag-over {
 
     const refundTotalAbs = Math.abs(Math.round(Number(sale.grandTotal || 0)));
     const itemsTotalAbs = Math.abs(Math.round(rawItemsTotal));
-    // 明細合計より払戻合計が少ない場合（割引適用など）は、払戻額を戻す方向に +¥ で表示
+    // 明細合計より払い戻し合計が少ない場合（割引適用など）は、払い戻し額を戻す方向に +¥ で表示
     const adjustmentSigned = itemsTotalAbs - refundTotalAbs;
     const adjustmentHtml = adjustmentSigned !== 0
       ? `<div class="receipt-row"><span>金額調整</span><span>${adjustmentSigned > 0 ? "+" : "-"}¥${Math.abs(adjustmentSigned).toLocaleString()}</span></div>`
       : "";
 
-    const cashierHtml = sale.cashier && sale.cashier !== "記録OFF"
+    const cashierHtml = storeData.printCashierOnReceipt !== false && sale.cashier && sale.cashier !== "記録OFF"
       ? `<div>担当: ${escapeHtml(sale.cashier)}</div>`
       : "";
 
     const txIdHtml = sale.transactionId ? `<div>処理ID: ${escapeHtml(sale.transactionId)}</div>` : "";
     area.innerHTML = `
       ${testBanner}
-      <div class="receipt-center receipt-bold" style="font-size: 16px;">払 い 戻 し 伝 票</div>
+      <div class="receipt-center receipt-bold" style="font-size: 16px;">${sale.isItemRefund ? "返 品 伝 票" : sale.cancelled ? "キャンセル伝票" : "払 い 戻 し 伝 票"}</div>
       <div class="receipt-center receipt-bold">${escapeHtml(storeData.name)}</div>
       <div class="receipt-line"></div>
       ${txIdHtml}
@@ -4394,11 +4450,11 @@ tr.prod-drag-over {
       ${itemsHtml}
       ${adjustmentHtml}
       <div class="receipt-line"></div>
-      <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>払戻合計</span><span>-¥${refundTotalAbs.toLocaleString()}</span></div>
+      <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>${sale.isItemRefund ? "返品合計" : sale.cancelled ? "キャンセル合計" : "払い戻し合計"}</span><span>-¥${refundTotalAbs.toLocaleString()}</span></div>
       ${sale.memberCode ? `<div>会員: ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)})</div>` : ""}
       ${sale.memberRefundSummary ? `<div>${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
       <div class="receipt-line"></div>
-      <div class="receipt-center">払い戻しを確認いたしました</div>
+      <div class="receipt-center">${sale.isItemRefund ? "返品を確認いたしました" : sale.cancelled ? "キャンセルを確認いたしました" : "払い戻しを確認いたしました"}</div>
       ${testBanner}
     `;
     window.print();
@@ -4466,12 +4522,15 @@ tr.prod-drag-over {
     }
     const d = snap.docs[0];
     const data = d.data();
-    const validation = validateMemberQr(data, parsed);
+    const member = await ensureMemberProfile({ id: d.id, ...data });
+    const validation = await validateMemberQr(member, parsed);
     if (!validation.ok) {
       alert(validation.message);
       return false;
     }
-    activeMember = { id: d.id, ...data };
+    activeMember = member;
+    syncFeatureUi();
+    renderMemberCheckoutStatus();
     syncSplitUiVisibility();
     renderPaymentMethods();
     updateCheckoutDisplay();
@@ -4543,7 +4602,73 @@ tr.prod-drag-over {
   const signedYen = (n) => !n ? "-" : `${n > 0 ? "+" : "-"}${yen(Math.abs(n))}`;
   const signedPoints = (n) => !n ? "-" : `${n > 0 ? "+" : "-"}${pointsText(Math.abs(n))}`;
   const memberRef = (id) => doc(db, "stores", storeId, "members", id);
+  const memberProfileRef = (id) => doc(db, "stores", storeId, "memberProfiles", id);
   const memberLogsRef = (id) => collection(db, "stores", storeId, "members", id, "logs");
+
+  function memberQrAvailable(store = storeData) {
+    return Boolean(store?.balanceCardEnabled || store?.pointCardEnabled);
+  }
+  async function memberQrTokenHash(memberCode, token) {
+    return token ? hashText(`rapi-member-token:${storeId}:${memberCode}:${token}`) : "";
+  }
+  function memberBirthMonthDay(member) {
+    return String(member?.birthMonthDay || String(member?.birthdate || "").slice(5) || "");
+  }
+  async function ensureMemberProfile(member, profileData = null) {
+    if (!member?.id) return member;
+    let profile = profileData;
+    if (profile === null) {
+      const snap = await getDoc(memberProfileRef(member.id)).catch(() => null);
+      profile = snap?.exists() ? snap.data() : {};
+    }
+    profile = profile || {};
+    const token = String(member.qrToken || profile.qrToken || "");
+    const profileToSave = {
+      memberCode: member.memberCode || profile.memberCode || "",
+      name: member.name ?? profile.name ?? "",
+      gender: member.gender ?? profile.gender ?? "未回答",
+      birthdate: member.birthdate ?? profile.birthdate ?? "",
+      qrToken: token,
+      updatedAt: new Date().toISOString()
+    };
+    const needsMigration = ["name", "gender", "birthdate", "qrToken"]
+      .some(field => Object.prototype.hasOwnProperty.call(member, field))
+      || (token && !member.qrTokenHash)
+      || !Object.keys(profile).length;
+    const birthMonthDay = memberBirthMonthDay({ ...profileToSave, ...member });
+    const qrTokenHash = token
+      ? await memberQrTokenHash(profileToSave.memberCode, token)
+      : "";
+    if (needsMigration && currentUser) {
+      await setDoc(memberProfileRef(member.id), profileToSave, { merge: true });
+      await updateDoc(memberRef(member.id), {
+        qrTokenHash,
+        birthMonthDay,
+        name: deleteField(),
+        gender: deleteField(),
+        birthdate: deleteField(),
+        qrToken: deleteField()
+      });
+    }
+    const publicMember = { ...member, qrTokenHash, birthMonthDay };
+    delete publicMember.name;
+    delete publicMember.gender;
+    delete publicMember.birthdate;
+    delete publicMember.qrToken;
+    return { ...publicMember, ...profileToSave, id: member.id };
+  }
+  async function loadMergedMemberById(memberId) {
+    const snap = await getDoc(memberRef(memberId));
+    if (!snap.exists()) return null;
+    return ensureMemberProfile({ id: snap.id, ...snap.data() });
+  }
+  async function mergeMemberProfiles(members) {
+    const profilesSnap = await getDocs(collection(db, "stores", storeId, "memberProfiles"))
+      .catch(() => ({ docs: [] }));
+    const profiles = new Map(profilesSnap.docs.map(d => [d.id, d.data()]));
+    return Promise.all(members.map(member =>
+      ensureMemberProfile(member, profiles.get(member.id) || {})));
+  }
 
   function confirmMemberDataChange(label) {
     return !isTestMode || confirm(`テストモード中です。${label}は実データに反映されます。続けますか？`);
@@ -4591,8 +4716,8 @@ tr.prod-drag-over {
     // orderBy("createdAt") would hide legacy members without that field,
     // so fetch the collection and sort here.
     const snap = await getDocs(collection(db, "stores", storeId, "members"));
-    memberDirectory = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
+    memberDirectory = (await mergeMemberProfiles(
+      snap.docs.map(d => ({ id: d.id, ...d.data() }))))
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     renderMemberTable();
     Promise.allSettled(memberDirectory.map(member => syncMemberQrLookup(member)));
@@ -4634,9 +4759,6 @@ tr.prod-drag-over {
     validateMemberForm(name, birthdate);
     if (!confirmMemberDataChange("会員登録")) return;
 
-    // The member code is also the document id for new members, and the
-    // transaction makes code issuance atomic. The query first also covers
-    // legacy members whose document id is not their code.
     let created = null;
     for (let attempt = 0; attempt < 20 && !created; attempt++) {
       const memberCode = `M${Math.floor(100000 + Math.random() * 900000)}`;
@@ -4645,23 +4767,26 @@ tr.prod-drag-over {
         where("memberCode", "==", memberCode)
       ));
       if (!legacy.empty) continue;
+      const memberId = `mem_${randomToken(20)}`;
+      const qrToken = randomToken(24);
       const data = {
-        memberCode, name, gender, birthdate,
+        memberCode,
         balance: 0, points: 0, suspended: false,
-        qrToken: randomToken(24), qrEnabled: true, qrVersion: 1,
+        qrTokenHash: await memberQrTokenHash(memberCode, qrToken),
+        qrEnabled: true, qrVersion: 1,
+        birthMonthDay: String(birthdate || "").slice(5),
         stamps: 0, memberCoupons: [], visitCount: 0,
         createdAt: new Date().toISOString()
       };
-      try {
-        await runTransaction(db, async (tx) => {
-          const ref = memberRef(memberCode);
-          if ((await tx.get(ref)).exists()) throw new Error("__member_code_collision__");
-          tx.set(ref, data);
-        });
-        created = { id: memberCode, ...data };
-      } catch (e) {
-        if (e?.message !== "__member_code_collision__") throw e;
-      }
+      const profile = {
+        memberCode, name, gender, birthdate, qrToken,
+        updatedAt: new Date().toISOString()
+      };
+      await runTransaction(db, async (tx) => {
+        tx.set(memberRef(memberId), data);
+        tx.set(memberProfileRef(memberId), profile);
+      });
+      created = { id: memberId, ...data, ...profile };
     }
     if (!created) throw new Error("会員番号を発行できませんでした。もう一度お試しください。");
 
@@ -4676,9 +4801,8 @@ tr.prod-drag-over {
   async function openManagedMember(memberId) {
     // Always re-read the member before showing balances / taking money,
     // so another terminal's charge or checkout cannot leave this screen stale.
-    const snap = await getDoc(memberRef(memberId));
-    if (!snap.exists()) throw new Error("会員が見つかりませんでした");
-    const member = { id: snap.id, ...snap.data() };
+    const member = await loadMergedMemberById(memberId);
+    if (!member) throw new Error("会員が見つかりませんでした");
     upsertMember(member);
     managedMember = member;
     syncMemberQrLookup(member).catch(e => console.error("[member lookup]", e));
@@ -4789,6 +4913,14 @@ tr.prod-drag-over {
     byId("member-detail-stamps").textContent = `${Math.max(0, Math.round(Number(m.stamps || 0)))} / ${Math.max(1, Math.round(Number(storeData.stampRequired || 10)))}`;
     byId("member-detail-qr-status").textContent = m.qrEnabled === false ? "無効" : "有効";
     byId("member-detail-qr-status").style.color = m.qrEnabled === false ? "var(--red)" : "inherit";
+    byId("member-detail-balance")?.parentElement?.classList.toggle("hidden", !storeData.balanceCardEnabled);
+    byId("member-detail-points")?.parentElement?.classList.toggle("hidden", !storeData.pointCardEnabled);
+    byId("member-detail-qr-status")?.parentElement?.classList.toggle("hidden", !memberQrAvailable());
+    document.querySelector('[data-member-action="charge"]')?.classList.toggle("hidden", !storeData.balanceCardEnabled);
+    document.querySelector('[data-member-action="refund"]')?.classList.toggle("hidden", !storeData.balanceCardEnabled);
+    document.querySelector('[data-member-action="disable-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
+    document.querySelector('[data-member-action="reissue-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
+    document.querySelector(".member-card-box")?.classList.toggle("hidden", !memberQrAvailable());
     byId("member-toggle-suspend-btn").textContent = m.suspended ? "一時停止を解除" : "一時停止";
     byId("member-detail-card-name").textContent = `${m.name || ""} 様`;
     byId("member-detail-card-code").textContent = `会員番号: ${m.memberCode || ""}`;
@@ -4815,7 +4947,15 @@ tr.prod-drag-over {
     const birthdate = byId("member-edit-birthdate").value;
     validateMemberForm(name, birthdate);
     if (!confirmMemberDataChange("会員情報の編集")) return;
-    await updateDoc(memberRef(managedMember.id), { name, gender, birthdate });
+    await setDoc(memberProfileRef(managedMember.id), {
+      memberCode: managedMember.memberCode, name, gender, birthdate,
+      qrToken: managedMember.qrToken || "",
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    await updateDoc(memberRef(managedMember.id), {
+      birthMonthDay: String(birthdate || "").slice(5),
+      name: deleteField(), gender: deleteField(), birthdate: deleteField()
+    });
     upsertMember({ ...managedMember, name, gender, birthdate });
     renderManagedMember();
     alert("会員情報を保存しました。");
@@ -4983,6 +5123,7 @@ tr.prod-drag-over {
       await batch.commit();
     }
     await deleteDoc(memberRef(memberId));
+    await deleteDoc(memberProfileRef(memberId)).catch(() => {});
     memberDirectory = memberDirectory.filter(m => m.id !== memberId);
     if (activeMember?.id === memberId) {
       activeMember = null;
@@ -5447,8 +5588,7 @@ tr.prod-drag-over {
     }
     if (orderData.memberId) {
       try {
-        const snap = await getDoc(doc(db, "stores", storeId, "members", orderData.memberId));
-        if (snap.exists()) activeMember = { id: snap.id, ...snap.data() };
+        activeMember = await loadMergedMemberById(orderData.memberId);
       } catch (e) {
         console.error("[loadOrderIntoCart] member load error", e);
       }
@@ -6099,7 +6239,7 @@ tr.prod-drag-over {
     if (!storeId) return [];
     try {
       const snap = await getDocs(collection(db, "stores", storeId, "members"));
-      return snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
+      return mergeMemberProfiles(snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) })));
     } catch (err) {
       console.error("[fetchMembersForBackup] error:", err);
       return [];
@@ -6217,17 +6357,31 @@ tr.prod-drag-over {
       for (const m of data.members) {
         if (!m || typeof m !== "object") continue;
         const copy = { ...m };
-        let docId = String(copy.id || copy.memberCode || "");
-        if (!docId || usedMemberIds.has(docId)) {
-          docId = `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          while (usedMemberIds.has(docId)) {
-            docId = `mem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          }
+        let docId = String(copy.id || "");
+        if (!docId || docId === copy.memberCode || usedMemberIds.has(docId)) {
+          docId = `mem_${randomToken(20)}`;
+          while (usedMemberIds.has(docId)) docId = `mem_${randomToken(20)}`;
         }
         delete copy.id;
+        const profile = {
+          memberCode: copy.memberCode || "",
+          name: copy.name || "",
+          gender: copy.gender || "未回答",
+          birthdate: copy.birthdate || "",
+          qrToken: copy.qrToken || "",
+          updatedAt: new Date().toISOString()
+        };
+        copy.qrTokenHash = copy.qrTokenHash
+          || await memberQrTokenHash(copy.memberCode || "", profile.qrToken);
+        copy.birthMonthDay = copy.birthMonthDay || String(profile.birthdate || "").slice(5);
+        delete copy.name;
+        delete copy.gender;
+        delete copy.birthdate;
+        delete copy.qrToken;
         copy.importedAt = new Date().toISOString();
         usedMemberIds.add(docId);
         await setDoc(doc(db, "stores", storeId, "members", docId), copy);
+        await setDoc(doc(db, "stores", storeId, "memberProfiles", docId), profile);
       }
     }
 
@@ -6430,7 +6584,7 @@ tr.prod-drag-over {
     } else if (window.QRCode) {
       new QRCode(box, { text: payload, width: 170, height: 170 });
     }
-    byId("staff-qr-payload").textContent = enabled ? payload : "";
+    byId("staff-qr-payload").textContent = "";
     byId("staff-qr-toggle-btn").textContent = enabled ? "無効にする" : "有効にする";
     byId("staff-qr-print-btn").disabled = !enabled;
   }
@@ -6498,7 +6652,6 @@ tr.prod-drag-over {
       <div class="receipt-line"></div>
       <div class="receipt-center receipt-bold" style="font-size:15px; margin:6px 0;">${escapeHtml(name)}</div>
       <div id="print-staff-qr-box" style="display:flex; justify-content:center; margin:10px 0;"></div>
-      <div class="receipt-center" style="font-size:11px;">${escapeHtml(payload)}</div>
       <div class="receipt-line"></div>
       <div class="receipt-center" style="font-size:11px;">バーコード読取で管理メニューを開きます</div>
     `;
@@ -6992,6 +7145,14 @@ tr.prod-drag-over {
     await openManagedMember(member.id);
   };
 
+  function saleStatusLabel(sale) {
+    if (sale.isItemRefund) return "返品";
+    if (sale.cancelled) return "キャンセル";
+    if (sale.refunded) return "払い戻し";
+    if (sale.isReservationSale) return "予約";
+    return "完了";
+  }
+
   function renderSalesTable(rows) {
     const tbody = document.getElementById("admin-sales-list");
     tbody.innerHTML = "";
@@ -7001,7 +7162,7 @@ tr.prod-drag-over {
     rows.forEach((s) => {
       if (s.isReservationSale) {
         reservationTotal += Math.round(Number(s.grandTotal || 0));
-      } else if (!s.refunded) {
+      } else if (!s.refunded || Number(s.grandTotal || 0) < 0) {
         validTotal += Math.round(Number(s.grandTotal || 0));
       }
       const originalIdx = loadedSales.findIndex(item => item.id === s.id);
@@ -7012,16 +7173,16 @@ tr.prod-drag-over {
       const cashierDisplay = storeData.staffTrackingEnabled
         ? escapeHtml(s.cashier || "未設定")
         : "-";
-      const statusLabel = s.refunded ? "払戻" : s.isReservationSale ? "予約" : "完了";
+      const statusLabel = saleStatusLabel(s);
       const statusColor = s.refunded ? "var(--red)" : s.isReservationSale ? "#b45309" : "inherit";
 
       const refundButtonHtml = s.isOrderOnlySale && s.orderIds?.[0]
-        ? `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="cancelOrderById('${escapeJsSingle(s.orderIds[0])}')">払戻</button>`
-        : `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="refundSale(${originalIdx})">払戻</button>`;
+        ? `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="cancelOrderById('${escapeJsSingle(s.orderIds[0])}')">払い戻し</button>`
+        : `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="refundSale(${originalIdx})">払い戻し</button>`;
       const actionButtonsHtml = s.refunded
         ? `
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
-          <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintRefundSlipFromHistory(${originalIdx})">払い戻し伝票</button>
+          <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintRefundSlipFromHistory(${originalIdx})">${s.isItemRefund ? "返品伝票" : s.cancelled ? "キャンセル伝票" : "払い戻し伝票"}</button>
         `
         : s.isReservationSale
           ? `
@@ -7075,8 +7236,9 @@ tr.prod-drag-over {
       `;
     }).join("");
 
+    const taxSign = Number(sale.grandTotal || 0) < 0 ? -1 : 1;
     const taxRows = Array.isArray(sale.taxBreakdown) && sale.taxBreakdown.length > 0
-      ? sale.taxBreakdown.map(t => `<div>税率 ${t.rate}%: 対象 ¥${Math.round(Number(t.taxableAmount || 0)).toLocaleString()} / 内税 ¥${Math.round(Number(t.taxAmount || 0)).toLocaleString()}</div>`).join("")
+      ? sale.taxBreakdown.map(t => `<div>税率 ${t.rate}%: 対象 ¥${(taxSign * Math.abs(Math.round(Number(t.taxableAmount || 0)))).toLocaleString()} / 内税 ¥${(taxSign * Math.abs(Math.round(Number(t.taxAmount || 0)))).toLocaleString()}</div>`).join("")
       : `<div>内消費税: ¥${Math.round(Number(sale.tax || 0)).toLocaleString()}</div>`;
 
     const cashierLine = storeData.staffTrackingEnabled
@@ -7089,7 +7251,7 @@ tr.prod-drag-over {
 
     const cashlessList = getCashlessPayments(sale);
     const cashlessDetailHtml = cashlessList.length > 0
-      ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${Math.round(Number(p.amount || 0)).toLocaleString()}</li>`).join("")
+      ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${((sale.refunded ? -1 : 1) * Math.round(Number(p.amount || 0))).toLocaleString()}</li>`).join("")
       : "<li>該当なし</li>";
     const settlementStatus = formatCashlessSettlementStatus(sale);
     const canToggleSettlement = !sale.refunded && !sale.isReservationSale && cashlessList.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
@@ -7105,11 +7267,11 @@ tr.prod-drag-over {
         <div><strong>支払方法:</strong> ${escapeHtml(sale.paymentMethod)}</div>
         <div><strong>キャッシュレス内訳:</strong><ul style="margin: 4px 0 6px 18px;">${cashlessDetailHtml}</ul></div>
         <div><strong>入金確認ステータス:</strong> ${escapeHtml(settlementStatus)}${settlementBtnHtml}</div>
-        <div><strong>状態:</strong> ${sale.refunded ? "払戻/取消" : sale.isReservationSale ? "予約" : "完了"}</div>
+        <div><strong>状態:</strong> ${saleStatusLabel(sale)}</div>
         ${sale.memberCode ? `<div><strong>会員:</strong> ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)}) / 残高利用 ¥${Number(sale.balanceUsed || 0).toLocaleString()} / ポイント利用 ${Number(sale.pointsUsed || 0).toLocaleString()} pt / 付与 ${Number(sale.earnedPoints || 0).toLocaleString()} pt <button type="button" style="padding:2px 8px; font-size:12px;" onclick="openSaleMember(${idx})">会員情報を見る</button></div>` : ""}
         ${sale.orderCodes?.length ? `<div><strong>モバイル番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
         ${sale.couponCode ? `<div><strong>クーポン:</strong> ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
-        ${sale.memberRefundSummary ? `<div><strong>会員払戻:</strong> ${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
+        ${sale.memberRefundSummary ? `<div><strong>会員処理:</strong> ${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
       </div>
       <table style="margin-bottom: 12px;">
         <thead>
@@ -7119,7 +7281,7 @@ tr.prod-drag-over {
       </table>
       <div style="border-top: 1px solid #ccc; padding-top: 8px;">
         <div><strong>小計:</strong> ¥${Math.round(Number(sale.subtotal || 0)).toLocaleString()}</div>
-        <div><strong>割引額:</strong> -¥${Math.round(Number(sale.totalDiscount || 0)).toLocaleString()}</div>
+        <div><strong>${sale.refunded || sale.cancelled ? "金額調整額" : "割引額"}:</strong> ${-Math.round(Number(sale.totalDiscount || 0)) < 0 ? "-" : ""}¥${Math.abs(Math.round(Number(sale.totalDiscount || 0))).toLocaleString()}</div>
         ${taxRows}
         <div style="font-size: 16px; font-weight: bold; margin-top: 4px;"><strong>合計:</strong> ¥${Math.round(Number(sale.grandTotal || 0)).toLocaleString()}</div>
       </div>
@@ -7169,11 +7331,12 @@ tr.prod-drag-over {
   function calcSaleTaxByRate(sale) {
     const map = new Map();
     if (Array.isArray(sale.taxBreakdown) && sale.taxBreakdown.length > 0) {
+      const breakdownSign = Number(sale.grandTotal || 0) < 0 ? -1 : 1;
       sale.taxBreakdown.forEach(t => {
         const r = normalizeTaxRate(t.rate);
         const prev = map.get(r) || { rate: r, taxableAmount: 0, taxAmount: 0 };
-        prev.taxableAmount += Math.round(Number(t.taxableAmount || 0));
-        prev.taxAmount += Math.round(Number(t.taxAmount || 0));
+        prev.taxableAmount += breakdownSign * Math.abs(Math.round(Number(t.taxableAmount || 0)));
+        prev.taxAmount += breakdownSign * Math.abs(Math.round(Number(t.taxAmount || 0)));
         map.set(r, prev);
       });
       return map;
@@ -7199,11 +7362,14 @@ tr.prod-drag-over {
   function formatCashlessBreakdownText(sale) {
     const list = getCashlessPayments(sale);
     if (list.length === 0) return "-";
-    return list.map(p => `${p.method}: ¥${Math.round(Number(p.amount || 0)).toLocaleString()}`).join(" / ");
+    const sign = sale.refunded ? -1 : 1;
+    return list.map(p => `${p.method}: ¥${(sign * Math.round(Number(p.amount || 0))).toLocaleString()}`).join(" / ");
   }
 
   function formatCashlessSettlementStatus(sale) {
-    if (sale.refunded) return "払戻済";
+    if (sale.isItemRefund) return "返品済";
+    if (sale.cancelled) return "キャンセル済";
+    if (sale.refunded) return "払い戻し済";
     const list = getCashlessPayments(sale);
     if (list.length === 0) return "対象外(現金等)";
     if (sale.cashlessSettlementStatus === "settled") return "入金確認済";
@@ -7331,7 +7497,7 @@ tr.prod-drag-over {
 
     const salesSheetData = targetRows.map(s => {
       const rateMap = calcSaleTaxByRate(s);
-      const sign = s.refunded ? -1 : 1;
+      const sign = Number(s.grandTotal || 0) < 0 ? 1 : s.refunded ? -1 : 1;
       const memberInfo = resolveSaleMemberInfo(s, lookupMaps);
       const row = {
         "日時": new Date(s.createdAt).toLocaleString("ja-JP"),
@@ -7341,10 +7507,10 @@ tr.prod-drag-over {
         "年齢層": memberInfo.ageGroup,
         "担当者": storeData.staffTrackingEnabled ? (s.cashier || "未設定") : "記録OFF",
         "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
-        "小計": Math.round(Number(s.subtotal || 0)),
-        "割引額": Math.round(Number(s.totalDiscount || 0)),
-        "合計金額": Math.round(Number(s.grandTotal || 0)),
-        "内消費税合計": Math.round(Number(s.tax || 0))
+        "小計": Math.round(Number(s.subtotal || 0)) * sign,
+        "割引・金額調整額": Math.round(Number(s.totalDiscount || 0)) * sign,
+        "合計金額": Math.round(Number(s.grandTotal || 0)) * sign,
+        "内消費税合計": Math.round(Number(s.tax || 0)) * sign
       };
       sortedRates.forEach(r => {
         const entry = rateMap.get(r) || { taxableAmount: 0, taxAmount: 0 };
@@ -7352,19 +7518,20 @@ tr.prod-drag-over {
         row[`税率${r}%内消費税`] = Math.round(Number(entry.taxAmount || 0)) * sign;
       });
       const cashlessList = getCashlessPayments(s);
+      const cashlessSign = Number(s.grandTotal || 0) < 0 ? -1 : sign;
       const cashlessByMethod = {};
       cashlessList.forEach(p => {
         const m = p.method;
-        cashlessByMethod[m] = (cashlessByMethod[m] || 0) + Math.round(Number(p.amount || 0)) * sign;
+        cashlessByMethod[m] = (cashlessByMethod[m] || 0) + Math.round(Number(p.amount || 0)) * cashlessSign;
       });
       row["支払方法"] = s.paymentMethod;
       row["キャッシュレス内訳"] = formatCashlessBreakdownText(s);
-      row["キャッシュレス合計"] = cashlessList.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0) * sign;
+      row["キャッシュレス合計"] = cashlessList.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0) * cashlessSign;
       row["入金確認ステータス"] = formatCashlessSettlementStatus(s);
       Object.entries(cashlessByMethod).forEach(([method, amt]) => {
         row[`決済内訳_${method}`] = amt;
       });
-      row["状態"] = s.refunded ? "払戻/取消" : "完了";
+      row["状態"] = saleStatusLabel(s);
       return row;
     });
 
@@ -7380,11 +7547,11 @@ tr.prod-drag-over {
     const paymentTotals = {};
 
     targetRows.forEach(s => {
-      const sign = s.refunded ? -1 : 1;
+      const sign = Number(s.grandTotal || 0) < 0 ? 1 : s.refunded ? -1 : 1;
       const rateMap = calcSaleTaxByRate(s);
 
-      if (!s.refunded) {
-        validSalesCount += 1;
+      if (!s.refunded || Number(s.grandTotal || 0) < 0) {
+        if (!s.refunded) validSalesCount += 1;
         totalDiscountSum += Math.round(Number(s.totalDiscount || 0));
         totalTaxSum += Math.round(Number(s.tax || 0));
         grandTotalSum += Math.round(Number(s.grandTotal || 0));
@@ -7394,8 +7561,8 @@ tr.prod-drag-over {
         sortedRates.forEach(r => {
           const entry = rateMap.get(r) || { taxableAmount: 0, taxAmount: 0 };
           const sumEntry = rateSummaryMap.get(r);
-          sumEntry.validTaxable += Math.round(Number(entry.taxableAmount || 0));
-          sumEntry.validTax += Math.round(Number(entry.taxAmount || 0));
+          sumEntry.validTaxable += Math.round(Number(entry.taxableAmount || 0)) * sign;
+          sumEntry.validTax += Math.round(Number(entry.taxAmount || 0)) * sign;
         });
       }
 
@@ -7470,7 +7637,7 @@ tr.prod-drag-over {
 
     const summaryData = [
       { "項目": "有効取引件数", "値": validSalesCount },
-      { "項目": "総割引額合計", "値": totalDiscountSum },
+      { "項目": "総割引・金額調整額合計", "値": totalDiscountSum },
       { "項目": "内消費税合計", "値": totalTaxSum },
       { "項目": "純売上合計(税込)", "値": grandTotalSum },
       ...sortedRates.map(r => {
@@ -7483,9 +7650,10 @@ tr.prod-drag-over {
       })),
       ...Object.entries(
         targetRows.reduce((acc, s) => {
-          if (s.refunded) return acc;
+          if (s.refunded && Number(s.grandTotal || 0) >= 0) return acc;
+          const cashlessSign = Number(s.grandTotal || 0) < 0 ? -1 : 1;
           getCashlessPayments(s).forEach(p => {
-            acc[p.method] = (acc[p.method] || 0) + Math.round(Number(p.amount || 0));
+            acc[p.method] = (acc[p.method] || 0) + cashlessSign * Math.round(Number(p.amount || 0));
           });
           return acc;
         }, {})
@@ -7520,9 +7688,13 @@ tr.prod-drag-over {
       const snap = await tx.get(saleRef);
       if (!snap.exists()) throw new Error("販売履歴が見つかりません");
       const fresh = { id: snap.id, ...snap.data() };
-      if (fresh.refunded) throw new Error("この会計はすでに払い戻し済みです");
+      if (fresh.refunded) throw new Error(fresh.cancelled
+        ? "この会計はすでにキャンセル済みです"
+        : "この会計はすでに払い戻し済みです");
       tx.update(saleRef, {
         refunded: true,
+        cancelled: Boolean(options.isCancellation),
+        cancelledAt: options.isCancellation ? new Date().toISOString() : "",
         refundedAt: new Date().toISOString(),
         refundTransactionId,
         refundedBy: getActiveCashierName(),
@@ -7625,7 +7797,8 @@ tr.prod-drag-over {
     if (memberRefundSummary || memberWarning) {
       await updateDoc(saleRef, { memberRefundSummary, memberRefundWarning: memberWarning }).catch(() => {});
     }
-    writeAuditLog("sale_refund", `${claimedSale.transactionId || claimedSale.id} ${yen(claimedSale.grandTotal)} ${memberRefundSummary}`);
+    writeAuditLog(options.isCancellation ? "sale_cancel" : "sale_refund",
+      `${claimedSale.transactionId || claimedSale.id} ${yen(claimedSale.grandTotal)} ${memberRefundSummary}`);
     return { claimedSale, refundTransactionId, memberRefundSummary, memberWarning };
   }
 
@@ -7656,8 +7829,10 @@ tr.prod-drag-over {
     };
     await renderAdminSales();
     await refreshOrderBoard().catch(() => {});
+    document.getElementById("refund-complete-title").textContent = "払い戻し完了";
+    document.getElementById("refund-complete-print-btn").textContent = "払い戻し伝票を印刷する";
     document.getElementById("refund-complete-summary").textContent =
-      `払戻合計: -¥${Math.abs(Math.round(Number(claimedSale.grandTotal || 0))).toLocaleString()}${memberRefundSummary ? ` / ${memberRefundSummary}` : ""}${memberWarning ? ` / ${memberWarning}` : ""}`;
+      `払い戻し合計: -¥${Math.abs(Math.round(Number(claimedSale.grandTotal || 0))).toLocaleString()}${memberRefundSummary ? ` / ${memberRefundSummary}` : ""}${memberWarning ? ` / ${memberWarning}` : ""}`;
     document.getElementById("refund-complete-modal").classList.remove("hidden");
   };
 
@@ -7717,6 +7892,7 @@ tr.prod-drag-over {
     await saveStoreData();
     renderMemberCardSettings();
     renderMemberCheckoutStatus();
+    renderManagedMember();
     syncFeatureUi();
     writeAuditLog("member_card_settings", `ポイント:${storeData.pointCardEnabled} 残高:${storeData.balanceCardEnabled} 付与率:${storeData.pointRatePercent}%`);
     alert("会員カード設定を保存しました。");
@@ -7832,6 +8008,9 @@ tr.prod-drag-over {
   };
 
   window.openBarcodeScannerModal = async (target) => {
+    if (target === "member" && !memberQrAvailable()) {
+      return alert("会員QR機能は現在OFFです。");
+    }
     barcodeScanTarget = target;
     const isSelf = Boolean(
       (typeof isSelfCheckout !== "undefined" && isSelfCheckout) ||
@@ -7996,13 +8175,17 @@ tr.prod-drag-over {
 
     // 2. 会員QR（トークン付きQR / 旧会員番号）→ バーコード読取段階でも会員適用
     const parsedMemberQr = parseMemberQrPayload(code);
+    if (parsedMemberQr.memberCode && !memberQrAvailable()) {
+      alert("会員QR機能は現在OFFです。");
+      return;
+    }
     if (parsedMemberQr.memberCode) {
       const memberCode = parsedMemberQr.memberCode;
       console.log("[handlePosBarcodeScan] memberCode:", memberCode);
 
       (async () => {
         if (await loadMemberByCodeForPos(code)) {
-          alert(`会員QRを読み取りました: ${memberCode}`);
+          alert(`会員QRを読み取りました: ${activeMember?.name || ""} (${memberCode})`);
         }
       })();
       return;
@@ -8136,15 +8319,28 @@ tr.prod-drag-over {
     return plain ? { memberCode: plain[0].toUpperCase(), token: "" } : { memberCode: "", token: "" };
   }
 
-  function validateMemberQr(member, parsed) {
+  function validateMemberQrWithHash(member, parsed, parsedTokenHash = "") {
     if (!member) return { ok: false, message: "会員が見つかりません" };
     if (member.suspended) return { ok: false, message: "この会員カードは一時停止中です" };
     if (member.qrEnabled === false) return { ok: false, message: "この会員QRは無効化されています。店舗で再発行してください。" };
-    if (member.qrToken && parsed.token !== member.qrToken) {
-      return { ok: false, message: "この会員QRは古いか無効です。最新のQRコードを使ってください。" };
+    if (member.qrTokenHash) {
+      if (!parsed.token || parsedTokenHash !== member.qrTokenHash) {
+        return { ok: false, message: "この会員QRは古いか無効です。最新のQRコードを使ってください。" };
+      }
+    } else if (member.qrToken) {
+      if (parsed.token !== member.qrToken) {
+        return { ok: false, message: "この会員QRは古いか無効です。最新のQRコードを使ってください。" };
+      }
+    } else if (parsed.token) {
+      return { ok: false, message: "この会員QRは無効です" };
     }
-    if (!member.qrToken && parsed.token) return { ok: false, message: "この会員QRは無効です" };
     return { ok: true, message: "" };
+  }
+  async function validateMemberQr(member, parsed) {
+    const parsedTokenHash = parsed?.token
+      ? await memberQrTokenHash(parsed.memberCode, parsed.token)
+      : "";
+    return validateMemberQrWithHash(member, parsed, parsedTokenHash);
   }
 
   async function disableManagedMemberQr() {
@@ -8173,19 +8369,30 @@ tr.prod-drag-over {
     if (!confirmMemberDataChange("会員QRの再発行")) return;
     const memberId = managedMember.id;
     const previousMember = { ...managedMember };
+    const qrToken = randomToken(24);
+    const qrTokenHash = await memberQrTokenHash(managedMember.memberCode, qrToken);
     const updated = await runTransaction(db, async (tx) => {
       const ref = memberRef(memberId);
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("会員が見つかりませんでした");
       const data = snap.data();
       const patch = {
-        qrToken: randomToken(24),
+        qrTokenHash,
         qrEnabled: true,
         qrVersion: Math.max(1, Math.round(Number(data.qrVersion || 1))) + 1,
-        qrReissuedAt: new Date().toISOString()
+        qrReissuedAt: new Date().toISOString(),
+        qrToken: deleteField()
       };
       tx.update(ref, patch);
-      return { id: memberId, ...data, ...patch };
+      tx.set(memberProfileRef(memberId), {
+        memberCode: managedMember.memberCode,
+        name: managedMember.name || "",
+        gender: managedMember.gender || "未回答",
+        birthdate: managedMember.birthdate || "",
+        qrToken,
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      return { ...managedMember, ...data, ...patch, qrToken };
     });
     upsertMember(updated);
     await deleteMemberQrLookup(previousMember).catch(e => console.error("[member lookup]", e));
@@ -8502,10 +8709,10 @@ tr.prod-drag-over {
     }
     if (coupon.memberOnly && !member) throw new Error("このクーポンは会員限定です。会員QRを読み取ってください。");
     if (coupon.birthdayOnly) {
-      const birth = String(member?.birthdate || "");
+      const birth = String(member?.birthdate || member?.birthMonthDay || "");
       const today = new Date();
       const todayMd = `${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      if (!birth || birth.slice(5) !== todayMd) throw new Error("このクーポンは誕生日当日の会員だけ使えます");
+      if (!birth || birth.slice(-5) !== todayMd) throw new Error("このクーポンは誕生日当日の会員だけ使えます");
     }
     return { ...coupon, code, discountAmount: couponDiscountAmount(coupon, subtotal) };
   }
@@ -8546,7 +8753,7 @@ tr.prod-drag-over {
   }
 
   function memberPaymentAvailableForCustomer(store = storeData) {
-    return Boolean(store?.mobileMemberPaymentEnabled && store?.balanceCardEnabled);
+    return Boolean(store?.mobileMemberPaymentEnabled && memberQrAvailable(store));
   }
 
   function syncCustomerPaymentAmounts() {
@@ -8655,15 +8862,19 @@ tr.prod-drag-over {
     const points = Math.max(0, Math.round(Number(member?.points || 0)));
     const reservedPoints = Math.max(0, Math.round(Number(member?.reservedPoints || 0)));
     const availablePoints = Math.max(0, points - reservedPoints);
-    const balanceSufficient = availableBalance >= totalAmount;
-    const maxPointsUsable = Math.min(availablePoints, totalAmount);
+    const balanceEnabled = Boolean(store.balanceCardEnabled);
+    const pointsEnabled = Boolean(store.pointCardEnabled);
+    const balanceSufficient = balanceEnabled
+      ? availableBalance >= totalAmount
+      : availablePoints >= totalAmount;
+    const maxPointsUsable = pointsEnabled ? Math.min(availablePoints, totalAmount) : 0;
     const requestedPoints = usePoints === true
       ? maxPointsUsable
       : Math.max(0, Math.floor(Number(usePoints || 0)));
-    const pointsUsed = balanceSufficient && store.pointCardEnabled
-      ? Math.min(maxPointsUsable, requestedPoints)
+    const pointsUsed = balanceSufficient && pointsEnabled
+      ? (balanceEnabled ? Math.min(maxPointsUsable, requestedPoints) : totalAmount)
       : 0;
-    const balanceUsed = balanceSufficient ? totalAmount - pointsUsed : 0;
+    const balanceUsed = balanceSufficient && balanceEnabled ? totalAmount - pointsUsed : 0;
     const paidAmount = balanceUsed + pointsUsed;
     const earnedPoints = balanceSufficient && store.pointCardEnabled
       ? Math.floor(totalAmount * Number(store.pointRatePercent ?? 1) / 100)
@@ -8685,7 +8896,7 @@ tr.prod-drag-over {
       balance,
       points,
       balanceSufficient,
-      shortage: Math.max(0, totalAmount - availableBalance),
+      shortage: Math.max(0, totalAmount - (balanceEnabled ? availableBalance : availablePoints)),
       localAmount: Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       balanceUsed,
       pointsUsed,
@@ -8771,16 +8982,16 @@ tr.prod-drag-over {
       const member = pendingMemberPayment.member;
       if (!preview.balanceSufficient) {
         panel.innerHTML = `<div class="customer-payment-panel">
-          <h3>残高不足のため支払えません</h3>
-          <p style="text-align:center;"><strong>${escapeHtml(member.name)} 様</strong>（${escapeHtml(member.memberCode)}）<br>
-          <span class="feature-muted">残高 ${yen(preview.balance)} / ポイント ${pointsText(preview.points)}</span></p>
+          <h3>${storeData.balanceCardEnabled ? "残高不足" : "ポイント不足"}のため支払えません</h3>
+          <p style="text-align:center;"><strong>${member.name ? `${escapeHtml(member.name)} 様` : "会員"}</strong>（${escapeHtml(member.memberCode)}）<br>
+          <span class="feature-muted">${[storeData.balanceCardEnabled ? `残高 ${yen(preview.balance)}` : "", storeData.pointCardEnabled ? `ポイント ${pointsText(preview.points)}` : ""].filter(Boolean).join(" / ")}</span></p>
           <div class="customer-payment-summary">
             <div class="row"><span>会員カード払いに必要な金額</span><strong>${yen(preview.totalAmount)}</strong></div>
-            <div class="row"><span>現在のカード残高</span><strong>${yen(preview.balance)}</strong></div>
+            <div class="row"><span>${storeData.balanceCardEnabled ? "現在のカード残高" : "現在のポイント"}</span><strong>${storeData.balanceCardEnabled ? yen(preview.balance) : pointsText(preview.points)}</strong></div>
             <div class="row" style="color:var(--red);"><span>不足額</span><strong>${yen(preview.shortage)}</strong></div>
             <div class="row" style="font-size:18px;"><span>現地払い金額</span><strong>${yen(preview.localAmount)}</strong></div>
           </div>
-          <p class="feature-muted">残高不足の場合は一部支払いはできません。会員価格・クーポン・ポイント付与は適用されず、全額を現地でお支払いください。</p>
+          <p class="feature-muted">不足している場合は一部支払いはできません。会員価格・クーポン・ポイント付与は適用されず、全額を現地でお支払いください。</p>
           <div style="display:grid; gap:8px; margin-top:12px;">
             <button type="button" class="primary" style="padding:16px; font-size:17px;" onclick="chooseCustomerLocalPayment()">現地払いに進む</button>
             ${customerCommentButtonHtml()}
@@ -8792,8 +9003,8 @@ tr.prod-drag-over {
       }
       panel.innerHTML = `<div class="customer-payment-panel">
         <h3>会員カード払いの確認</h3>
-        <p style="text-align:center;"><strong>${escapeHtml(member.name)} 様</strong>（${escapeHtml(member.memberCode)}）<br>
-        <span class="feature-muted">残高 ${yen(preview.balance)} / ポイント ${pointsText(preview.points)}</span></p>
+        <p style="text-align:center;"><strong>${member.name ? `${escapeHtml(member.name)} 様` : "会員"}</strong>（${escapeHtml(member.memberCode)}）<br>
+        <span class="feature-muted">${[storeData.balanceCardEnabled ? `残高 ${yen(preview.balance)}` : "", storeData.pointCardEnabled ? `ポイント ${pointsText(preview.points)}` : ""].filter(Boolean).join(" / ")}</span></p>
         ${preview.couponError ? `<p style="color:var(--red); font-weight:bold; margin-top:10px;">クーポンは使えませんでした：${escapeHtml(preview.couponError)}</p>` : ""}
         <div class="customer-payment-summary">
           <div class="row"><span>番号発行時の合計</span><strong>${yen(preview.originalTotal)}</strong></div>
@@ -8801,12 +9012,12 @@ tr.prod-drag-over {
           ${preview.autoDiscountAmount ? `<div class="row" style="color:var(--red);"><span>自動割引</span><strong>-${yen(preview.autoDiscountAmount)}</strong></div>` : ""}
           ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
-          <div class="row"><span>カード残高で支払う</span><strong id="customer-balance-use-amount">${yen(preview.balanceUsed)}</strong></div>
-          <div class="row"><span>ポイントで支払う</span><strong id="customer-points-use-amount">${preview.pointsUsed.toLocaleString()} pt</strong></div>
+          ${storeData.balanceCardEnabled ? `<div class="row"><span>カード残高で支払う</span><strong id="customer-balance-use-amount">${yen(preview.balanceUsed)}</strong></div>` : ""}
+          ${storeData.pointCardEnabled ? `<div class="row"><span>ポイントで支払う</span><strong id="customer-points-use-amount">${preview.pointsUsed.toLocaleString()} pt</strong></div>` : ""}
           ${preview.earnedPoints ? `<div class="row"><span>付与予定ポイント</span><strong>${preview.earnedPoints.toLocaleString()} pt</strong></div>` : ""}
         </div>
         <div style="display:grid; gap:8px;">
-          ${storeData.pointCardEnabled && preview.maxPointsUsable > 0 ? `
+          ${storeData.balanceCardEnabled && storeData.pointCardEnabled && preview.maxPointsUsable > 0 ? `
           <label style="font-weight:bold; text-align:left;">使うポイント
             <span style="display:flex; gap:8px; margin-top:6px;">
               <input type="number" id="customer-points-use-input" min="0" max="${preview.maxPointsUsable}" step="1" inputmode="numeric" value="${preview.pointsUsed}" oninput="updatePendingMemberPaymentPoints(this.value)" onchange="updatePendingMemberPaymentPoints(this.value, true)" style="flex:1;">
@@ -8934,7 +9145,7 @@ tr.prod-drag-over {
     try {
       const member = await findMemberByQrForCustomer(parsed);
       if (!member) return alert("会員が見つかりません。店舗側で一度会員カード画面を開いてから、もう一度お試しください。");
-      const validation = validateMemberQr(member, parsed);
+      const validation = await validateMemberQr(member, parsed);
       if (!validation.ok) return alert(validation.message);
       customerMember = member;
       customerMemberQrPayload = String(raw || "").trim();
@@ -8969,12 +9180,15 @@ tr.prod-drag-over {
     const pointsInput = byId("customer-points-use-input");
     if (pointsInput) window.updatePendingMemberPaymentPoints(pointsInput.value);
     if (!pendingMemberPayment.preview.balanceSufficient) {
-      alert("残高不足のため会員カードでは支払えません。全額を現地でお支払いください。");
+      alert("残高またはポイント不足のため会員カードでは支払えません。全額を現地でお支払いください。");
       window.chooseCustomerLocalPayment();
       return;
     }
     const pending = pendingMemberPayment;
     const parsedQr = parseMemberQrPayload(pending.payload);
+    const parsedQrTokenHash = parsedQr.token
+      ? await memberQrTokenHash(parsedQr.memberCode, parsedQr.token)
+      : "";
     isPayingCustomerOrder = true;
     renderCustomerPaymentPanel();
     try {
@@ -9001,13 +9215,13 @@ tr.prod-drag-over {
           throw new Error("この注文はすでに支払い処理が始まっています");
         }
         const member = { id: memberSnap.id, ...memberSnap.data() };
-        const validation = validateMemberQr(member, parsedQr);
+        const validation = validateMemberQrWithHash(member, parsedQr, parsedQrTokenHash);
         if (!validation.ok) throw new Error(validation.message);
         const preview = calculateMemberPaymentPreview(
           order, member, pending.useBalance, pending.usePoints, freshStore
         );
         if (!preview.balanceSufficient) {
-          throw new Error("残高不足のため会員カードでは支払えません。全額を現地でお支払いください。");
+          throw new Error("残高またはポイント不足のため会員カードでは支払えません。全額を現地でお支払いください。");
         }
         if (preview.totalAmount !== pending.preview.totalAmount
           || preview.balanceUsed !== pending.preview.balanceUsed
@@ -9324,7 +9538,8 @@ tr.prod-drag-over {
     if (order?.checkoutCompletedAt) return "お会計済み";
     if (order?.paymentStatus === "paid") return Number(order.totalAmount || 0) <= 0 ? "支払い不要" : "事前支払い済み";
     if (order?.paymentStatus === "partial") return `一部支払い済み（残り ${yen(order.amountDue)})`;
-    if (order?.paymentStatus === "refunded") return "返金済み";
+    if (order?.memberPaymentSettlementStatus === "cancelled") return "キャンセル済み";
+    if (order?.paymentStatus === "refunded") return "払い戻し済み";
     if (order?.memberPaymentAppliedAt || order?.memberId) return `現地払い（残り ${yen(order.amountDue)})`;
     if (order?.paymentMethodChoice === "pending") return "支払い方法未選択";
     return "現地払い";
@@ -9438,7 +9653,7 @@ tr.prod-drag-over {
     if (!submittedOrderDocId) return alert("キャンセル対象の注文が見つかりません");
     const order = submittedOrderData || {};
     if (order.paymentStatus !== "unpaid" || order.memberId || order.memberPaymentAppliedAt) {
-      return alert("支払い処理が始まった注文は店舗でキャンセル・返金してください");
+      return alert("支払い処理が始まった注文は店舗でキャンセル・払い戻ししてください");
     }
     if (!confirm("この注文をキャンセルしますか？")) return;
     await updateDoc(doc(db, "stores", storeId, "orders", submittedOrderDocId), {
@@ -9574,7 +9789,11 @@ tr.prod-drag-over {
     }
     const loadDisabled = order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId;
     actions.push(`<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${loadDisabled ? "disabled" : ""}>レジに読み込む</button>`);
-    actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">キャンセル</button>`);
+    const cancelLabel = ["paid", "partial"].includes(order.paymentStatus)
+      && !isReservedMemberPayment(order)
+      ? "払い戻し"
+      : "キャンセル";
+    actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${cancelLabel}</button>`);
     return `
       <article class="order-card ${order.status === "ready" ? "ready" : ""}">
         <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
@@ -9661,8 +9880,7 @@ tr.prod-drag-over {
       const transactionId = generateTransactionId();
       let member = null;
       if (order.memberId) {
-        const snap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
-        if (snap.exists()) member = { id: snap.id, ...snap.data() };
+        member = await loadMergedMemberById(order.memberId);
       }
       const memberAfter = member && isReservedMemberPayment(order)
         ? {
@@ -9710,8 +9928,7 @@ tr.prod-drag-over {
       const transactionId = generateTransactionId();
       let member = null;
       if (order.memberId) {
-        const snap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
-        if (snap.exists()) member = { id: snap.id, ...snap.data() };
+        member = await loadMergedMemberById(order.memberId);
       }
       const memberAfter = member && isReservedMemberPayment(order)
         ? {
@@ -9767,12 +9984,13 @@ tr.prod-drag-over {
       return alert("この注文はすでにキャンセル済みです。");
     }
     const isPaid = ["paid", "partial"].includes(order.paymentStatus);
-    const paidNote = isReservedMemberPayment(order)
-      ? "\n販売履歴に払い戻しとして記録し、会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
+    const isCancellation = isReservedMemberPayment(order);
+    const paidNote = isCancellation
+      ? "\n販売履歴にキャンセルとして記録し、会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
       : isPaid
         ? `\n販売履歴に払い戻しとして記録し、会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻します。`
         : "";
-    if (!confirm(`注文番号 ${order.orderCode} をキャンセルしますか？${paidNote}`)) return;
+    if (!confirm(`注文番号 ${order.orderCode} を${isPaid && !isCancellation ? "払い戻し" : "キャンセル"}しますか？${paidNote}`)) return;
 
     if (isPaid) {
       try {
@@ -9789,8 +10007,7 @@ tr.prod-drag-over {
         if (!sale) {
           let member = null;
           if (order.memberId) {
-            const memberSnap = await getDoc(doc(db, "stores", storeId, "members", order.memberId));
-            if (memberSnap.exists()) member = { id: memberSnap.id, ...memberSnap.data() };
+            member = await loadMergedMemberById(order.memberId);
           }
           const saleRecord = buildPrepaidOrderSaleRecord(order, generateTransactionId(), member);
           const saleRef = await addDoc(collection(db, "stores", storeId, "sales"), saleRecord);
@@ -9807,11 +10024,12 @@ tr.prod-drag-over {
         } else {
           await performSaleRefund(sale, {
             source: "order_board_cancel",
+            isCancellation,
             restoreStock: Boolean(order.stockDeducted || order.checkoutCompletedAt),
             reservedOrder: isReservedMemberPayment(order) ? order : null
           });
         }
-        writeAuditLog("order_cancel", `${order.orderCode} 販売履歴払い戻し`);
+        writeAuditLog("order_cancel", `${order.orderCode} 販売履歴${isCancellation ? "キャンセル" : "払い戻し"}`);
         await refreshOrderBoard();
         closeModal("order-lookup-modal");
         // Go to the sales history and show the refunded record.
@@ -9824,7 +10042,7 @@ tr.prod-drag-over {
         if (saleIdx >= 0) window.openSaleDetailModal(saleIdx);
       } catch (e) {
         console.error("[cancelOrderById] refund error", e);
-        alert(e?.message || "キャンセル／払い戻しに失敗しました");
+        alert(e?.message || `${isCancellation ? "キャンセル" : "払い戻し"}に失敗しました`);
       }
       return;
     }
@@ -10072,7 +10290,7 @@ tr.prod-drag-over {
       }
       tx.update(ref, patch);
       tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), logEntry);
-      return { id: member.id, ...data, ...patch };
+      return { ...member, ...data, ...patch, id: member.id };
     });
   }
 
@@ -10084,6 +10302,8 @@ tr.prod-drag-over {
       resolvedId = snap.docs[0].id;
     }
     if (!resolvedId) throw new Error("会員が特定できません");
+    const profileSnap = await getDoc(memberProfileRef(resolvedId)).catch(() => null);
+    const profile = profileSnap?.exists() ? profileSnap.data() : {};
     return runTransaction(db, async (tx) => {
       const ref = doc(db, "stores", storeId, "members", resolvedId);
       const snap = await tx.get(ref);
@@ -10105,14 +10325,15 @@ tr.prod-drag-over {
       };
       tx.update(ref, patch);
       tx.set(doc(collection(db, "stores", storeId, "members", resolvedId, "logs")), {
-        type: "払い戻し・キャンセル",
+        type: String(detail || "").includes("返品") ? "返品"
+          : String(detail || "").includes("キャンセル") ? "キャンセル" : "払い戻し",
         location: storeData.name,
         detail,
         balanceDelta: Math.max(0, Math.round(Number(balanceReturn || 0))),
         pointsDelta,
         createdAt: new Date().toISOString()
       });
-      return { id: resolvedId, ...data, ...patch };
+      return { ...profile, ...data, ...patch, id: resolvedId };
     });
   }
 
@@ -10582,8 +10803,22 @@ tr.prod-drag-over {
       const logs = snap.docs.map(d => d.data())
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
         .slice(0, 100);
+      const actionLabels = {
+        coupon_add: "クーポン追加", coupon_delete: "クーポン削除",
+        coupon_stamp_settings: "クーポン・スタンプ設定",
+        daily_report_print: "日報印刷", feature_settings: "機能設定",
+        item_return: "返品", item_refund: "返品",
+        member_card_settings: "会員カード設定",
+        member_qr_disable: "会員QR無効化", member_qr_reissue: "会員QR再発行",
+        order_board_settings: "注文ボード設定", order_cancel: "注文キャンセル",
+        order_handover: "注文受け渡し", order_prepare: "注文準備開始",
+        sale_cancel: "キャンセル", sale_refund: "払い戻し",
+        self_checkout_passcode_settings: "セルフレジパスコード設定",
+        staff_add: "担当者追加", staff_delete: "担当者削除", staff_edit: "担当者編集",
+        staff_qr_update: "担当者QR更新", store_settings: "店舗設定"
+      };
       body.innerHTML = logs.length ? `<table><thead><tr><th>日時</th><th>操作</th><th>内容</th><th>担当</th></tr></thead><tbody>
-        ${logs.map(l => `<tr><td>${l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : ""}</td><td>${escapeHtml(l.action)}</td><td>${escapeHtml(l.detail)}</td><td>${escapeHtml(l.cashier || "")}</td></tr>`).join("")}
+        ${logs.map(l => `<tr><td>${l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : ""}</td><td>${escapeHtml(actionLabels[l.action] || l.action)}</td><td>${escapeHtml(l.detail)}</td><td>${escapeHtml(l.cashier || "")}</td></tr>`).join("")}
       </tbody></table>` : '<p class="feature-muted">操作履歴はありません</p>';
     } catch (e) {
       body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
@@ -10597,12 +10832,17 @@ tr.prod-drag-over {
       displayBtn.style.opacity = storeData.orderBoardEnabled ? "" : "0.45";
       displayBtn.style.cursor = storeData.orderBoardEnabled ? "" : "not-allowed";
     }
-    byId("refund-member-panel")?.classList.toggle("hidden", !isRefundMode);
+    byId("refund-member-panel")?.classList.toggle("hidden", !isRefundMode || !memberQrAvailable());
     const refundStatus = byId("refund-member-status");
     if (refundStatus) {
-      refundStatus.textContent = activeMember
-        ? `会員: ${activeMember.name} (${activeMember.memberCode}) / 残高 ${yen(activeMember.balance)} / ${pointsText(activeMember.points)}`
-        : "会員へ戻す場合はQRを読み取ってください。";
+      if (!activeMember) {
+        refundStatus.textContent = "会員へ戻す場合はQRを読み取ってください。";
+      } else {
+        const parts = [`会員: ${activeMember.name || ""} (${activeMember.memberCode})`];
+        if (storeData.balanceCardEnabled) parts.push(`残高: ${yen(activeMember.balance)}`);
+        if (storeData.pointCardEnabled) parts.push(`ポイント: ${pointsText(activeMember.points)}`);
+        refundStatus.textContent = parts.join(" / ");
+      }
     }
     byId("checkout-coupon-panel")?.classList.toggle("hidden", !storeData.couponsEnabled);
     if (isCustomerOrderMode) renderCustomerFeaturePanel();
@@ -10621,16 +10861,26 @@ tr.prod-drag-over {
       try { await renderAdminSales(); } catch (_) {}
     }
     const targetDate = dateInput?.value || localDateKey(new Date());
-    const sales = loadedSales.filter(s => s.createdAt && localDateKey(new Date(s.createdAt)) === targetDate);
+    const sales = loadedSales.filter(s =>
+      !s.isReservationSale
+      && s.createdAt
+      && localDateKey(new Date(s.createdAt)) === targetDate);
     const completed = sales.filter(s => !s.refunded && Number(s.grandTotal || 0) >= 0);
     const refunded = sales.filter(s => s.refunded || Number(s.grandTotal || 0) < 0);
     const gross = completed.reduce((sum, s) => sum + Math.round(Number(s.grandTotal || 0)), 0);
     const refunds = refunded.reduce((sum, s) => sum + Math.abs(Math.round(Number(s.grandTotal || 0))), 0);
-    const discounts = completed.reduce((sum, s) => sum + Math.round(Number(s.totalDiscount || 0)), 0);
+    const negativeRefundTotal = refunded
+      .filter(s => Number(s.grandTotal || 0) < 0)
+      .reduce((sum, s) => sum + Math.abs(Math.round(Number(s.grandTotal || 0))), 0);
+    const netSales = gross - negativeRefundTotal;
+    const netSalesRows = sales.filter(s =>
+      (!s.refunded && Number(s.grandTotal || 0) >= 0)
+      || Number(s.grandTotal || 0) < 0);
+    const discounts = netSalesRows.reduce((sum, s) => sum + Math.round(Number(s.totalDiscount || 0)), 0);
     const paymentTotals = {};
     let cashExpected = 0;
     sales.forEach(sale => {
-      const sign = sale.refunded || Number(sale.grandTotal || 0) < 0 ? -1 : 1;
+      const sign = Number(sale.grandTotal || 0) < 0 ? -1 : sale.refunded ? 0 : 1;
       const payments = Array.isArray(sale.payments) && sale.payments.length
         ? sale.payments
         : [{ method: sale.paymentMethod || "不明", amount: Math.abs(Number(sale.grandTotal || 0)) }];
@@ -10643,30 +10893,34 @@ tr.prod-drag-over {
     const countedRaw = byId("report-cash-counted")?.value;
     const counted = countedRaw === "" || countedRaw == null ? null : Math.round(Number(countedRaw || 0));
     const hourly = Array.from({ length: 24 }, () => 0);
-    completed.forEach(s => { hourly[new Date(s.createdAt).getHours()] += Math.round(Number(s.grandTotal || 0)); });
+    netSalesRows.forEach(s => { hourly[new Date(s.createdAt).getHours()] += Math.round(Number(s.grandTotal || 0)); });
     const maxHourly = Math.max(1, ...hourly);
     const productTotals = {};
-    completed.forEach(s => (s.items || []).forEach(i => {
+    netSalesRows.forEach(s => (s.items || []).forEach(i => {
+      const sign = Number(s.grandTotal || 0) < 0 ? -1 : 1;
       const prev = productTotals[i.name] || { qty: 0, amount: 0 };
-      prev.qty += Number(i.qty || 0);
-      prev.amount += Math.round(Number(i.price || 0)) * Number(i.qty || 0);
+      prev.qty += sign * Number(i.qty || 0);
+      prev.amount += sign * Math.round(Number(i.price || 0)) * Number(i.qty || 0);
       productTotals[i.name] = prev;
     }));
     const topProducts = Object.entries(productTotals).sort((a, b) => b[1].amount - a[1].amount).slice(0, 10);
     const memberSales = completed.filter(s => s.memberCode);
     const uniqueMembers = new Set(memberSales.map(s => s.memberCode)).size;
-    const balanceUsed = completed.reduce((s, sale) => s + Number(sale.balanceUsed || 0), 0);
-    const pointsUsed = completed.reduce((s, sale) => s + Number(sale.pointsUsed || 0), 0);
-    const earnedPoints = completed.reduce((s, sale) => s + Number(sale.earnedPoints || 0), 0);
+    const balanceUsed = netSalesRows.reduce((s, sale) =>
+      s + (Number(sale.grandTotal || 0) < 0 ? -1 : 1) * Number(sale.balanceUsed || 0), 0);
+    const pointsUsed = netSalesRows.reduce((s, sale) =>
+      s + (Number(sale.grandTotal || 0) < 0 ? -1 : 1) * Number(sale.pointsUsed || 0), 0);
+    const earnedPoints = netSalesRows.reduce((s, sale) =>
+      s + (Number(sale.grandTotal || 0) < 0 ? -1 : 1) * Number(sale.earnedPoints || 0), 0);
     const lowStock = (storeData.products || []).filter(p => storeData.stockEnabled && Number(p.stock || 0) <= Number(p.lowStockThreshold ?? 5));
 
     body.innerHTML = `
       <div class="report-grid">
-        <div class="report-card"><div class="label">純売上</div><div class="value">${yen(gross - refunds)}</div></div>
+        <div class="report-card"><div class="label">純売上</div><div class="value">${yen(netSales)}</div></div>
         <div class="report-card"><div class="label">会計件数</div><div class="value">${completed.length}件</div></div>
-        <div class="report-card"><div class="label">客単価</div><div class="value">${yen(completed.length ? (gross - refunds) / completed.length : 0)}</div></div>
-        <div class="report-card"><div class="label">返金</div><div class="value">${yen(refunds)}</div></div>
-        <div class="report-card"><div class="label">割引合計</div><div class="value">${yen(discounts)}</div></div>
+        <div class="report-card"><div class="label">客単価</div><div class="value">${yen(completed.length ? netSales / completed.length : 0)}</div></div>
+        <div class="report-card"><div class="label">払い戻し・キャンセル・返品</div><div class="value">${yen(refunds)}</div></div>
+        <div class="report-card"><div class="label">割引・金額調整合計</div><div class="value">${yen(discounts)}</div></div>
         <div class="report-card"><div class="label">現金あるべき額</div><div class="value">${yen(cashExpected)}</div></div>
         <div class="report-card"><div class="label">現金過不足</div><div class="value">${counted == null ? "-" : yen(counted - cashExpected)}</div></div>
         <div class="report-card"><div class="label">会員会計</div><div class="value">${memberSales.length}件 / ${uniqueMembers}人</div></div>
@@ -10692,7 +10946,7 @@ tr.prod-drag-over {
         ${hourly.map((amount, hour) => amount ? `<div class="bar-row"><span>${hour}時</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(amount / maxHourly * 100)}%"></div></div><strong>${yen(amount)}</strong></div>` : "").join("") || '<p class="feature-muted">データなし</p>'}
       </section>`;
     body.dataset.reportDate = targetDate;
-    body.dataset.reportNet = String(gross - refunds);
+    body.dataset.reportNet = String(netSales);
     body.dataset.reportCashExpected = String(cashExpected);
     body.dataset.reportCounted = counted == null ? "" : String(counted);
   }
