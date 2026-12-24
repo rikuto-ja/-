@@ -1574,6 +1574,14 @@ tr.prod-drag-over {
           </div>
         </section>
         <section class="feature-panel" style="text-align:center;">
+          <h3>セルフレジ管轄</h3>
+          <div id="admin-self-monitor-qrcode-container" style="display:inline-block; background:#fff; padding:10px; border:1px solid var(--border); border-radius:4px;"></div>
+          <div id="admin-self-monitor-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
+          <div class="feature-actions" style="justify-content:center; margin-top:8px;">
+            <button type="button" onclick="openSelfMonitor()">この端末で開く</button>
+          </div>
+        </section>
+        <section class="feature-panel" style="text-align:center;">
           <h3>番号呼び出し画面</h3>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" id="open-call-display-btn" onclick="openCallDisplay()">この端末で開く</button>
@@ -1803,6 +1811,21 @@ tr.prod-drag-over {
   </div>
   <div id="customer-display-register-list" style="margin:20px 0;"></div>
   <div id="customer-display-body" style="max-width:760px; margin:24px auto;"></div>
+</div>
+
+<!-- セルフレジ管轄画面 -->
+<div id="self-monitor-screen" class="hidden" style="min-height:100vh; padding:24px; box-sizing:border-box;">
+  <div style="display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
+    <div>
+      <div style="font-size:28px; font-weight:bold;">セルフレジ管轄</div>
+      <div id="self-monitor-status" class="feature-muted">読み込み中…</div>
+    </div>
+    <div class="feature-actions">
+      <button type="button" id="self-monitor-sound-btn" onclick="toggleSelfMonitorSound()">呼び出し音：OFF（タップでON）</button>
+      <button type="button" onclick="returnToPosFromDisplay()">POSに戻る</button>
+    </div>
+  </div>
+  <div id="self-monitor-body" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; margin-top:20px;"></div>
 </div>
 
 <!-- 注文ボード（別画面） -->
@@ -2044,6 +2067,7 @@ tr.prod-drag-over {
   const isCustomerOrderMode = urlParams.get("mode") === "order";
   const isCallDisplayMode = urlParams.get("mode") === "display";
   const isCustomerDisplayMode = urlParams.get("mode") === "customer-display";
+  const isSelfMonitorMode = urlParams.get("mode") === "self-monitor";
   const customerDisplayRegisterId = urlParams.get("register") || "";
   const targetStoreId = urlParams.get("store");
   const initialQrToken = urlParams.get("qr") || "";
@@ -2126,20 +2150,31 @@ tr.prod-drag-over {
 
   let customerDisplayPublishTimer = null;
   function publishCustomerDisplayState(state) {
-    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     clearTimeout(customerDisplayPublishTimer);
     customerDisplayPublishTimer = setTimeout(() => {
       setDoc(getDeviceOpsDocRef(storeId), {
-        customerDisplay: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
+        customerDisplay: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() },
+        selfCheckoutState: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
       }, { merge: true }).catch((err) => console.error("[customerDisplay] error", err));
     }, 120);
   }
   function publishCurrentCustomerDisplay() {
-    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     const totals = calculateTotals();
     const splitPaid = getSplitPaidTotal();
     const remaining = Math.max(0, totals.grandTotal - splitPaid);
     publishCustomerDisplayState({
+      selfCheckout: {
+        isSelfCheckout: Boolean(isSelfCheckout),
+        staffCall: Boolean(staffCallActive),
+        staffCallAt,
+        screen: !document.getElementById("checkout-modal")?.classList.contains("hidden")
+          ? "checkout"
+          : !document.getElementById("checkout-complete-modal")?.classList.contains("hidden")
+            ? "complete" : "cart",
+        globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value } : null
+      },
       status: cart.length ? "cart" : "waiting",
       storeName: storeData.name || "",
       cashier: deviceCurrentCashier || "",
@@ -2299,6 +2334,8 @@ tr.prod-drag-over {
   let cashDeposit = 0;
   let splitPayments = [];
   let splitBillSession = null;
+  let staffCallActive = false;
+  let staffCallAt = "";
   let isSplitPaymentOpen = false;
   let isChargeCompleteFlow = false;
   let activeMember = null;
@@ -2503,7 +2540,7 @@ tr.prod-drag-over {
   } else {
     onAuthStateChanged(auth, async (user) => {
       if (user) {
-        if ((isCallDisplayMode || isCustomerDisplayMode) && targetStoreId && user.uid !== targetStoreId) {
+        if ((isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) && targetStoreId && user.uid !== targetStoreId) {
           currentUser = null;
           document.getElementById("login-screen").classList.remove("hidden");
           document.getElementById("pos-app").classList.add("hidden");
@@ -2515,16 +2552,19 @@ tr.prod-drag-over {
         currentUser = user;
         storeId = user.uid;
         document.getElementById("login-screen").classList.add("hidden");
-        if (isCallDisplayMode || isCustomerDisplayMode) {
+        if (isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) {
           document.getElementById("pos-app").classList.add("hidden");
           document.getElementById("call-display-screen").classList.toggle("hidden", !isCallDisplayMode);
           document.getElementById("customer-display-screen").classList.toggle("hidden", !isCustomerDisplayMode);
+          document.getElementById("self-monitor-screen").classList.toggle("hidden", !isSelfMonitorMode);
           await loadStoreData();
           document.getElementById("pos-app").classList.add("hidden");
           document.getElementById("call-display-screen").classList.toggle("hidden", !isCallDisplayMode);
           document.getElementById("customer-display-screen").classList.toggle("hidden", !isCustomerDisplayMode);
+          document.getElementById("self-monitor-screen").classList.toggle("hidden", !isSelfMonitorMode);
           if (isCallDisplayMode) loadCallDisplay();
-          else loadCustomerDisplay();
+          else if (isCustomerDisplayMode) loadCustomerDisplay();
+          else loadSelfMonitor();
         } else {
           document.getElementById("call-display-screen").classList.add("hidden");
           document.getElementById("pos-app").classList.remove("hidden");
@@ -2546,6 +2586,7 @@ tr.prod-drag-over {
         document.getElementById("pos-app").classList.add("hidden");
         document.getElementById("call-display-screen").classList.add("hidden");
         document.getElementById("customer-display-screen").classList.add("hidden");
+          document.getElementById("self-monitor-screen").classList.add("hidden");
       }
     });
   }
@@ -2577,7 +2618,7 @@ tr.prod-drag-over {
   // 5. 店舗データ読み書き・表示反映
   // =========================================================================
   function startSharedStoreSettingsListener() {
-    if (!currentUser || !storeId || isCallDisplayMode || isCustomerDisplayMode) return;
+    if (!currentUser || !storeId || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     if (sharedStoreSettingsUnsubscribe) sharedStoreSettingsUnsubscribe();
     sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
@@ -2720,6 +2761,8 @@ tr.prod-drag-over {
     syncFeatureUi();
     startOrderBoardListener();
     startSharedStoreSettingsListener();
+    startRemoteCommandListener();
+    publishCurrentCustomerDisplay();
     await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
     if (storeData.mobileMemberPaymentEnabled) {
       await loadMemberDirectory().catch(e => console.error("[member lookup sync]", e));
@@ -3645,6 +3688,7 @@ tr.prod-drag-over {
     if (barcodeBtn) barcodeBtn.disabled = false;
     syncPosActionStatesForMode();
     renderCart();
+    publishCurrentCustomerDisplay();
     await saveStoreData();
     saveDeviceOpsSettings();
   };
@@ -3658,6 +3702,9 @@ tr.prod-drag-over {
   };
 
   window.triggerStaffCall = () => {
+    staffCallActive = true;
+    staffCallAt = new Date().toISOString();
+    publishCurrentCustomerDisplay();
     playStaffCallSound();
     document.getElementById("staff-unlock-pass").value = "";
     document.getElementById("staff-pass-box").classList.add("hidden");
@@ -3671,6 +3718,8 @@ tr.prod-drag-over {
   };
 
   window.cancelStaffCallToSelf = () => {
+    staffCallActive = false;
+    publishCurrentCustomerDisplay();
     document.getElementById("staff-call-overlay").classList.add("hidden");
     document.getElementById("staff-pass-box").classList.add("hidden");
     document.getElementById("staff-call-notice").classList.remove("hidden");
@@ -3679,12 +3728,15 @@ tr.prod-drag-over {
   window.unlockToSelfMode = () => {
     const pass = document.getElementById("staff-unlock-pass").value;
     if (pass !== storeData.staffPass) return alert("パスワードが違います");
+    staffCallActive = false;
+    publishCurrentCustomerDisplay();
     document.getElementById("staff-call-overlay").classList.add("hidden");
     document.getElementById("staff-pass-box").classList.add("hidden");
     document.getElementById("staff-call-notice").classList.remove("hidden");
   };
 
   async function exitSelfCheckoutToStaffMode() {
+    staffCallActive = false;
     isSelfCheckout = false;
     storeData.isSelfCheckout = false;
     document.getElementById("staff-call-overlay").classList.add("hidden");
@@ -5585,6 +5637,159 @@ tr.prod-drag-over {
     });
   }
 
+  let lastRemoteCommandId = "";
+  let remoteCommandUnsubscribe = null;
+  function startRemoteCommandListener() {
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
+    if (remoteCommandUnsubscribe) return;
+    remoteCommandUnsubscribe = onSnapshot(getDeviceOpsDocRef(storeId), (snap) => {
+      const cmd = snap.exists() ? snap.data().remoteCommand : null;
+      if (!cmd || !cmd.id || cmd.id === lastRemoteCommandId) return;
+      lastRemoteCommandId = cmd.id;
+      executeRemoteCommand(cmd);
+    }, () => {});
+    setInterval(() => publishCurrentCustomerDisplay(), 15000);
+  }
+  function executeRemoteCommand(cmd) {
+    if (cmd.type === "ackStaffCall") {
+      staffCallActive = false;
+      document.getElementById("staff-call-overlay")?.classList.add("hidden");
+      publishCurrentCustomerDisplay();
+    } else if (cmd.type === "globalDiscount") {
+      globalDiscount = mergeDiscountRule(globalDiscount, Number(cmd.value || 0), cmd.discountType || "percent");
+      renderCart();
+      updateCheckoutDisplay();
+      writeAuditLog("remote_discount", `${cmd.value}${cmd.discountType === "yen" ? "円" : "%"}`);
+    } else if (cmd.type === "itemDiscount") {
+      const item = cart[Number(cmd.index)];
+      if (item) {
+        item.discount = mergeDiscountRule(item.discount, Number(cmd.value || 0), cmd.discountType || "percent");
+        renderCart();
+        updateCheckoutDisplay();
+        writeAuditLog("remote_item_discount", `${item.name} ${cmd.value}${cmd.discountType === "yen" ? "円" : "%"}`);
+      }
+    } else if (cmd.type === "clearDiscount") {
+      globalDiscount = null;
+      cart.forEach(item => { item.discount = null; });
+      renderCart();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "clearCart") {
+      clearCart();
+      closeModal("checkout-modal");
+    } else if (cmd.type === "exitSelfCheckout") {
+      exitSelfCheckoutToStaffMode();
+    }
+    publishCurrentCustomerDisplay();
+  }
+
+  function selfMonitorUrl() {
+    const baseUrl = window.location.href.split("?")[0];
+    return `${baseUrl}?mode=self-monitor&store=${encodeURIComponent(storeId || "")}`;
+  }
+  window.openSelfMonitor = () => window.open(selfMonitorUrl(), "_blank");
+
+  let selfMonitorSoundOn = false;
+  let selfMonitorBeepTimer = null;
+  let selfMonitorAudioCtx = null;
+  window.toggleSelfMonitorSound = () => {
+    selfMonitorSoundOn = !selfMonitorSoundOn;
+    const btn = byId("self-monitor-sound-btn");
+    if (btn) btn.textContent = selfMonitorSoundOn ? "呼び出し音：ON（タップでOFF）" : "呼び出し音：OFF（タップでON）";
+    if (selfMonitorSoundOn && !selfMonitorAudioCtx) {
+      try { selfMonitorAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
+    }
+    if (!selfMonitorSoundOn && selfMonitorBeepTimer) {
+      clearInterval(selfMonitorBeepTimer);
+      selfMonitorBeepTimer = null;
+    }
+  };
+  function selfMonitorBeep() {
+    if (!selfMonitorSoundOn || !selfMonitorAudioCtx) return;
+    const ctx = selfMonitorAudioCtx;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 880;
+    gain.gain.value = 0.15;
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+  }
+
+  window.sendRemoteCommand = async (registerId, type, extra = {}) => {
+    await setDoc(doc(db, "stores", storeId, "devices", registerId), {
+      remoteCommand: {
+        id: `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        type, ...extra, createdAt: new Date().toISOString()
+      }
+    }, { merge: true });
+  };
+  window.remoteGlobalDiscount = (registerId, discountType) => {
+    const input = byId(`remote-discount-${registerId}`);
+    const value = Number(input?.value || 0);
+    if (!value || value <= 0) return alert("割引の数値を入力してください");
+    if (discountType === "percent" && value > 100) return alert("割引率は100%以下にしてください");
+    window.sendRemoteCommand(registerId, "globalDiscount", { value, discountType });
+    if (input) input.value = "";
+  };
+
+  function loadSelfMonitor() {
+    onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
+      const devices = snap.docs
+        .map(d => ({ id: d.id, ...(d.data() || {}) }))
+        .filter(d => d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout);
+      const calling = devices.filter(d => d.selfCheckoutState?.selfCheckout?.staffCall);
+      byId("self-monitor-status").textContent = devices.length
+        ? `セルフレジ ${devices.length}台${calling.length ? ` / 呼び出し中 ${calling.length}台` : ""}`
+        : "セルフレジ中の端末はありません";
+      if (calling.length && selfMonitorSoundOn && !selfMonitorBeepTimer) {
+        selfMonitorBeep();
+        selfMonitorBeepTimer = setInterval(selfMonitorBeep, 2000);
+      }
+      if (!calling.length && selfMonitorBeepTimer) {
+        clearInterval(selfMonitorBeepTimer);
+        selfMonitorBeepTimer = null;
+      }
+      const body = byId("self-monitor-body");
+      body.innerHTML = devices.length ? devices.map(d => {
+        const st = d.selfCheckoutState || {};
+        const isCalling = Boolean(st.selfCheckout?.staffCall);
+        const items = (st.items || []).map((item, idx) => `
+          <div style="display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px dashed #bbb;">
+            <span>${escapeHtml(item.name)} × ${Number(item.qty || 0)}</span>
+            <span>¥${Number(item.price || 0).toLocaleString()}
+              <button type="button" style="padding:2px 8px; font-size:12px;" onclick="sendRemoteCommand('${d.id}','itemDiscount',{index:${idx},value:10,discountType:'percent'})">10%割引</button>
+            </span>
+          </div>`).join("");
+        return `
+        <section class="feature-panel" style="${isCalling ? "border:3px solid var(--red); background:#ffecec;" : ""}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>${escapeHtml(d.currentCashier || "セルフレジ")}</strong>
+            <span class="feature-muted" style="font-size:12px;">${escapeHtml(d.id)}</span>
+          </div>
+          ${isCalling ? `<div style="color:var(--red); font-size:26px; font-weight:bold; text-align:center; margin:10px 0;">🔔 店員呼び出し中</div>` : ""}
+          <div class="feature-muted">画面: ${st.selfCheckout?.screen === "checkout" ? "会計中" : st.selfCheckout?.screen === "complete" ? "会計完了" : "商品選択中"}</div>
+          <div style="max-height:240px; overflow-y:auto; margin:8px 0;">${items || "<p>商品はまだありません</p>"}</div>
+          ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
+          <div style="font-size:26px; font-weight:bold;">合計 ¥${Number(st.grandTotal || 0).toLocaleString()}</div>
+          ${(st.payments || []).length ? `<div>${st.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>` : ""}
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; align-items:center;">
+            <input type="number" id="remote-discount-${d.id}" placeholder="割引" style="width:90px;">
+            <button type="button" onclick="remoteGlobalDiscount('${d.id}','percent')">%割引</button>
+            <button type="button" onclick="remoteGlobalDiscount('${d.id}','yen')">円割引</button>
+            <button type="button" onclick="sendRemoteCommand('${d.id}','clearDiscount')">割引解除</button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;">
+            ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
+            <button type="button" class="danger" onclick="if(confirm('このセルフレジのカートを取り消しますか？'))sendRemoteCommand('${d.id}','clearCart')">カート取消</button>
+            <button type="button" onclick="if(confirm('この端末のセルフレジを解除しますか？'))sendRemoteCommand('${d.id}','exitSelfCheckout')">セルフレジ解除</button>
+          </div>
+        </section>`;
+      }).join("") : `<p style="text-align:center;">セルフレジ中の端末はありません</p>`;
+    }, () => {
+      byId("self-monitor-status").textContent = "読み込めませんでした";
+    });
+  }
+
   function renderAdminMobileQrTab() {
     const baseUrl = window.location.href.split("?")[0];
     const token = storeData.mobileOrderQrToken || "";
@@ -5617,6 +5822,16 @@ tr.prod-drag-over {
     }
     const displayUrlEl = document.getElementById("admin-customer-display-url-text");
     if (displayUrlEl) displayUrlEl.textContent = displayUrl;
+    const monitorUrl = selfMonitorUrl();
+    const monitorQrContainer = document.getElementById("admin-self-monitor-qrcode-container");
+    if (monitorQrContainer) {
+      requestAnimationFrame(() => {
+        monitorQrContainer.innerHTML = "";
+        new QRCode(monitorQrContainer, { text: monitorUrl, width: 220, height: 220 });
+      });
+    }
+    const monitorUrlEl = document.getElementById("admin-self-monitor-url-text");
+    if (monitorUrlEl) monitorUrlEl.textContent = monitorUrl;
   }
 
   window.renewMobileOrderQr = async () => {
@@ -10331,7 +10546,7 @@ ${counts}
   };
 
   async function refreshOrderBoard() {
-    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     try {
       orderBoardOrders = await fetchActiveOrders();
       const expiredOrders = orderBoardOrders.filter(o =>
