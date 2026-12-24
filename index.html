@@ -978,6 +978,8 @@ tr.prod-drag-over {
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom: 6px;">
       <p style="font-weight: bold;">支払い方法を選択</p>
       <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button type="button" id="split-bill-btn" style="padding:5px 10px; font-size:13px;" onclick="openSplitBillNumpad()">割り勘</button>
+        <input type="hidden" id="split-bill-count" value="">
         <button type="button" id="toggle-split-payment-btn" style="padding:5px 10px; font-size:13px;" onclick="toggleSplitPaymentMode()">併用払い</button>
         <button type="button" style="padding:5px 10px; font-size:13px;" onclick="openBarcodeScannerModal('member')">会員QR読取</button>
         <button type="button" style="padding:5px 10px; font-size:13px;" onclick="openMemberChargeFlow()">チャージ</button>
@@ -1244,6 +1246,15 @@ tr.prod-drag-over {
         <input type="number" id="prod-low-stock" placeholder="在庫警告数（任意）">
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
+      </div>
+      <div class="feature-panel" style="margin:12px 0;">
+        <strong>商品CSV取込</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+          <input type="file" id="product-csv-file" accept=".csv,text/csv" style="flex:1; min-width:200px;">
+          <button type="button" class="primary" onclick="importProductsCsv()">CSVを取り込む</button>
+          <button type="button" onclick="downloadProductCsvTemplate()">テンプレートをダウンロード</button>
+          <button type="button" onclick="exportProductsCsv()">商品CSVを出力</button>
+        </div>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px;">
         <select id="prod-filter-cat" onchange="renderAdminProducts()" style="width: auto; min-width: 140px;">
@@ -1547,6 +1558,14 @@ tr.prod-drag-over {
           </div>
         </section>
         <section class="feature-panel" style="text-align:center;">
+          <h3>お客様向け表示（このレジ用）</h3>
+          <div id="admin-customer-display-qrcode-container" style="display:inline-block; background:#fff; padding:10px; border:1px solid var(--border); border-radius:4px;"></div>
+          <div id="admin-customer-display-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
+          <div class="feature-actions" style="justify-content:center; margin-top:8px;">
+            <button type="button" onclick="openCustomerDisplay()">この端末で開く</button>
+          </div>
+        </section>
+        <section class="feature-panel" style="text-align:center;">
           <h3>番号呼び出し画面</h3>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" id="open-call-display-btn" onclick="openCallDisplay()">この端末で開く</button>
@@ -1689,11 +1708,9 @@ tr.prod-drag-over {
         <div style="font-weight:bold; margin-bottom:8px;">バックアップダウンロード</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           <select id="backup-type-select" style="width:auto; min-width:180px;">
-            <option value="all">全部（商品・カテゴリ・販売履歴・会員・店舗設定）</option>
-            <option value="products_only">商品のみ（商品・カテゴリ）</option>
-            <option value="sales_and_products">販売履歴と商品（販売履歴・商品・カテゴリ）</option>
-            <option value="members_only">会員データのみ</option>
-            <option value="store_settings_only">店舗・設定のみ</option>
+            <option value="all">全部（設定・商品・販売履歴・注文・会員・操作履歴）</option>
+            <option value="products_only">商品と設定のみ</option>
+            <option value="members_only">会員のみ</option>
           </select>
           <button type="button" class="primary" onclick="downloadBackupFile()">バックアップをダウンロード</button>
         </div>
@@ -1715,11 +1732,20 @@ tr.prod-drag-over {
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 14px;">
         実行する初期化操作を選択してください。
       </p>
-      <div style="display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin: 0 auto;">
-        <button type="button" class="danger" style="padding: 14px;" onclick="deletePendingMobileOrders()">未会計モバイル注文削除（予約のみ削除）</button>
-        <button type="button" class="danger" style="padding: 14px;" onclick="deleteAllProductsData()">商品削除（全商品削除）</button>
-        <button type="button" class="danger" style="padding: 14px;" onclick="deleteAllSalesData()">販売履歴削除（全履歴削除）</button>
-        <button type="button" class="danger solid" style="padding: 14px;" onclick="resetAllStoreData()">初期化（店舗・商品・履歴リセット）</button>
+      <div style="display: flex; flex-direction: column; gap: 10px; max-width: 520px; margin: 0 auto;">
+        <strong>注文</strong>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deletePendingMobileOrders()">未会計モバイル注文を削除</button>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteFinishedMobileOrders()">完了・キャンセル済み注文を削除</button>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteAllMobileOrders()">モバイル注文をすべて削除</button>
+        <strong>履歴</strong>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteAllSalesData()">販売履歴をすべて削除</button>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteAllAuditLogs()">操作履歴をすべて削除</button>
+        <strong>商品・会員</strong>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteAllProductsData()">商品をすべて削除</button>
+        <button type="button" class="danger" style="padding: 12px;" onclick="deleteAllMembersData()">会員をすべて削除（利用履歴・QR含む）</button>
+        <strong>設定・全部</strong>
+        <button type="button" class="danger" style="padding: 12px;" onclick="resetStoreSettingsOnly()">店舗設定だけ初期化（商品・履歴・会員は残す）</button>
+        <button type="button" class="danger solid" style="padding: 14px;" onclick="resetAllStoreData()">全データを初期化（設定・商品・履歴・注文・会員・操作履歴）</button>
       </div>
     </div>
   </div>
@@ -1753,6 +1779,22 @@ tr.prod-drag-over {
     </section>
   </div>
   <p class="feature-muted" style="text-align:center; margin-top:18px;">番号が表示されたら、レジまたは受渡口へお越しください。</p>
+</div>
+
+<!-- お客様向け表示（レジ端末ごと） -->
+<div id="customer-display-screen" class="hidden" style="min-height:100vh; padding:24px; box-sizing:border-box;">
+  <div style="display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
+    <div>
+      <div id="customer-display-store-name" style="font-size:28px; font-weight:bold;">お客様向け表示</div>
+      <div id="customer-display-status" class="feature-muted">読み込み中…</div>
+    </div>
+    <div class="feature-actions">
+      <button type="button" onclick="returnToPosFromDisplay()">POSに戻る</button>
+      <button type="button" onclick="toggleCustomerDisplayFullscreen()">全画面にする</button>
+    </div>
+  </div>
+  <div id="customer-display-register-list" style="margin:20px 0;"></div>
+  <div id="customer-display-body" style="max-width:760px; margin:24px auto;"></div>
 </div>
 
 <!-- 注文ボード（別画面） -->
@@ -1993,6 +2035,8 @@ tr.prod-drag-over {
   const urlParams = new URLSearchParams(window.location.search);
   const isCustomerOrderMode = urlParams.get("mode") === "order";
   const isCallDisplayMode = urlParams.get("mode") === "display";
+  const isCustomerDisplayMode = urlParams.get("mode") === "customer-display";
+  const customerDisplayRegisterId = urlParams.get("register") || "";
   const targetStoreId = urlParams.get("store");
   const initialQrToken = urlParams.get("qr") || "";
   let isMobileQrInvalidated = false;
@@ -2070,6 +2114,44 @@ tr.prod-drag-over {
       currentCashier: deviceCurrentCashier,
       updatedAt: new Date().toISOString()
     };
+  }
+
+  let customerDisplayPublishTimer = null;
+  function publishCustomerDisplayState(state) {
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
+    clearTimeout(customerDisplayPublishTimer);
+    customerDisplayPublishTimer = setTimeout(() => {
+      setDoc(getDeviceOpsDocRef(storeId), {
+        customerDisplay: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
+      }, { merge: true }).catch((err) => console.error("[customerDisplay] error", err));
+    }, 120);
+  }
+  function publishCurrentCustomerDisplay() {
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
+    const totals = calculateTotals();
+    const splitPaid = getSplitPaidTotal();
+    const remaining = Math.max(0, totals.grandTotal - splitPaid);
+    publishCustomerDisplayState({
+      status: cart.length ? "cart" : "waiting",
+      storeName: storeData.name || "",
+      cashier: deviceCurrentCashier || "",
+      items: cart.map(item => ({
+        name: item.name,
+        qty: Number(item.qty || 0),
+        price: Math.round(Number(item.price || 0)),
+        optionsText: cartItemOptionText(item)
+      })),
+      subtotal: totals.subtotal,
+      totalDiscount: totals.totalDiscount,
+      grandTotal: totals.grandTotal,
+      payableTotal: totals.payableTotal,
+      splitPaid,
+      remaining,
+      deposit: Math.round(Number(cashDeposit || 0)),
+      change: selectedPayment === "現金" ? Math.max(0, Math.round(Number(cashDeposit || 0)) - remaining) : 0,
+      paymentMethod: selectedPayment || "",
+      payments: splitPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
+    });
   }
 
   function saveDeviceOpsSettings() {
@@ -2410,7 +2492,7 @@ tr.prod-drag-over {
   } else {
     onAuthStateChanged(auth, async (user) => {
       if (user) {
-        if (isCallDisplayMode && targetStoreId && user.uid !== targetStoreId) {
+        if ((isCallDisplayMode || isCustomerDisplayMode) && targetStoreId && user.uid !== targetStoreId) {
           currentUser = null;
           document.getElementById("login-screen").classList.remove("hidden");
           document.getElementById("pos-app").classList.add("hidden");
@@ -2422,13 +2504,16 @@ tr.prod-drag-over {
         currentUser = user;
         storeId = user.uid;
         document.getElementById("login-screen").classList.add("hidden");
-        if (isCallDisplayMode) {
+        if (isCallDisplayMode || isCustomerDisplayMode) {
           document.getElementById("pos-app").classList.add("hidden");
-          document.getElementById("call-display-screen").classList.remove("hidden");
+          document.getElementById("call-display-screen").classList.toggle("hidden", !isCallDisplayMode);
+          document.getElementById("customer-display-screen").classList.toggle("hidden", !isCustomerDisplayMode);
           await loadStoreData();
           document.getElementById("pos-app").classList.add("hidden");
-          document.getElementById("call-display-screen").classList.remove("hidden");
-          loadCallDisplay();
+          document.getElementById("call-display-screen").classList.toggle("hidden", !isCallDisplayMode);
+          document.getElementById("customer-display-screen").classList.toggle("hidden", !isCustomerDisplayMode);
+          if (isCallDisplayMode) loadCallDisplay();
+          else loadCustomerDisplay();
         } else {
           document.getElementById("call-display-screen").classList.add("hidden");
           document.getElementById("pos-app").classList.remove("hidden");
@@ -2449,6 +2534,7 @@ tr.prod-drag-over {
         document.getElementById("login-screen").classList.remove("hidden");
         document.getElementById("pos-app").classList.add("hidden");
         document.getElementById("call-display-screen").classList.add("hidden");
+        document.getElementById("customer-display-screen").classList.add("hidden");
       }
     });
   }
@@ -2480,7 +2566,7 @@ tr.prod-drag-over {
   // 5. 店舗データ読み書き・表示反映
   // =========================================================================
   function startSharedStoreSettingsListener() {
-    if (!currentUser || !storeId || isCallDisplayMode) return;
+    if (!currentUser || !storeId || isCallDisplayMode || isCustomerDisplayMode) return;
     if (sharedStoreSettingsUnsubscribe) sharedStoreSettingsUnsubscribe();
     sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
@@ -3180,6 +3266,7 @@ tr.prod-drag-over {
     }
 
     document.getElementById("total-amount").textContent = `¥${totals.payableTotal.toLocaleString()}`;
+    publishCurrentCustomerDisplay();
   }
 
   window.openAutoDiscountToggleModal = (ruleId, labelText) => {
@@ -3513,7 +3600,11 @@ tr.prod-drag-over {
     if (numpadTargetInputId) {
       document.getElementById(numpadTargetInputId).value = numpadCurrentValue;
     }
+    const targetId = numpadTargetInputId;
     closeModal("numpad-modal");
+    if (targetId === "split-bill-count") {
+      window.applySplitBill(Number(numpadCurrentValue));
+    }
   };
 
   // =========================================================================
@@ -3701,6 +3792,62 @@ tr.prod-drag-over {
         payModal.classList.add("hidden");
         payModal.style.display = "";
       }
+      void window.completeCheckout();
+    }
+  };
+
+  window.openSplitBillNumpad = () => {
+    if (!selectedPayment) return alert("支払い方法を選択してください");
+    if (isSelfCheckout && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
+      return alert("この支払い方法はセルフレジでは利用できません");
+    }
+    if (getRemainingTotal() <= 0) return alert("すでに合計金額に達しています");
+    document.getElementById("split-bill-count").value = "";
+    window.openNumpadForInput("split-bill-count", "割り勘の人数");
+  };
+
+  window.applySplitBill = (count) => {
+    const people = Math.floor(Number(count || 0));
+    const remaining = getRemainingTotal();
+    if (!Number.isFinite(people) || people < 2) {
+      return alert("割り勘の人数は2人以上で入力してください");
+    }
+    if (people > remaining) {
+      return alert(`人数が残り金額（¥${remaining.toLocaleString()}）より多いため割り勘できません`);
+    }
+    if (selectedPayment === "カード残高利用") {
+      if (!activeMember || !storeData.balanceCardEnabled) return alert("残高カードが利用できません");
+      const already = splitPayments.filter(p => p.method === "カード残高利用")
+        .reduce((s, p) => s + p.amount, 0);
+      if (remaining > Math.max(0, Math.round(Number(activeMember.balance || 0)) - already)) {
+        return alert("カード残高が不足しています");
+      }
+    }
+    if (selectedPayment === "ポイント利用") {
+      if (!activeMember || !storeData.pointCardEnabled) return alert("ポイントカードが利用できません");
+      const already = splitPayments.filter(p => p.method === "ポイント利用")
+        .reduce((s, p) => s + p.amount, 0);
+      if (remaining > Math.max(0, Math.round(Number(activeMember.points || 0)) - already)) {
+        return alert("ポイントが不足しています");
+      }
+    }
+    const base = Math.floor(remaining / people);
+    const extra = remaining % people;
+    for (let i = 0; i < people; i++) {
+      const amount = base + (i < extra ? 1 : 0);
+      splitPayments.push({
+        method: selectedPayment,
+        amount,
+        tendered: amount,
+        change: 0,
+        splitBill: true,
+        splitBillCount: people
+      });
+    }
+    isSplitPaymentOpen = true;
+    cashDeposit = 0;
+    updateCheckoutDisplay();
+    if (getRemainingTotal() === 0 && splitPayments.length > 0) {
       void window.completeCheckout();
     }
   };
@@ -3912,6 +4059,7 @@ tr.prod-drag-over {
       const currentChange = cashDeposit > 0 ? Math.max(0, cashDeposit - remaining) : splitChangeTotal;
       document.getElementById("pay-modal-change").textContent = `¥${currentChange.toLocaleString()}`;
     }
+    publishCurrentCustomerDisplay();
   }
 
   window.pressNum = (numStr) => {
@@ -4238,6 +4386,20 @@ tr.prod-drag-over {
     }
 
     clearCart();
+    publishCustomerDisplayState({
+      status: "completed",
+      storeName: storeData.name || "",
+      items: saleRecord.items.map(item => ({
+        name: item.name, qty: Number(item.qty || 0),
+        price: Math.round(Number(item.price || 0)), optionsText: cartItemOptionText(item)
+      })),
+      grandTotal: saleRecord.grandTotal,
+      payableTotal: 0,
+      deposit: totalDeposit,
+      change: Math.max(0, totalChange),
+      paymentMethod: paymentLabel,
+      payments: finalPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
+    });
     lastChargeReceipt = null;
 
     if (!isTestMode && !reservedSettlementDone && !reservedSettlementQueued
@@ -5235,6 +5397,72 @@ tr.prod-drag-over {
   // =========================================================================
   // 10. 外部QRコード予約システム（お客様側＆レジ側連携）
   // =========================================================================
+  function customerDisplayUrl() {
+    const baseUrl = window.location.href.split("?")[0];
+    return `${baseUrl}?mode=customer-display&store=${encodeURIComponent(storeId || "")}&register=${encodeURIComponent(deviceId)}`;
+  }
+  window.openCustomerDisplay = () => {
+    window.open(customerDisplayUrl(), "_blank");
+  };
+  window.toggleCustomerDisplayFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch (_) {}
+  };
+  function renderCustomerDisplayState(state) {
+    const body = byId("customer-display-body");
+    const statusEl = byId("customer-display-status");
+    if (!body) return;
+    byId("customer-display-store-name").textContent = state?.storeName || storeData.name || "お客様向け表示";
+    if (!state || state.status === "waiting" || !(state.items || []).length) {
+      if (statusEl) statusEl.textContent = "いらっしゃいませ";
+      body.innerHTML = `<div style="text-align:center; font-size:32px; font-weight:bold; padding:48px 0;">いらっしゃいませ</div>`;
+      return;
+    }
+    const completed = state.status === "completed";
+    if (statusEl) statusEl.textContent = completed ? "ありがとうございました" : "お会計";
+    const itemsHtml = (state.items || []).map(item => `
+      <div style="display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px dashed #bbb; font-size:22px;">
+        <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}</span>
+        <span>¥${Number(item.price || 0).toLocaleString()} × ${Number(item.qty || 0)}</span>
+      </div>`).join("");
+    const paymentsHtml = (state.payments || []).length
+      ? `<div style="font-size:20px; margin-top:12px;">${state.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>`
+      : "";
+    body.innerHTML = `
+      ${itemsHtml}
+      ${Number(state.totalDiscount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); margin-top:12px;"><span>割引</span><span>-¥${Number(state.totalDiscount).toLocaleString()}</span></div>` : ""}
+      <div style="display:flex; justify-content:space-between; font-size:36px; font-weight:bold; margin-top:16px;"><span>合計</span><span>¥${Number(state.grandTotal || 0).toLocaleString()}</span></div>
+      ${paymentsHtml}
+      ${Number(state.deposit || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:24px; margin-top:8px;"><span>お預かり</span><span>¥${Number(state.deposit).toLocaleString()}</span></div>` : ""}
+      ${completed || Number(state.change || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:28px; font-weight:bold; margin-top:8px;"><span>お釣り</span><span>¥${Number(state.change || 0).toLocaleString()}</span></div>` : ""}
+      ${completed ? `<div style="text-align:center; font-size:28px; font-weight:bold; margin-top:24px;">ありがとうございました</div>` : ""}
+    `;
+  }
+  async function loadCustomerDisplay() {
+    const listEl = byId("customer-display-register-list");
+    if (!customerDisplayRegisterId) {
+      byId("customer-display-status").textContent = "表示するレジを選んでください";
+      try {
+        const snap = await getDocs(collection(db, "stores", storeId, "devices"));
+        const devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        listEl.innerHTML = devices.length
+          ? `<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">${devices.map(d => `<button type="button" style="padding:14px 18px; font-size:18px;" onclick="location.search='?mode=customer-display&store=${encodeURIComponent(storeId)}&register=${encodeURIComponent(d.id)}'">${escapeHtml(d.currentCashier || "担当者未設定")}（${escapeHtml(d.id)}）</button>`).join("")}</div>`
+          : `<p style="text-align:center;">レジ端末がまだ登録されていません</p>`;
+      } catch (e) {
+        listEl.innerHTML = `<p style="text-align:center;">レジ一覧を読み込めませんでした</p>`;
+      }
+      return;
+    }
+    listEl.innerHTML = "";
+    onSnapshot(doc(db, "stores", storeId, "devices", customerDisplayRegisterId), (snap) => {
+      renderCustomerDisplayState(snap.exists() ? (snap.data().customerDisplay || null) : null);
+    }, () => {
+      byId("customer-display-status").textContent = "表示を読み込めませんでした";
+    });
+  }
+
   function renderAdminMobileQrTab() {
     const baseUrl = window.location.href.split("?")[0];
     const token = storeData.mobileOrderQrToken || "";
@@ -5257,6 +5485,16 @@ tr.prod-drag-over {
     if (tokenEl) tokenEl.textContent = `現在のQRトークン: ${token || "未設定"}`;
     const settingTokenEl = document.getElementById("current-mobile-qr-token-text");
     if (settingTokenEl) settingTokenEl.textContent = `現在のQRトークン: ${token || "未設定"}`;
+    const displayUrl = customerDisplayUrl();
+    const displayQrContainer = document.getElementById("admin-customer-display-qrcode-container");
+    if (displayQrContainer) {
+      requestAnimationFrame(() => {
+        displayQrContainer.innerHTML = "";
+        new QRCode(displayQrContainer, { text: displayUrl, width: 220, height: 220 });
+      });
+    }
+    const displayUrlEl = document.getElementById("admin-customer-display-url-text");
+    if (displayUrlEl) displayUrlEl.textContent = displayUrl;
   }
 
   window.renewMobileOrderQr = async () => {
@@ -6121,6 +6359,138 @@ tr.prod-drag-over {
     renderAdminInventory();
   };
 
+  function parseCsvText(text) {
+    const rows = [];
+    let row = [], cell = "", quoted = false;
+    const src = String(text || "").replace(/^\uFEFF/, "");
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"' && src[i + 1] === '"') { cell += '"'; i++; }
+        else if (ch === '"') quoted = false;
+        else cell += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ",") { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && src[i + 1] === "\n") i++;
+        row.push(cell); cell = "";
+        if (row.some(v => String(v).trim() !== "")) rows.push(row);
+        row = [];
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (row.some(v => String(v).trim() !== "")) rows.push(row);
+    return rows;
+  }
+  window.downloadProductCsvTemplate = () => {
+    const csv = "商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ\n"
+      + "サンプル商品,500,一般,20,4900000000000,10,,5,\n";
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "rapireji-products-template.csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  window.exportProductsCsv = () => {
+    const esc = (v) => {
+      const s = String(v ?? "");
+      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    };
+    const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ"];
+    (storeData.products || []).forEach(p => {
+      lines.push([p.name, p.price, p.category || "一般", p.stock ?? 0, p.barcode || "",
+        p.taxRate ?? 10, p.memberPrice ?? "", p.lowStockThreshold ?? "",
+        p.soldOut ? "売り切れ" : ""].map(esc).join(","));
+    });
+    const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `rapireji-products-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  window.importProductsCsv = async () => {
+    const file = document.getElementById("product-csv-file")?.files?.[0];
+    if (!file) return alert("CSVファイルを選択してください");
+    let text = "";
+    try {
+      const buf = await file.arrayBuffer();
+      text = new TextDecoder("utf-8").decode(buf);
+      if (text.includes("\uFFFD")) text = new TextDecoder("shift-jis").decode(buf);
+    } catch (_) {
+      return alert("CSVファイルを読み込めませんでした");
+    }
+    const rows = parseCsvText(text);
+    if (rows.length < 2) return alert("CSVに商品データがありません");
+    const aliases = {
+      name: ["商品名", "name"], price: ["価格", "価格(税込)", "price"],
+      category: ["カテゴリ", "category"], stock: ["在庫", "在庫数", "stock"],
+      barcode: ["バーコード", "バーコード番号", "barcode"],
+      taxRate: ["税率", "消費税率", "taxRate", "tax_rate"],
+      memberPrice: ["会員価格", "memberPrice"], lowStockThreshold: ["在庫警告数", "lowStockThreshold"],
+      soldOut: ["売り切れ", "soldOut"]
+    };
+    const headers = rows[0].map(h => String(h).trim());
+    const col = {};
+    Object.entries(aliases).forEach(([key, names]) => {
+      col[key] = headers.findIndex(h => names.includes(h));
+    });
+    if (col.name < 0 || col.price < 0) {
+      return alert("CSVの1行目に「商品名」と「価格」が必要です");
+    }
+    const get = (row, key) => col[key] >= 0 ? String(row[col[key]] ?? "").trim() : "";
+    const csvItems = [];
+    const errors = [];
+    rows.slice(1).forEach((row, idx) => {
+      const name = get(row, "name");
+      const price = Math.round(Number(get(row, "price").replace(/[,¥円]/g, "")));
+      if (!name || !Number.isFinite(price) || price < 0) {
+        errors.push(idx + 2);
+        return;
+      }
+      const stockRaw = get(row, "stock");
+      const taxRaw = get(row, "taxRate");
+      const memberRaw = get(row, "memberPrice");
+      const lowRaw = get(row, "lowStockThreshold");
+      csvItems.push({
+        name, price,
+        category: get(row, "category") || "一般",
+        stock: stockRaw === "" ? 0 : Math.floor(Number(stockRaw) || 0),
+        barcode: get(row, "barcode"),
+        taxRate: taxRaw === "" ? 10 : Math.min(100, Math.max(0, Number(taxRaw) || 0)),
+        memberPrice: memberRaw === "" ? null : Math.max(0, Math.round(Number(memberRaw) || 0)),
+        lowStockThreshold: lowRaw === "" ? null : Math.max(0, Math.floor(Number(lowRaw) || 0)),
+        soldOut: ["1", "true", "はい", "売り切れ", "○"].includes(get(row, "soldOut").toLowerCase())
+      });
+    });
+    if (!csvItems.length) return alert("取り込める商品がありませんでした");
+    if (!confirm(`${csvItems.length}件の商品を取り込みますか？\n同じバーコード、または同じ商品名＋カテゴリの商品は上書きされます。${errors.length ? `\n読み取れなかった行: ${errors.join(", ")}` : ""}`)) return;
+    if (!Array.isArray(storeData.categories)) storeData.categories = [];
+    let added = 0, updated = 0;
+    csvItems.forEach(item => {
+      if (!storeData.categories.includes(item.category)) storeData.categories.push(item.category);
+      const existing = storeData.products.find(p =>
+        (item.barcode && p.barcode && String(p.barcode) === item.barcode)
+        || (p.name === item.name && (p.category || "一般") === item.category));
+      if (existing) {
+        Object.assign(existing, item);
+        updated++;
+      } else {
+        storeData.products.push({
+          id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+          options: [], ...item
+        });
+        added++;
+      }
+    });
+    await saveStoreData();
+    renderAdminProducts();
+    renderAdminInventory();
+    writeAuditLog("product_csv_import", `追加${added}件 更新${updated}件`);
+    alert(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）`);
+  };
+
   window.editProduct = (idx) => {
     const p = storeData.products[idx];
     document.getElementById("edit-prod-id").value = p.id;
@@ -6198,16 +6568,115 @@ tr.prod-drag-over {
     }
   }
 
-  window.deletePendingMobileOrders = async () => {
-    if (!confirm("まだ会計処理されていないモバイル注文（予約のみ）をすべて削除しますか？")) return;
-    const q = query(collection(db, "stores", storeId, "orders"), where("status", "==", "pending"));
-    const snap = await getDocs(q);
+  async function deleteCollectionDocs(name, predicate) {
+    const snap = await getDocs(collection(db, "stores", storeId, name));
+    let count = 0;
     for (const d of snap.docs) {
+      if (predicate && !predicate(d.data() || {})) continue;
+      await deleteDoc(doc(db, "stores", storeId, name, d.id));
+      count++;
+    }
+    return count;
+  }
+  async function releaseOrderReservation(order) {
+    if (!isReservedMemberPayment(order) || !order.memberId) return;
+    try {
+      const memberRef = doc(db, "stores", storeId, "members", order.memberId);
+      const snap = await getDoc(memberRef);
+      if (!snap.exists()) return;
+      const m = snap.data() || {};
+      await updateDoc(memberRef, {
+        reservedBalance: Math.max(0, Number(m.reservedBalance || 0) - Number(order.balanceUsed || 0)),
+        reservedPoints: Math.max(0, Number(m.reservedPoints || 0) - Number(order.pointsUsed || 0))
+      });
+    } catch (e) {
+      console.error("[releaseOrderReservation]", e);
+    }
+  }
+  async function deleteOrdersWhere(predicate) {
+    const snap = await getDocs(collection(db, "stores", storeId, "orders"));
+    let count = 0;
+    for (const d of snap.docs) {
+      const order = { id: d.id, ...(d.data() || {}) };
+      if (!predicate(order)) continue;
+      await releaseOrderReservation(order);
       await deleteDoc(doc(db, "stores", storeId, "orders", d.id));
+      count++;
     }
     loadedOrderDocIds = [];
+    loadedOrdersMeta = {};
     updateMobileOrderSaveButtonState();
-    alert(`未会計のモバイル注文（${snap.size}件）を削除しました。`);
+    return count;
+  }
+
+  window.deletePendingMobileOrders = async () => {
+    if (!confirm("未会計のモバイル注文をすべて削除しますか？")) return;
+    const count = await deleteOrdersWhere(o =>
+      ["pending", "preparing", "ready"].includes(o.status)
+      && !["paid", "partial"].includes(o.paymentStatus));
+    writeAuditLog("delete_pending_orders", `${count}件`);
+    alert(`未会計のモバイル注文（${count}件）を削除しました。`);
+  };
+
+  window.deleteFinishedMobileOrders = async () => {
+    if (!confirm("完了・キャンセル・期限切れのモバイル注文をすべて削除しますか？")) return;
+    const count = await deleteOrdersWhere(o =>
+      ["completed", "cancelled", "expired"].includes(o.status));
+    writeAuditLog("delete_finished_orders", `${count}件`);
+    alert(`完了・キャンセル済み注文（${count}件）を削除しました。`);
+  };
+
+  window.deleteAllMobileOrders = async () => {
+    if (!confirm("モバイル注文をすべて削除しますか？事前支払いの予約は解除されます。")) return;
+    const count = await deleteOrdersWhere(() => true);
+    writeAuditLog("delete_all_orders", `${count}件`);
+    alert(`モバイル注文（${count}件）を削除しました。`);
+  };
+
+  window.deleteAllAuditLogs = async () => {
+    if (!confirm("操作履歴をすべて削除しますか？この操作は元に戻せません。")) return;
+    const count = await deleteCollectionDocs("auditLogs");
+    alert(`操作履歴（${count}件）を削除しました。`);
+  };
+
+  window.deleteAllMembersData = async () => {
+    if (!confirm("会員をすべて削除しますか？残高・ポイント・利用履歴・QRも消えます。この操作は元に戻せません。")) return;
+    const members = await fetchMembersForBackup();
+    for (const member of members) {
+      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+      for (const d of logsSnap.docs) {
+        await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+      }
+      await deleteMemberQrLookup(member).catch(() => {});
+      await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
+      await deleteDoc(doc(db, "stores", storeId, "members", member.id));
+    }
+    activeMember = null;
+    memberDirectory = [];
+    managedMember = null;
+    writeAuditLog("delete_all_members", `${members.length}件`);
+    alert(`会員（${members.length}件）を削除しました。`);
+  };
+
+  window.resetStoreSettingsOnly = async () => {
+    if (!confirm("店舗設定だけを初期化しますか？商品・販売履歴・注文・会員は残ります。")) return;
+    const keep = {
+      products: storeData.products,
+      categories: storeData.categories,
+      staffMembers: storeData.staffMembers,
+      staffQrSettings: storeData.staffQrSettings,
+      staffPass: storeData.staffPass,
+      mobileOrderQrToken: storeData.mobileOrderQrToken,
+      orderBoardEnabled: storeData.orderBoardEnabled
+    };
+    storeData = { ...createDefaultStoreData(), ...keep, currentCashier: deviceCurrentCashier };
+    await saveStoreData();
+    updateHeaderAndUI();
+    loadStoreSettingsToForm();
+    renderAdminProducts();
+    renderStaffTabUI();
+    writeAuditLog("reset_store_settings", "");
+    alert("店舗設定を初期化しました。");
   };
 
   window.deleteAllProductsData = async () => {
@@ -6232,14 +6701,41 @@ tr.prod-drag-over {
 
   function sanitizeStoreDataForBackup(raw) {
     const src = raw && typeof raw === "object" ? { ...raw } : {};
+    // Secrets and per-device state never leave in a backup file.
+    delete src.staffPass;
+    delete src.mobileOrderQrToken;
+    delete src.staffQrSettings;
+    delete src.currentCashier;
+    delete src.sales;
+    delete src.displayToken;
     return src;
+  }
+
+  async function fetchCollectionForBackup(name) {
+    if (!storeId) return [];
+    try {
+      const snap = await getDocs(collection(db, "stores", storeId, name));
+      return snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
+    } catch (err) {
+      console.error(`[backup] ${name} error:`, err);
+      return [];
+    }
   }
 
   async function fetchMembersForBackup() {
     if (!storeId) return [];
     try {
       const snap = await getDocs(collection(db, "stores", storeId, "members"));
-      return mergeMemberProfiles(snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) })));
+      const members = await mergeMemberProfiles(snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) })));
+      for (const member of members) {
+        try {
+          const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+          member.logs = logsSnap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
+        } catch (_) {
+          member.logs = [];
+        }
+      }
+      return members;
     } catch (err) {
       console.error("[fetchMembersForBackup] error:", err);
       return [];
@@ -6250,26 +6746,24 @@ tr.prod-drag-over {
     const type = document.getElementById("backup-type-select")?.value || "all";
     const payload = {
       app: "rapiregi",
-      version: 1,
+      version: 2,
       backupType: type,
       exportedAt: new Date().toISOString(),
       storeId: storeId || ""
     };
-
-    if (type === "all" || type === "products_only" || type === "sales_and_products") {
+    if (type === "all" || type === "products_only") {
+      payload.storeSettings = sanitizeStoreDataForBackup(storeData);
       payload.products = Array.isArray(storeData.products) ? storeData.products : [];
       payload.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
     }
-    if (type === "all" || type === "sales_and_products") {
-      payload.sales = Array.isArray(storeData.sales) ? storeData.sales : [];
+    if (type === "all") {
+      payload.sales = await fetchCollectionForBackup("sales");
+      payload.orders = await fetchCollectionForBackup("orders");
+      payload.auditLogs = await fetchCollectionForBackup("auditLogs");
     }
     if (type === "all" || type === "members_only") {
       payload.members = await fetchMembersForBackup();
     }
-    if (type === "all" || type === "store_settings_only") {
-      payload.storeSettings = sanitizeStoreDataForBackup(storeData);
-    }
-
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -6280,87 +6774,102 @@ tr.prod-drag-over {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+    writeAuditLog("backup_download", type);
   };
 
   window.importBackupFile = async () => {
     const fileInput = document.getElementById("backup-file-input");
     const file = fileInput?.files?.[0];
     if (!file) return alert("バックアップファイル（.json）を選択してください。");
-
     let data;
     try {
-      const text = await file.text();
-      data = JSON.parse(text);
+      data = JSON.parse(await file.text());
     } catch (err) {
       return alert("JSONファイルの読み込みに失敗しました。");
     }
-
-    if (!data || typeof data !== "object") {
+    if (!data || typeof data !== "object" || data.app !== "rapiregi") {
       return alert("不正なバックアップ形式です。");
     }
+    const counts = [
+      Array.isArray(data.products) ? `商品${data.products.length}件` : "",
+      Array.isArray(data.sales) ? `販売履歴${data.sales.length}件` : "",
+      Array.isArray(data.orders) ? `注文${data.orders.length}件` : "",
+      Array.isArray(data.members) ? `会員${data.members.length}件` : "",
+      Array.isArray(data.auditLogs) ? `操作履歴${data.auditLogs.length}件` : ""
+    ].filter(Boolean).join(" / ");
+    if (!confirm(`バックアップを取り込みますか？
+${counts}
+既存データは消さず、同じIDのものは取り込みません。`)) return;
 
-    if (!confirm("選択したバックアップを現在のデータに追加保存しますか？（既存データは消去されません）")) return;
-
+    if (data.storeSettings && typeof data.storeSettings === "object") {
+      const keepKeys = [
+        "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
+        "staffPass", "mobileOrderQrToken", "staffQrSettings",
+        "permissionsEnabled", "staffRoles"
+      ];
+      const merged = { ...storeData };
+      for (const [k, v] of Object.entries(data.storeSettings)) {
+        if (!keepKeys.includes(k) && v !== undefined) merged[k] = v;
+      }
+      merged.currentCashier = deviceCurrentCashier;
+      delete merged.permissionsEnabled;
+      delete merged.staffRoles;
+      storeData = merged;
+    }
     if (Array.isArray(data.categories)) {
       storeData.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
-      const existingCats = new Set(storeData.categories.map(c => typeof c === "string" ? c : c?.name).filter(Boolean));
       for (const c of data.categories) {
         const name = typeof c === "string" ? c : c?.name;
-        if (name && !existingCats.has(name)) {
-          storeData.categories.push(c);
-          existingCats.add(name);
-        }
+        if (name && !storeData.categories.includes(name)) storeData.categories.push(name);
       }
     }
-
     if (Array.isArray(data.products)) {
       storeData.products = Array.isArray(storeData.products) ? storeData.products : [];
       const usedIds = new Set(storeData.products.map(p => String(p?.id ?? "")).filter(Boolean));
       for (const p of data.products) {
-        if (!p || typeof p !== "object") continue;
+        if (!p || typeof p !== "object" || !p.name) continue;
+        if (p.id && usedIds.has(String(p.id))) continue;
         const copy = { ...p };
-        let nextId = String(copy.id ?? "");
-        if (!nextId || usedIds.has(nextId)) {
-          nextId = `prod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          while (usedIds.has(nextId)) {
-            nextId = `prod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          }
-        }
-        copy.id = nextId;
-        usedIds.add(nextId);
+        if (!copy.id) copy.id = `prod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        usedIds.add(String(copy.id));
         storeData.products.push(copy);
       }
     }
-
-    if (Array.isArray(data.sales)) {
-      storeData.sales = Array.isArray(storeData.sales) ? storeData.sales : [];
-      const usedSaleIds = new Set(storeData.sales.map(s => String(s?.id ?? s?.saleId ?? "")).filter(Boolean));
-      for (const s of data.sales) {
-        if (!s || typeof s !== "object") continue;
-        const copy = { ...s };
-        let nextId = String(copy.id ?? copy.saleId ?? "");
-        if (!nextId || usedSaleIds.has(nextId)) {
-          nextId = `sale_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          while (usedSaleIds.has(nextId)) {
-            nextId = `sale_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-          }
-        }
-        copy.id = nextId;
-        usedSaleIds.add(nextId);
-        storeData.sales.push(copy);
+    const importCollection = async (name, rows) => {
+      if (!Array.isArray(rows) || !storeId) return 0;
+      const existingSnap = await getDocs(collection(db, "stores", storeId, name));
+      const usedIds = new Set(existingSnap.docs.map(d => d.id));
+      let added = 0;
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const copy = { ...row };
+        let docId = String(copy.id || "");
+        delete copy.id;
+        if (docId && usedIds.has(docId)) continue;
+        if (!docId) docId = `${name}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        usedIds.add(docId);
+        await setDoc(doc(db, "stores", storeId, name, docId), copy);
+        added++;
       }
-    }
+      return added;
+    };
+    await importCollection("sales", data.sales);
+    await importCollection("orders", data.orders);
+    await importCollection("auditLogs", data.auditLogs);
 
     if (Array.isArray(data.members) && storeId) {
       const existingSnap = await getDocs(collection(db, "stores", storeId, "members"));
       const usedMemberIds = new Set(existingSnap.docs.map(d => d.id));
+      const usedCodes = new Set(existingSnap.docs.map(d => String(d.data()?.memberCode || "")));
       for (const m of data.members) {
-        if (!m || typeof m !== "object") continue;
+        if (!m || typeof m !== "object" || !m.memberCode) continue;
+        if (usedCodes.has(String(m.memberCode))) continue;
         const copy = { ...m };
+        const logs = Array.isArray(copy.logs) ? copy.logs : [];
+        delete copy.logs;
         let docId = String(copy.id || "");
         if (!docId || docId === copy.memberCode || usedMemberIds.has(docId)) {
           docId = `mem_${randomToken(20)}`;
-          while (usedMemberIds.has(docId)) docId = `mem_${randomToken(20)}`;
         }
         delete copy.id;
         const profile = {
@@ -6380,40 +6889,48 @@ tr.prod-drag-over {
         delete copy.qrToken;
         copy.importedAt = new Date().toISOString();
         usedMemberIds.add(docId);
+        usedCodes.add(String(copy.memberCode));
         await setDoc(doc(db, "stores", storeId, "members", docId), copy);
         await setDoc(doc(db, "stores", storeId, "memberProfiles", docId), profile);
-      }
-    }
-
-    if (data.storeSettings && typeof data.storeSettings === "object") {
-      const keepKeys = [
-        "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
-        "staffPass", "permissionsEnabled", "staffRoles"
-      ];
-      const merged = { ...storeData };
-      for (const [k, v] of Object.entries(data.storeSettings)) {
-        if (!keepKeys.includes(k) && v !== undefined) {
-          merged[k] = v;
+        for (const log of logs) {
+          if (!log || typeof log !== "object") continue;
+          const logCopy = { ...log };
+          const logId = String(logCopy.id || `log_${randomToken(12)}`);
+          delete logCopy.id;
+          await setDoc(doc(db, "stores", storeId, "members", docId, "logs", logId), logCopy);
         }
+        await syncMemberQrLookup({ id: docId, ...copy, qrToken: profile.qrToken });
       }
-      merged.currentCashier = deviceCurrentCashier;
-      delete merged.permissionsEnabled;
-      delete merged.staffRoles;
-      storeData = merged;
     }
 
     await saveStoreData();
     if (typeof renderProducts === "function") renderProducts();
     if (typeof renderCategoryTabs === "function") renderCategoryTabs();
     if (typeof renderAdminProducts === "function") renderAdminProducts();
-    if (typeof renderAdminSales === "function") renderAdminSales();
+    if (typeof renderAdminSales === "function") await renderAdminSales();
     fileInput.value = "";
-    alert("バックアップを追加保存しました。");
+    writeAuditLog("backup_import", counts);
+    alert("バックアップを取り込みました。");
   };
 
   window.resetAllStoreData = async () => {
-    if (!confirm("店舗設定・商品・販売履歴をすべて初期化しますか？この操作は元に戻せません。")) return;
+    if (!confirm("全データを初期化しますか？設定・商品・販売履歴・注文・会員・操作履歴がすべて消えます。この操作は元に戻せません。")) return;
+    await deleteOrdersWhere(() => true);
     await deleteAllSalesDocuments();
+    await deleteCollectionDocs("auditLogs");
+    const members = await fetchMembersForBackup();
+    for (const member of members) {
+      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+      for (const d of logsSnap.docs) {
+        await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+      }
+      await deleteMemberQrLookup(member).catch(() => {});
+      await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
+      await deleteDoc(doc(db, "stores", storeId, "members", member.id));
+    }
+    activeMember = null;
+    memberDirectory = [];
+    managedMember = null;
     storeData = createDefaultStoreData();
     setDeviceCurrentCashier("");
     const { currentCashier, ...sharedStoreData } = storeData;
@@ -6427,7 +6944,7 @@ tr.prod-drag-over {
     renderAdminDiscounts();
     renderAdminPayments();
     await renderAdminSales();
-    alert("店舗データを初期化しました。");
+    alert("全データを初期化しました。");
   };
 
   // 担当者タブ操作（モーダルを開かず管理画面内で完結）
@@ -7483,11 +8000,10 @@ tr.prod-drag-over {
       || document.getElementById("sales-filter-member")?.value);
     const sourceRows = hasSalesFilter ? filteredSales : loadedSales;
     const targetRows = sourceRows.filter(s => !s.isReservationSale);
-
     if (targetRows.length === 0) return alert("出力する完了売上データがありません");
 
-    const lookupMaps = await fetchMembersLookupMap();
-
+    // Refunded/cancelled originals count as 0; item returns are negative records.
+    const saleSign = (s) => (s.refunded && Number(s.grandTotal || 0) >= 0) ? 0 : 1;
     const allRatesSet = new Set([0, 8, 10]);
     targetRows.forEach(s => {
       (s.items || []).forEach(i => allRatesSet.add(normalizeTaxRate(i.taxRate)));
@@ -7497,14 +8013,12 @@ tr.prod-drag-over {
 
     const salesSheetData = targetRows.map(s => {
       const rateMap = calcSaleTaxByRate(s);
-      const sign = Number(s.grandTotal || 0) < 0 ? 1 : s.refunded ? -1 : 1;
-      const memberInfo = resolveSaleMemberInfo(s, lookupMaps);
+      const sign = saleSign(s);
       const row = {
         "日時": new Date(s.createdAt).toLocaleString("ja-JP"),
-        "会員番号": memberInfo.memberCode,
-        "性別": memberInfo.gender,
-        "年齢": memberInfo.age !== null ? memberInfo.age : "",
-        "年齢層": memberInfo.ageGroup,
+        "処理ID": s.transactionId || "",
+        "モバイル番号": (s.orderCodes || []).join(", "),
+        "会員番号": s.memberCode || "",
         "担当者": storeData.staffTrackingEnabled ? (s.cashier || "未設定") : "記録OFF",
         "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
         "小計": Math.round(Number(s.subtotal || 0)) * sign,
@@ -7517,161 +8031,111 @@ tr.prod-drag-over {
         row[`税率${r}%対象額`] = Math.round(Number(entry.taxableAmount || 0)) * sign;
         row[`税率${r}%内消費税`] = Math.round(Number(entry.taxAmount || 0)) * sign;
       });
-      const cashlessList = getCashlessPayments(s);
-      const cashlessSign = Number(s.grandTotal || 0) < 0 ? -1 : sign;
-      const cashlessByMethod = {};
-      cashlessList.forEach(p => {
-        const m = p.method;
-        cashlessByMethod[m] = (cashlessByMethod[m] || 0) + Math.round(Number(p.amount || 0)) * cashlessSign;
-      });
-      row["支払方法"] = s.paymentMethod;
+      row["支払方法"] = s.paymentMethod || "";
       row["キャッシュレス内訳"] = formatCashlessBreakdownText(s);
-      row["キャッシュレス合計"] = cashlessList.reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0) * cashlessSign;
-      row["入金確認ステータス"] = formatCashlessSettlementStatus(s);
-      Object.entries(cashlessByMethod).forEach(([method, amt]) => {
-        row[`決済内訳_${method}`] = amt;
-      });
       row["状態"] = saleStatusLabel(s);
       return row;
     });
 
-    const hourlyMap = new Map();
-    const demoProductMap = new Map();
+    const demographicMembers = await fetchMembersForBackup().catch(() => []);
+    const memberById = new Map(demographicMembers.map(m => [m.id, m]));
+    const memberByCode = new Map(demographicMembers.map(m => [String(m.memberCode || ""), m]));
+    const demographicMap = new Map();
+    const productMap = new Map();
     const rateSummaryMap = new Map();
-    sortedRates.forEach(r => rateSummaryMap.set(r, { rate: r, validTaxable: 0, validTax: 0 }));
-
-    let validSalesCount = 0;
-    let totalDiscountSum = 0;
-    let totalTaxSum = 0;
-    let grandTotalSum = 0;
+    sortedRates.forEach(r => rateSummaryMap.set(r, { rate: r, taxable: 0, tax: 0 }));
+    let validSalesCount = 0, totalDiscountSum = 0, totalTaxSum = 0, grandTotalSum = 0;
     const paymentTotals = {};
-
     targetRows.forEach(s => {
-      const sign = Number(s.grandTotal || 0) < 0 ? 1 : s.refunded ? -1 : 1;
-      const rateMap = calcSaleTaxByRate(s);
-
-      if (!s.refunded || Number(s.grandTotal || 0) < 0) {
-        if (!s.refunded) validSalesCount += 1;
-        totalDiscountSum += Math.round(Number(s.totalDiscount || 0));
-        totalTaxSum += Math.round(Number(s.tax || 0));
-        grandTotalSum += Math.round(Number(s.grandTotal || 0));
-        const pm = s.paymentMethod || "不明";
-        paymentTotals[pm] = (paymentTotals[pm] || 0) + Math.round(Number(s.grandTotal || 0));
-
-        sortedRates.forEach(r => {
-          const entry = rateMap.get(r) || { taxableAmount: 0, taxAmount: 0 };
-          const sumEntry = rateSummaryMap.get(r);
-          sumEntry.validTaxable += Math.round(Number(entry.taxableAmount || 0)) * sign;
-          sumEntry.validTax += Math.round(Number(entry.taxAmount || 0)) * sign;
+      const sign = saleSign(s);
+      if (!sign) return;
+      if (!s.refunded) validSalesCount += 1;
+      totalDiscountSum += Math.round(Number(s.totalDiscount || 0));
+      totalTaxSum += Math.round(Number(s.tax || 0));
+      grandTotalSum += Math.round(Number(s.grandTotal || 0));
+      const pays = Array.isArray(s.payments) && s.payments.length
+        ? s.payments
+        : [{ method: s.paymentMethod || "不明", amount: Number(s.grandTotal || 0) }];
+      pays.forEach(p => {
+        const amt = Math.round(Number(p.amount || 0)) * (Number(s.grandTotal || 0) < 0 ? -1 : 1);
+        paymentTotals[p.method] = (paymentTotals[p.method] || 0) + amt;
+      });
+      calcSaleTaxByRate(s).forEach((entry, rate) => {
+        const sum = rateSummaryMap.get(rate);
+        if (sum) {
+          sum.taxable += Math.round(Number(entry.taxableAmount || 0));
+          sum.tax += Math.round(Number(entry.taxAmount || 0));
+        }
+      });
+      const demoMember = memberById.get(s.memberId) || memberByCode.get(String(s.memberCode || ""));
+      const demoGender = demoMember ? formatGenderLabel(demoMember.gender) : "不明";
+      const demoAge = demoMember ? calcAgeFromBirthDate(demoMember.birthdate) : null;
+      const demoAgeGroup = formatAgeGroup(demoAge);
+      const demoKey = `${demoGender}__${demoAgeGroup}`;
+      if (!demographicMap.has(demoKey)) {
+        demographicMap.set(demoKey, {
+          "性別": demoGender, "年齢層": demoAgeGroup,
+          "取引件数": 0, "売上金額(税込)": 0, _products: {}
         });
       }
-
-      const d = new Date(s.createdAt);
-      const hour = d.getHours();
-      const timeSlot = `${String(hour).padStart(2, "0")}:00〜${String(hour).padStart(2, "0")}:59`;
-
-      const memberInfo = resolveSaleMemberInfo(s, lookupMaps);
+      const demoEntry = demographicMap.get(demoKey);
+      if (!s.refunded) demoEntry["取引件数"] += 1;
+      demoEntry["売上金額(税込)"] += Math.round(Number(s.grandTotal || 0));
+      (s.items || []).forEach(item => {
+        demoEntry._products[item.name] = (demoEntry._products[item.name] || 0)
+          + Math.round(Number(item.qty || 0)) * (Number(s.grandTotal || 0) < 0 ? -1 : 1);
+      });
       (s.items || []).forEach(item => {
         const rate = normalizeTaxRate(item.taxRate);
-        const qtyVal = Math.round(Number(item.qty || 0)) * sign;
-        const amtVal = Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0)) * sign;
-
-        const key = `${timeSlot}__${item.name}__${rate}`;
-        if (!hourlyMap.has(key)) {
-          hourlyMap.set(key, {
-            "時間帯": timeSlot,
-            "商品名": item.name,
-            "税率(%)": rate,
-            "販売数量": 0,
-            "商品売上金額(税込)": 0
-          });
+        const key = `${item.name}__${rate}`;
+        if (!productMap.has(key)) {
+          productMap.set(key, { "商品名": item.name, "税率(%)": rate, "販売数量": 0, "商品売上金額(税込)": 0 });
         }
-        const entry = hourlyMap.get(key);
-        entry["販売数量"] += qtyVal;
-        entry["商品売上金額(税込)"] += amtVal;
-
-        const demoKey = `${memberInfo.gender}__${memberInfo.ageGroup}__${item.name}__${rate}`;
-        if (!demoProductMap.has(demoKey)) {
-          demoProductMap.set(demoKey, {
-            "性別": memberInfo.gender,
-            "年齢層": memberInfo.ageGroup,
-            "商品名": item.name,
-            "税率(%)": rate,
-            "販売数量": 0,
-            "商品売上金額(税込)": 0
-          });
-        }
-        const demoEntry = demoProductMap.get(demoKey);
-        demoEntry["販売数量"] += qtyVal;
-        demoEntry["商品売上金額(税込)"] += amtVal;
+        const entry = productMap.get(key);
+        entry["販売数量"] += Math.round(Number(item.qty || 0)) * (Number(s.grandTotal || 0) < 0 ? -1 : 1);
+        entry["商品売上金額(税込)"] += Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0)) * (Number(s.grandTotal || 0) < 0 ? -1 : 1);
       });
     });
 
-    const hourlyProductData = Array.from(hourlyMap.values()).sort((a, b) =>
-      a["時間帯"].localeCompare(b["時間帯"]) || a["商品名"].localeCompare(b["商品名"]) || (a["税率(%)"] - b["税率(%)"])
-    );
-
-    const demoProductData = Array.from(demoProductMap.values())
-      .sort((a, b) =>
-        a["性別"].localeCompare(b["性別"]) ||
-        a["年齢層"].localeCompare(b["年齢層"]) ||
-        (b["販売数量"] - a["販売数量"]) ||
-        a["商品名"].localeCompare(b["商品名"])
-      )
-      .map((row, _, arr) => {
-        const groupTotalQty = arr
-          .filter(r => r["性別"] === row["性別"] && r["年齢層"] === row["年齢層"])
-          .reduce((sum, r) => sum + r["販売数量"], 0);
-        const sharePct = groupTotalQty > 0 ? Math.round((row["販売数量"] / groupTotalQty) * 1000) / 10 : 0;
+    const demographicData = Array.from(demographicMap.values())
+      .sort((a, b) => b["売上金額(税込)"] - a["売上金額(税込)"])
+      .map(entry => {
+        const top = Object.entries(entry._products).sort((a, b) => b[1] - a[1])[0];
         return {
-          ...row,
-          "同層内数量構成比(%)": sharePct
+          "性別": entry["性別"],
+          "年齢層": entry["年齢層"],
+          "取引件数": entry["取引件数"],
+          "売上金額(税込)": entry["売上金額(税込)"],
+          "客単価": entry["取引件数"] ? Math.round(entry["売上金額(税込)"] / entry["取引件数"]) : 0,
+          "売上構成比(%)": grandTotalSum ? Math.round(entry["売上金額(税込)"] / grandTotalSum * 1000) / 10 : 0,
+          "よく買われている商品": top ? `${top[0]}（${top[1]}個）` : ""
         };
       });
-
+    const productData = Array.from(productMap.values())
+      .sort((a, b) => b["商品売上金額(税込)"] - a["商品売上金額(税込)"]);
     const taxRateSheetData = Array.from(rateSummaryMap.values()).map(r => ({
-      "税率(%)": r.rate,
-      "有効対象金額(税込)": r.validTaxable,
-      "有効内消費税額": r.validTax
+      "税率(%)": r.rate, "対象金額(税込)": r.taxable, "内消費税額": r.tax
     }));
-
     const summaryData = [
       { "項目": "有効取引件数", "値": validSalesCount },
+      { "項目": "純売上合計(税込)", "値": grandTotalSum },
       { "項目": "総割引・金額調整額合計", "値": totalDiscountSum },
       { "項目": "内消費税合計", "値": totalTaxSum },
-      { "項目": "純売上合計(税込)", "値": grandTotalSum },
-      ...sortedRates.map(r => {
-        const entry = rateSummaryMap.get(r);
-        return { "項目": `税率${r}% 内消費税合計`, "値": entry.validTax };
-      }),
-      ...Object.entries(paymentTotals).map(([method, amt]) => ({
-        "項目": `支払方法別売上（${method}）`,
-        "値": amt
+      ...sortedRates.map(r => ({
+        "項目": `税率${r}% 内消費税合計`, "値": rateSummaryMap.get(r).tax
       })),
-      ...Object.entries(
-        targetRows.reduce((acc, s) => {
-          if (s.refunded && Number(s.grandTotal || 0) >= 0) return acc;
-          const cashlessSign = Number(s.grandTotal || 0) < 0 ? -1 : 1;
-          getCashlessPayments(s).forEach(p => {
-            acc[p.method] = (acc[p.method] || 0) + cashlessSign * Math.round(Number(p.amount || 0));
-          });
-          return acc;
-        }, {})
-      ).map(([method, amt]) => ({
-        "項目": `キャッシュレス内訳（${method}）`,
-        "値": amt
+      ...Object.entries(paymentTotals).map(([method, amt]) => ({
+        "項目": `支払方法別（${method}）`, "値": amt
       }))
     ];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesSheetData), "売上履歴");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(hourlyProductData), "時間帯別_商品別売上");
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(demoProductData), "性別_年齢層_商品別");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(productData), "商品別売上");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(demographicData), "性別_年齢層別売上");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(taxRateSheetData), "税率別集計");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), "集計サマリー");
-
-    const fileName = `sales_${new Date().toISOString().slice(0, 10)}.xlsx`;
-    XLSX.writeFile(wb, fileName);
+    XLSX.writeFile(wb, `sales_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   window.reprintSale = (idx, type) => {
@@ -9745,7 +10209,7 @@ tr.prod-drag-over {
   };
 
   async function refreshOrderBoard() {
-    if (!storeId || isCustomerOrderMode || isCallDisplayMode) return;
+    if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode) return;
     try {
       orderBoardOrders = await fetchActiveOrders();
       const expiredOrders = orderBoardOrders.filter(o =>
