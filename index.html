@@ -1824,7 +1824,7 @@ tr.prod-drag-over {
 </div>
 
 <!-- セルフレジ管轄画面 -->
-<div id="self-monitor-screen" class="hidden" style="min-height:100vh; padding:24px; box-sizing:border-box;">
+<div id="self-monitor-screen" class="hidden" style="height:100dvh; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; padding:24px; box-sizing:border-box;">
   <div style="display:flex; justify-content:space-between; gap:12px; align-items:center; flex-wrap:wrap;">
     <div>
       <div style="font-size:28px; font-weight:bold;">セルフレジ管轄</div>
@@ -1836,6 +1836,11 @@ tr.prod-drag-over {
     </div>
   </div>
   <div id="self-monitor-body" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; margin-top:20px;"></div>
+</div>
+
+<!-- セルフレジ管轄：操作するで開く拡大モーダル（1台分） -->
+<div id="self-operate-modal" class="hidden" style="position:fixed; inset:0; z-index:900; background:rgba(0,0,0,0.65); padding:12px; box-sizing:border-box;">
+  <div id="self-operate-modal-content" style="background:var(--bg); color:var(--fg); border:3px solid var(--border); border-radius:10px; max-width:1100px; height:100%; margin:0 auto; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; padding:16px; box-sizing:border-box;"></div>
 </div>
 
 <!-- 注文ボード（別画面） -->
@@ -2163,8 +2168,12 @@ tr.prod-drag-over {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     clearTimeout(customerDisplayPublishTimer);
     customerDisplayPublishTimer = setTimeout(() => {
+      const customerState = {
+        ...state,
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [] }
+      };
       setDoc(getDeviceOpsDocRef(storeId), {
-        customerDisplay: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() },
+        customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
         selfCheckoutState: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
       }, { merge: true }).catch((err) => console.error("[customerDisplay] error", err));
     }, 120);
@@ -2187,7 +2196,19 @@ tr.prod-drag-over {
         globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value } : null,
         staffOperating: Boolean(staffOperating),
         selectedPayment: selectedPayment || "",
-        paymentMethods: ["現金", ...(storeData.paymentMethods || [])]
+        member: activeMember ? {
+          name: activeMember.name || "",
+          memberCode: activeMember.memberCode || "",
+          balance: Math.round(Number(activeMember.balance || 0)),
+          points: Math.round(Number(activeMember.points || 0))
+        } : null,
+        autoDiscountEntries: (totals.autoDiscountEntries || []).map(entry => ({
+          ruleId: entry.ruleId, text: entry.text, disabled: Boolean(entry.disabled)
+        })),
+        paymentMethods: ["現金",
+          ...(activeMember && storeData.balanceCardEnabled ? ["カード残高利用"] : []),
+          ...(activeMember && storeData.pointCardEnabled ? ["ポイント利用"] : []),
+          ...(storeData.paymentMethods || [])]
       },
       status: cart.length ? "cart" : "waiting",
       storeName: storeData.name || "",
@@ -2343,6 +2364,8 @@ tr.prod-drag-over {
   let globalDiscount = null;
   let selectedCategory = "すべて";
   let discountTargetIndex = null;
+  let remoteDiscountTarget = null;
+  let remoteMemberRegisterId = "";
   let loadedOrderDocIds = [];
 
   // 会計ステート
@@ -3169,7 +3192,7 @@ tr.prod-drag-over {
       }
       if (disc > 0) {
         const ruleId = String(rule.id || label);
-        const isDisabled = Boolean(options.useDisabledIds && !isSelfCheckout && disabledAutoDiscountIds.has(ruleId));
+        const isDisabled = Boolean(options.useDisabledIds && disabledAutoDiscountIds.has(ruleId));
         const cappedDisc = Math.min(remainingBase, disc);
         const text = `自動割引(${label}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
         autoDiscountEntries.push({ ruleId, text, disabled: isDisabled });
@@ -3399,6 +3422,7 @@ tr.prod-drag-over {
   // =========================================================================
   window.openItemDiscountModal = (index) => {
     if (isSelfCheckout) return;
+    remoteDiscountTarget = null;
     discountTargetIndex = index;
     syncDiscountLabels();
     document.getElementById("discount-modal-title").textContent = `商品${discountTerm()}: ${cart[index].name}`;
@@ -3408,6 +3432,7 @@ tr.prod-drag-over {
 
   window.openGlobalDiscountModal = () => {
     if (isSelfCheckout) return;
+    remoteDiscountTarget = null;
     discountTargetIndex = null;
     syncDiscountLabels();
     document.getElementById("discount-modal-title").textContent = `全体${discountTerm()}設定`;
@@ -3442,6 +3467,17 @@ tr.prod-drag-over {
     const listEl = document.getElementById("applied-discounts-list");
     if (!listEl) return;
 
+    if (remoteDiscountTarget) {
+      const current = remoteDiscountTarget.currentDiscount;
+      if (!current) {
+        listEl.innerHTML = `<span style="color: var(--dark-gray);">${remoteDiscountTarget.index === null ? "全体割引" : "この商品の割引"}は適用されていません。</span>`;
+        return;
+      }
+      const label = remoteDiscountTarget.index === null ? "全体割引" : escapeHtml(remoteDiscountTarget.itemName || "商品");
+      listEl.innerHTML = `<div>${label}: <strong>${escapeHtml(formatDiscountLabel(current))}</strong></div>`;
+      return;
+    }
+
     if (discountTargetIndex === null) {
       if (!globalDiscount) {
         listEl.innerHTML = `<span style="color: var(--dark-gray);">全体${discountTerm()}は適用されていません。</span>`;
@@ -3462,7 +3498,7 @@ tr.prod-drag-over {
   function renderPresetDiscountButtons() {
     const box = document.getElementById("preset-discount-buttons");
     box.innerHTML = "";
-    storeData.presetDiscounts.forEach(d => {
+    (storeData.presetDiscounts || []).forEach(d => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = d.name;
@@ -3478,11 +3514,23 @@ tr.prod-drag-over {
     const val = Number(document.getElementById("custom-discount-val").value);
     const type = document.getElementById("custom-discount-type").value;
     if (!Number.isFinite(val) || val <= 0) return alert("正しい数値を入力してください");
+    if (type === "percent" && val > 100) return alert("割引率は100%以下にしてください");
     applyDiscountValue(val, type);
     document.getElementById("custom-discount-val").value = "";
   };
 
   function applyDiscountValue(value, type) {
+    if (remoteDiscountTarget) {
+      if (type === "percent" && Number(value) > 100) return alert("割引率は100%以下にしてください");
+      remoteDiscountTarget.currentDiscount = mergeDiscountRule(remoteDiscountTarget.currentDiscount, value, type);
+      if (remoteDiscountTarget.index === null) {
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "globalDiscount", { value, discountType: type });
+      } else {
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "itemDiscount", { index: remoteDiscountTarget.index, value, discountType: type });
+      }
+      renderAppliedDiscountsList();
+      return;
+    }
     if (discountTargetIndex === null) {
       globalDiscount = mergeDiscountRule(globalDiscount, value, type);
     } else if (cart[discountTargetIndex]) {
@@ -3493,6 +3541,16 @@ tr.prod-drag-over {
   }
 
   window.removeDiscount = () => {
+    if (remoteDiscountTarget) {
+      remoteDiscountTarget.currentDiscount = null;
+      if (remoteDiscountTarget.index === null) {
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "clearGlobalDiscount");
+      } else {
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "clearItemDiscount", { index: remoteDiscountTarget.index });
+      }
+      renderAppliedDiscountsList();
+      return;
+    }
     if (discountTargetIndex === null) {
       globalDiscount = null;
     } else if (cart[discountTargetIndex]) {
@@ -5698,6 +5756,25 @@ tr.prod-drag-over {
     }, () => {});
     setInterval(() => publishCurrentCustomerDisplay(), 15000);
   }
+  async function applyRemoteMember(memberCode) {
+    const code = String(memberCode || "").trim().toUpperCase();
+    if (!code || !memberQrAvailable()) return;
+    const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", code)));
+    if (snap.empty) return;
+    const d = snap.docs[0];
+    const member = await ensureMemberProfile({ id: d.id, ...d.data() });
+    if (member.suspended || member.qrEnabled === false) return;
+    activeMember = member;
+    syncFeatureUi();
+    renderCart();
+    renderMemberCheckoutStatus();
+    syncSplitUiVisibility();
+    renderPaymentMethods();
+    updateCheckoutDisplay();
+    renderProducts();
+    writeAuditLog("remote_member_qr", code);
+    publishCurrentCustomerDisplay();
+  }
   function executeRemoteCommand(cmd) {
     if (cmd.type === "ackStaffCall") {
       staffCallActive = false;
@@ -5719,14 +5796,46 @@ tr.prod-drag-over {
     } else if (cmd.type === "clearDiscount") {
       globalDiscount = null;
       cart.forEach(item => { item.discount = null; });
+      disabledAutoDiscountIds.clear();
       renderCart();
       updateCheckoutDisplay();
+    } else if (cmd.type === "clearGlobalDiscount") {
+      globalDiscount = null;
+      renderCart();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "clearItemDiscount") {
+      const item = cart[Number(cmd.index)];
+      if (item) item.discount = null;
+      renderCart();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "toggleAutoDiscount") {
+      if (cmd.disabled) disabledAutoDiscountIds.add(String(cmd.ruleId || ""));
+      else disabledAutoDiscountIds.delete(String(cmd.ruleId || ""));
+      renderCart();
+      updateCheckoutDisplay();
+      writeAuditLog("remote_auto_discount", `${cmd.ruleId} ${cmd.disabled ? "OFF" : "ON"}`);
+    } else if (cmd.type === "applyMember") {
+      void applyRemoteMember(cmd.memberCode);
+    } else if (cmd.type === "clearMember") {
+      activeMember = null;
+      if (selectedPayment === "カード残高利用" || selectedPayment === "ポイント利用") {
+        selectedPayment = "現金";
+      }
+      renderCart();
+      renderPaymentMethods();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "openMemberQrScanner") {
+      if (memberQrAvailable()) {
+        document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+        void window.openBarcodeScannerModal("member");
+      }
     } else if (cmd.type === "clearCart") {
       clearCart();
       closeModal("checkout-modal");
     } else if (cmd.type === "exitSelfCheckout") {
       staffOperating = false;
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+      void window.closeBarcodeScannerModal();
       exitSelfCheckoutToStaffMode();
     } else if (cmd.type === "staffOperating") {
       staffOperating = Boolean(cmd.on);
@@ -5734,10 +5843,12 @@ tr.prod-drag-over {
       if (staffOperating) {
         staffCallActive = false;
         document.getElementById("staff-call-overlay")?.classList.add("hidden");
+      } else {
+        void window.closeBarcodeScannerModal();
       }
     } else if (cmd.type === "addProduct") {
       const product = (storeData.products || []).find(p => p.id === cmd.productId);
-      if (product) addToCart(product);
+      if (product) addToCart(product, cmd.options || [], cmd.note || "", Math.max(1, Math.floor(Number(cmd.qty || 1)) || 1));
     } else if (cmd.type === "changeQty") {
       window.changeQty(Number(cmd.index), Number(cmd.delta || 0));
     } else if (cmd.type === "openCheckout") {
@@ -5803,30 +5914,213 @@ tr.prod-drag-over {
       }
     }, { merge: true });
   };
-  window.remoteGlobalDiscount = (registerId, discountType) => {
-    const input = byId(`remote-discount-${registerId}`);
-    const value = Number(input?.value || 0);
-    if (!value || value <= 0) return alert("割引の数値を入力してください");
-    if (discountType === "percent" && value > 100) return alert("割引率は100%以下にしてください");
-    window.sendRemoteCommand(registerId, "globalDiscount", { value, discountType });
-    if (input) input.value = "";
-  };
-
   const selfMonitorOperating = new Set();
-  window.toggleRemoteOperating = (registerId) => {
-    const on = !selfMonitorOperating.has(registerId);
-    if (on) selfMonitorOperating.add(registerId);
-    else selfMonitorOperating.delete(registerId);
-    window.sendRemoteCommand(registerId, "staffOperating", { on });
+  let selfMonitorOperatingId = "";
+  let selfMonitorModalJustOpened = false;
+  const selfMonitorCategoryByDevice = {};
+  window.openRemoteOperating = (registerId) => {
+    selfMonitorOperating.add(registerId);
+    selfMonitorOperatingId = registerId;
+    selfMonitorModalJustOpened = true;
+    window.sendRemoteCommand(registerId, "staffOperating", { on: true });
     renderSelfMonitorCards();
   };
+  window.closeRemoteOperating = () => {
+    const registerId = selfMonitorOperatingId;
+    selfMonitorOperatingId = "";
+    if (registerId) {
+      selfMonitorOperating.delete(registerId);
+      window.sendRemoteCommand(registerId, "staffOperating", { on: false });
+    }
+    renderSelfMonitorCards();
+  };
+  window.exitRemoteSelfCheckout = (registerId) => {
+    if (!confirm("セルフレジを解除しますか？")) return;
+    window.sendRemoteCommand(registerId, "exitSelfCheckout");
+    selfMonitorOperating.delete(registerId);
+    if (selfMonitorOperatingId === registerId) selfMonitorOperatingId = "";
+    renderSelfMonitorCards();
+  };
+  window.toggleRemoteOperating = (registerId) => {
+    if (selfMonitorOperatingId === registerId) window.closeRemoteOperating();
+    else window.openRemoteOperating(registerId);
+  };
+  window.setSelfMonitorCategory = (registerId, category) => {
+    selfMonitorCategoryByDevice[registerId] = category;
+    renderSelfMonitorCards();
+  };
+  window.remoteProductClick = (registerId, productId) => {
+    const product = (storeData.products || []).find(p => p.id === productId);
+    if (!product) return;
+    const soldOut = Boolean(product.soldOut)
+      || (storeData.stockEnabled && Number(product.stock || 0) <= 0);
+    if (soldOut) return alert("売り切れです");
+    if (Array.isArray(product.options) && product.options.length) {
+      window.openProductOptions(product, "remote", registerId);
+    } else {
+      window.sendRemoteCommand(registerId, "addProduct", { productId: product.id });
+    }
+  };
+  window.openRemoteDiscountModal = (registerId, index) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId);
+    const st = device?.selfCheckoutState || {};
+    const item = index === null ? null : (st.items || [])[index];
+    remoteDiscountTarget = {
+      registerId,
+      index,
+      itemName: item?.name || "",
+      currentDiscount: index === null
+        ? (st.selfCheckout?.globalDiscount ? { ...st.selfCheckout.globalDiscount } : null)
+        : (item?.discount ? { ...item.discount } : null)
+    };
+    syncDiscountLabels();
+    document.getElementById("discount-modal-title").textContent = index === null
+      ? "全体割引設定" : `商品割引: ${item?.name || ""}`;
+    const customInput = document.getElementById("custom-discount-val");
+    if (customInput) customInput.value = "";
+    renderPresetDiscountButtons();
+    document.getElementById("discount-modal").classList.remove("hidden");
+  };
+  window.openRemoteMemberQr = (registerId) => {
+    if (!memberQrAvailable()) return alert("会員QR機能は現在OFFです。");
+    remoteMemberRegisterId = registerId;
+    void window.openBarcodeScannerModal("remote-member");
+  };
   let selfMonitorDevices = [];
+  function selfMonitorLabel(d) {
+    return `${storeData.name || "らぴレジ"}-${circledNumber(Number(d.selfCheckoutNumber || d.selfCheckoutState?.selfCheckout?.number || 0) || "?")}`;
+  }
+  function selfMonitorProductGrid(d, operating) {
+    const st = d.selfCheckoutState || {};
+    const member = st.selfCheckout?.member || null;
+    const category = operating ? (selfMonitorCategoryByDevice[d.id] || "すべて") : "すべて";
+    const products = (storeData.products || []).filter(p =>
+      category === "すべて" || (p.category || "未分類") === category);
+    if (!products.length) return `<p>商品がありません</p>`;
+    return products.map(p => {
+      const soldOut = Boolean(p.soldOut)
+        || (storeData.stockEnabled && Number(p.stock || 0) <= 0);
+      const price = member && p.memberPrice != null ? Number(p.memberPrice) : Number(p.price || 0);
+      return `
+        <button type="button" ${operating && !soldOut ? "" : "disabled"} style="padding:10px 4px; font-size:13px;"
+          onclick="remoteProductClick('${d.id}',decodeURIComponent('${encodeURIComponent(String(p.id))}'))">
+          ${escapeHtml(p.name)}${soldOut ? ` <span style="color:var(--red); font-weight:bold;">売り切れ</span>` : ""}<br>
+          ¥${price.toLocaleString()}${member && p.memberPrice != null ? " 会員" : ""}
+          ${Array.isArray(p.options) && p.options.length ? `<br><small>オプション</small>` : ""}
+        </button>`;
+    }).join("");
+  }
+  function selfMonitorCartRows(d, operating) {
+    const st = d.selfCheckoutState || {};
+    if (!(st.items || []).length) return `<p>商品はまだありません</p>`;
+    return (st.items || []).map((item, idx) => `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 0; border-bottom:1px dashed #bbb;">
+          <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${item.discount ? ` <small style="color:var(--red);">割引${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : ""}</span>
+          <span style="white-space:nowrap;">
+            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
+            ${Number(item.qty || 0)}
+            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
+            ¥${Number(item.price || 0).toLocaleString()}
+            <button type="button" ${operating ? "" : "disabled"} style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
+          </span>
+        </div>`).join("");
+  }
+  function selfMonitorAutoDiscountArea(d, operating) {
+    const entries = d.selfCheckoutState?.selfCheckout?.autoDiscountEntries || [];
+    if (!entries.length) return "";
+    return entries.map(entry => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0;">
+        <span style="color:var(--red); ${entry.disabled ? "text-decoration:line-through;" : ""}">${escapeHtml(entry.text)}${entry.disabled ? "（OFF）" : ""}</span>
+        ${operating ? `<button type="button" style="font-size:12px; padding:6px 10px;"
+          onclick="sendRemoteCommand('${d.id}','toggleAutoDiscount',{ruleId:decodeURIComponent('${encodeURIComponent(String(entry.ruleId))}'),disabled:${entry.disabled ? "false" : "true"}})">${entry.disabled ? "自動割引をONにする" : "自動割引をOFFにする"}</button>` : ""}
+      </div>`).join("");
+  }
+  function selfMonitorMemberArea(d, operating) {
+    if (!memberQrAvailable()) return "";
+    const member = d.selfCheckoutState?.selfCheckout?.member || null;
+    const parts = member ? [`会員: ${member.name} (${member.memberCode})`] : ["会員カード: 未読取"];
+    if (member && storeData.balanceCardEnabled) parts.push(`残高: ¥${Number(member.balance || 0).toLocaleString()}`);
+    if (member && storeData.pointCardEnabled) parts.push(`ポイント: ${Number(member.points || 0).toLocaleString()} pt`);
+    return `
+      <div style="font-size:13px; font-weight:bold; margin:10px 0 6px; padding:6px 8px; border:1px solid var(--border); border-radius:4px; background:var(--gray);">
+        ${escapeHtml(parts.join(" / "))}
+      </div>
+      ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" onclick="openRemoteMemberQr('${d.id}')">会員QR読取（この端末）</button>
+        <button type="button" onclick="sendRemoteCommand('${d.id}','openMemberQrScanner')">会員QR読取（お客様側）</button>
+        ${member ? `<button type="button" class="danger" onclick="sendRemoteCommand('${d.id}','clearMember')">会員解除</button>` : ""}
+      </div>` : ""}`;
+  }
+  function selfMonitorCheckoutArea(d, operating) {
+    const st = d.selfCheckoutState || {};
+    const screen = st.selfCheckout?.screen || "cart";
+    if (screen === "complete") return `
+        <div style="text-align:center; font-size:22px; font-weight:bold; padding:16px 0;">ありがとうございました</div>
+        ${Number(st.change || 0) > 0 ? `<div style="text-align:center;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
+        <button type="button" class="primary" ${operating ? "" : "disabled"} style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>`;
+    if (screen === "checkout") {
+      const member = st.selfCheckout?.member || null;
+      const methods = [...new Set([
+        "現金",
+        ...(member && storeData.balanceCardEnabled ? ["カード残高利用"] : []),
+        ...(member && storeData.pointCardEnabled ? ["ポイント利用"] : []),
+        ...(st.selfCheckout?.paymentMethods || []),
+        ...(storeData.paymentMethods || [])
+      ])];
+      return `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:10px 0;">
+          ${methods.map(m => `
+            <button type="button" ${operating ? "" : "disabled"} class="${st.selfCheckout?.selectedPayment === m ? "primary" : ""}"
+              onclick="sendRemoteCommand('${d.id}','selectPayment',{method:decodeURIComponent('${encodeURIComponent(m)}')})">${escapeHtml(m)}</button>`).join("")}
+          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','cashExact')">ちょうど</button>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" ${operating ? "" : "disabled"} style="flex:1; padding:12px;" onclick="sendRemoteCommand('${d.id}','closeCheckout')">戻る</button>
+          <button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="sendRemoteCommand('${d.id}','completeCheckout')">会計確定</button>
+        </div>`;
+    }
+    return `
+        <button type="button" class="primary" ${operating && (st.items || []).length ? "" : "disabled"} style="width:100%; padding:14px; font-size:18px; margin-top:10px;"
+          onclick="sendRemoteCommand('${d.id}','openCheckout')">お会計へ進む</button>`;
+  }
+  function selfMonitorMirrorBox(d, operating) {
+    const st = d.selfCheckoutState || {};
+    const globalDiscount = st.selfCheckout?.globalDiscount || null;
+    const categories = ["すべて", ...new Set((storeData.products || []).map(p => p.category || "未分類"))];
+    const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
+    return `
+        ${operating ? `<div class="category-tabs">${categories.map(c => `
+          <button type="button" class="${c === selectedCategory ? "active" : ""}"
+            onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
+        </div>` : ""}
+        <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(${operating ? "110px" : "90px"},1fr)); gap:6px; ${operating ? "" : "max-height:220px; overflow-y:auto;"}">
+          ${selfMonitorProductGrid(d, operating)}
+        </div>
+        <div style="${operating ? "" : "max-height:220px; overflow-y:auto;"} margin-top:10px;">
+          ${selfMonitorCartRows(d, operating)}
+        </div>
+        ${selfMonitorAutoDiscountArea(d, operating)}
+        ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:10px 0;">
+          <button type="button" onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
+          <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
+          <button type="button" onclick="if(confirm('割引をすべて解除しますか？'))sendRemoteCommand('${d.id}','clearDiscount')">割引解除</button>
+        </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
+        ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
+        <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.grandTotal || 0).toLocaleString()}</div>
+        ${(st.payments || []).length ? `<div>${st.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>` : ""}
+        ${selfMonitorMemberArea(d, operating)}
+        ${selfMonitorCheckoutArea(d, operating)}`;
+  }
   function renderSelfMonitorCards() {
     const devices = selfMonitorDevices;
     const calling = devices.filter(d => d.selfCheckoutState?.selfCheckout?.staffCall);
-    const label = (d) => `${storeData.name || "らぴレジ"}-${circledNumber(Number(d.selfCheckoutNumber || d.selfCheckoutState?.selfCheckout?.number || 0) || "?")}`;
+    const screenEl = byId("self-monitor-screen");
+    const listScroll = screenEl ? screenEl.scrollTop : 0;
+    const modalEl = byId("self-operate-modal");
+    const modalContent = byId("self-operate-modal-content");
+    const modalScroll = selfMonitorModalJustOpened ? 0 : (modalContent ? modalContent.scrollTop : 0);
     byId("self-monitor-status").textContent = devices.length
-      ? `${devices.length}台${calling.length ? ` / 呼び出し中: ${calling.map(label).join("、")}` : ""}`
+      ? `${devices.length}台${calling.length ? ` / 呼び出し中: ${calling.map(selfMonitorLabel).join("、")}` : ""}`
       : "セルフレジ中の端末はありません";
     if (calling.length && selfMonitorSoundOn && !selfMonitorBeepTimer) {
       selfMonitorBeep();
@@ -5836,79 +6130,54 @@ tr.prod-drag-over {
       clearInterval(selfMonitorBeepTimer);
       selfMonitorBeepTimer = null;
     }
-    const products = storeData.products || [];
     byId("self-monitor-body").innerHTML = devices.length ? devices.map(d => {
-      const st = d.selfCheckoutState || {};
-      const isCalling = Boolean(st.selfCheckout?.staffCall);
-      const operating = selfMonitorOperating.has(d.id);
-      const screen = st.selfCheckout?.screen || "cart";
-      const productGrid = products.map(p => `
-        <button type="button" ${operating ? "" : "disabled"} style="padding:10px 4px; font-size:13px;"
-          onclick="sendRemoteCommand('${d.id}','addProduct',{productId:'${p.id}'})">
-          ${escapeHtml(p.name)}<br>¥${Number(p.price || 0).toLocaleString()}
-        </button>`).join("");
-      const cartRows = (st.items || []).map((item, idx) => `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 0; border-bottom:1px dashed #bbb;">
-          <span>${escapeHtml(item.name)}${item.discount ? ` <small style="color:var(--red);">割引${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : ""}</span>
-          <span style="white-space:nowrap;">
-            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
-            ${Number(item.qty || 0)}
-            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
-            ¥${Number(item.price || 0).toLocaleString()}
-            <button type="button" ${operating ? "" : "disabled"} style="font-size:12px;" onclick="sendRemoteCommand('${d.id}','itemDiscount',{index:${idx},value:10,discountType:'percent'})">10%割引</button>
-          </span>
-        </div>`).join("");
-      const checkoutArea = screen === "complete" ? `
-        <div style="text-align:center; font-size:22px; font-weight:bold; padding:16px 0;">ありがとうございました</div>
-        ${Number(st.change || 0) > 0 ? `<div style="text-align:center;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
-        <button type="button" class="primary" ${operating ? "" : "disabled"} style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>`
-        : screen === "checkout" ? `
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:10px 0;">
-          ${(st.selfCheckout?.paymentMethods || ["現金"]).map(m => `
-            <button type="button" ${operating ? "" : "disabled"} class="${st.selfCheckout?.selectedPayment === m ? "primary" : ""}"
-              onclick="sendRemoteCommand('${d.id}','selectPayment',{method:'${escapeHtml(m)}'})">${escapeHtml(m)}</button>`).join("")}
-          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','cashExact')">ちょうど</button>
-        </div>
-        <div style="display:flex; gap:6px;">
-          <button type="button" ${operating ? "" : "disabled"} style="flex:1; padding:12px;" onclick="sendRemoteCommand('${d.id}','closeCheckout')">戻る</button>
-          <button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="sendRemoteCommand('${d.id}','completeCheckout')">会計確定</button>
-        </div>`
-        : `
-        <button type="button" class="primary" ${operating ? "" : "disabled"} style="width:100%; padding:14px; font-size:18px; margin-top:10px;"
-          onclick="sendRemoteCommand('${d.id}','openCheckout')">お会計へ進む</button>`;
+      const isCalling = Boolean(d.selfCheckoutState?.selfCheckout?.staffCall);
       return `
       <section class="feature-panel" style="position:relative; ${isCalling ? "border:3px solid var(--red); background:#ffecec;" : ""}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <strong style="font-size:22px;">${escapeHtml(label(d))}</strong>
-          <button type="button" class="${operating ? "danger" : "primary"}" style="padding:10px 18px; font-size:16px;"
-            onclick="toggleRemoteOperating('${d.id}')">${operating ? "操作を終了" : "操作する"}</button>
+          <strong style="font-size:22px;">${escapeHtml(selfMonitorLabel(d))}</strong>
+          <button type="button" class="primary" style="padding:10px 18px; font-size:16px;"
+            onclick="openRemoteOperating('${d.id}')">操作する</button>
         </div>
         ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">🔔 呼び出し中</div>` : ""}
-        ${operating ? `<div style="text-align:center; font-weight:bold; margin:6px 0;">スタッフ操作中（お客様側はロック中）</div>` : ""}
-        <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff; ${operating ? "" : "opacity:0.85;"}">
-          <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(90px,1fr)); gap:6px; max-height:220px; overflow-y:auto;">
-            ${productGrid || "<p>商品がありません</p>"}
-          </div>
-          <div style="max-height:220px; overflow-y:auto; margin-top:10px;">
-            ${cartRows || "<p>商品はまだありません</p>"}
-          </div>
-          ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
-          <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.grandTotal || 0).toLocaleString()}</div>
-          ${(st.payments || []).length ? `<div>${st.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>` : ""}
-          ${checkoutArea}
+        <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff; opacity:0.9;">
+          ${selfMonitorMirrorBox(d, false)}
         </div>
-        ${operating ? `
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; align-items:center;">
-          <input type="number" id="remote-discount-${d.id}" placeholder="全体割引" style="width:100px;">
-          <button type="button" onclick="remoteGlobalDiscount('${d.id}','percent')">%割引</button>
-          <button type="button" onclick="remoteGlobalDiscount('${d.id}','yen')">円割引</button>
-          <button type="button" onclick="sendRemoteCommand('${d.id}','clearDiscount')">割引解除</button>
-          ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
-          <button type="button" class="danger" onclick="if(confirm('カートを取り消しますか？'))sendRemoteCommand('${d.id}','clearCart')">カート取消</button>
-          <button type="button" onclick="if(confirm('セルフレジを解除しますか？'))sendRemoteCommand('${d.id}','exitSelfCheckout')">セルフレジ解除</button>
-        </div>` : ""}
       </section>`;
     }).join("") : `<p style="text-align:center;">セルフレジ中の端末はありません</p>`;
+    const operatingDevice = devices.find(d => d.id === selfMonitorOperatingId);
+    if (operatingDevice && modalEl && modalContent) {
+      const d = operatingDevice;
+      const isCalling = Boolean(d.selfCheckoutState?.selfCheckout?.staffCall);
+      const otherCalling = calling.filter(other => other.id !== d.id);
+      modalContent.innerHTML = `
+        <div style="position:sticky; top:-16px; z-index:2; background:var(--bg); display:flex; justify-content:space-between; align-items:center; gap:8px; padding:12px 0; border-bottom:2px solid var(--border);">
+          <strong style="font-size:24px;">${escapeHtml(selfMonitorLabel(d))}</strong>
+          <button type="button" class="danger" style="padding:10px 18px; font-size:16px;" onclick="closeRemoteOperating()">操作を終了</button>
+        </div>
+        ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">🔔 呼び出し中</div>` : ""}
+        ${otherCalling.length ? `<div style="color:var(--red); font-weight:bold; text-align:center; margin:8px 0;">🔔 ${escapeHtml(otherCalling.map(selfMonitorLabel).join("、"))}から呼び出し中</div>` : ""}
+        <div style="text-align:center; font-weight:bold; margin:6px 0;">スタッフ操作中（お客様側はロック中）</div>
+        <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff;">
+          ${selfMonitorMirrorBox(d, true)}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; align-items:center;">
+          ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
+          <button type="button" class="danger" onclick="if(confirm('カートを取り消しますか？'))sendRemoteCommand('${d.id}','clearCart')">カート取消</button>
+          <button type="button" onclick="exitRemoteSelfCheckout('${d.id}')">セルフレジ解除</button>
+          <button type="button" class="danger" style="margin-left:auto; padding:10px 18px;" onclick="closeRemoteOperating()">操作を終了</button>
+        </div>`;
+      modalEl.classList.remove("hidden");
+      modalContent.scrollTop = modalScroll;
+    } else {
+      if (selfMonitorOperatingId) {
+        selfMonitorOperating.delete(selfMonitorOperatingId);
+        selfMonitorOperatingId = "";
+      }
+      modalEl?.classList.add("hidden");
+    }
+    selfMonitorModalJustOpened = false;
+    if (screenEl) screenEl.scrollTop = listScroll;
   }
   function loadSelfMonitor() {
     onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
@@ -8955,18 +9224,20 @@ ${counts}
       (typeof storeData !== "undefined" && storeData && storeData.isSelfCheckout)
     );
     console.log("[openBarcodeScannerModal]", { target, isSelf });
-    const hideManualForSelfMember = target === "customer-member" || (target === "member" && isSelf);
+    const hideManualForSelfMember = target === "customer-member" || target === "remote-member" || (target === "member" && isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
       target === "product" ? "商品バーコード読み取り" :
-      target === "member" || target === "customer-member" ? "会員カード読み取り" : "POSバーコード読み取り";
+      target === "member" || target === "customer-member" || target === "remote-member" ? "会員カード読み取り" : "POSバーコード読み取り";
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
     const scannerStatus = document.getElementById("barcode-scanner-status");
     if (scannerStatus) {
       scannerStatus.textContent = target === "customer-member"
         ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
-        : "";
+        : target === "remote-member"
+          ? "会員カードのQRコードをカメラにかざしてください。"
+          : "";
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
 
@@ -9012,6 +9283,9 @@ ${counts}
     await stopBarcodeCamera();
     barcodeScanTarget = null;
     document.getElementById("barcode-scanner-modal").classList.add("hidden");
+    if (staffOperating) {
+      document.getElementById("staff-operating-overlay")?.classList.remove("hidden");
+    }
   };
 
   async function applyScannedBarcode(code) {
@@ -9029,6 +9303,17 @@ ${counts}
       await loadMemberByCodeForPos(trimmed);
     } else if (target === "customer-member") {
       await loadCustomerMemberByQr(trimmed);
+    } else if (target === "remote-member") {
+      const registerId = remoteMemberRegisterId;
+      if (await loadMemberByCodeForPos(trimmed)) {
+        const memberCode = activeMember?.memberCode || "";
+        activeMember = null;
+        renderMemberCheckoutStatus();
+        renderPaymentMethods();
+        if (registerId && memberCode) {
+          await window.sendRemoteCommand(registerId, "applyMember", { memberCode });
+        }
+      }
     }
   }
 
@@ -9218,6 +9503,8 @@ ${counts}
       window.closeBarcodeScannerModal();
       return;
     }
+    if (id === "discount-modal") remoteDiscountTarget = null;
+    if (id === "product-options-modal") optionTarget = null;
     document.getElementById(id)?.classList.add("hidden");
   };
 
@@ -9533,10 +9820,10 @@ ${counts}
   }
 
 
-  window.openProductOptions = (product, mode) => {
+  window.openProductOptions = (product, mode, registerId = "") => {
     const definitions = (product.options || [])
       .map(normalizeProductOptionDefinition).filter(Boolean);
-    optionTarget = { product: { ...product, options: definitions }, mode, qty: 1, selectedQtys: definitions.map(() => 0) };
+    optionTarget = { product: { ...product, options: definitions }, mode, registerId, qty: 1, selectedQtys: definitions.map(() => 0) };
     byId("product-options-title").textContent = `${product.name} のオプション`;
     const noteInput = byId("product-options-note");
     noteInput.value = "";
@@ -9585,7 +9872,15 @@ ${counts}
       .map((option, idx) => ({ ...option, qty: optionTarget.selectedQtys[idx] || 0 }))
       .filter(option => option.qty > 0);
     const note = byId("product-options-note").value.trim();
-    if (optionTarget.mode === "customer") addToCustomerCart(optionTarget.product, selected, note, optionTarget.qty);
+    if (optionTarget.mode === "remote") {
+      window.sendRemoteCommand(optionTarget.registerId, "addProduct", {
+        productId: optionTarget.product.id,
+        options: selected.map(option => ({ name: option.name, qty: option.qty })),
+        note,
+        qty: optionTarget.qty
+      });
+    }
+    else if (optionTarget.mode === "customer") addToCustomerCart(optionTarget.product, selected, note, optionTarget.qty);
     else addToCart(optionTarget.product, selected, note, optionTarget.qty);
     optionTarget = null;
     closeModal("product-options-modal");
