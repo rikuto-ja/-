@@ -1018,7 +1018,6 @@ tr.prod-drag-over {
       <div id="split-bill-status" style="font-size:20px; font-weight:bold;"></div>
       <div id="split-bill-progress" class="feature-muted" style="margin:4px 0;"></div>
       <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:8px;">
-        <button type="button" onclick="setSplitBillExactCash()">ちょうど</button>
         <button type="button" class="danger" onclick="cancelSplitBill()">割り勘をやめる</button>
       </div>
     </div>
@@ -3831,12 +3830,30 @@ tr.prod-drag-over {
       const people = Math.floor(Number(numpadCurrentValue));
       if (!Number.isFinite(people) || people < 2) return alert("割り勘の人数は2人以上で入力してください");
       if (remoteCheckoutRegisterId) {
+        const device = selfMonitorDevices.find(d => d.id === remoteCheckoutRegisterId) || { id: remoteCheckoutRegisterId };
+        const co = selfMonitorCheckoutState(device);
+        if (!co.selectedPayment) return alert("支払い方法を選択してください");
+        if (people > co.remaining) {
+          return alert(`人数が残り金額（¥${co.remaining.toLocaleString()}）より多いため割り勘できません`);
+        }
+        const base = Math.floor(co.remaining / people);
+        const extra = co.remaining % people;
+        setRemotePendingCheckout(remoteCheckoutRegisterId, {
+          isSplitPaymentOpen: true,
+          cashDeposit: 0,
+          splitBill: {
+            people,
+            index: 0,
+            shares: Array.from({ length: people }, (_, i) => base + (i < extra ? 1 : 0))
+          }
+        });
         window.sendRemoteCommand(remoteCheckoutRegisterId, "applySplitBill", { people });
       }
     } else if (targetId === "remote-cash-deposit") {
       const amount = Math.round(Number(numpadCurrentValue));
       if (!Number.isFinite(amount) || amount < 0) return alert("正しい金額を入力してください");
       if (remoteCheckoutRegisterId) {
+        setRemotePendingCheckout(remoteCheckoutRegisterId, { cashDeposit: amount });
         window.sendRemoteCommand(remoteCheckoutRegisterId, "setCashDeposit", { amount });
       }
     } else if (targetId === "remote-qty-count") {
@@ -6187,6 +6204,10 @@ tr.prod-drag-over {
     window.openNumpadForInput("remote-qty-count", `${item.name} の個数入力`);
   };
   window.openRemoteSplitBillNumpad = (registerId) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    if (!selfMonitorCheckoutState(device).selectedPayment) {
+      return alert("支払い方法を選択してください");
+    }
     remoteCheckoutRegisterId = registerId;
     const input = byId("remote-split-bill-count");
     if (input) input.value = "";
@@ -6207,6 +6228,23 @@ tr.prod-drag-over {
     if (amount !== null && co.selectedPayment !== "現金" && amount > co.remaining) {
       return alert(`現金以外の併用金額は残りお支払い額（¥${co.remaining.toLocaleString()}）以下にしてください`);
     }
+    const charge = co.selectedPayment === "現金"
+      ? Math.min(co.remaining, amount ?? co.remaining)
+      : (amount ?? co.remaining);
+    const tendered = co.selectedPayment === "現金"
+      ? Math.max(amount ?? charge, co.cashDeposit > 0 ? co.cashDeposit : charge)
+      : charge;
+    setRemotePendingCheckout(registerId, {
+      payments: [...co.payments, {
+        method: co.selectedPayment,
+        amount: charge,
+        tendered,
+        change: Math.max(0, tendered - charge)
+      }],
+      splitPaid: co.splitPaid + charge,
+      remaining: Math.max(0, co.remaining - charge),
+      cashDeposit: 0
+    });
     window.sendRemoteCommand(registerId, "addSplitPayment", { amount });
     const input = byId("remote-split-amount");
     if (input) input.value = "";
@@ -6221,6 +6259,70 @@ tr.prod-drag-over {
     window.sendRemoteCommand(registerId, "returnToSelfCheckout");
   };
   let selfMonitorDevices = [];
+  const selfMonitorPendingCheckoutByDevice = {};
+  function setRemotePendingCheckout(registerId, patch) {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const base = selfMonitorCheckoutState(device);
+    selfMonitorPendingCheckoutByDevice[registerId] = { ...base, ...patch, at: Date.now() };
+    if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+  }
+  window.selectRemotePayment = (registerId, method) => {
+    setRemotePendingCheckout(registerId, { selectedPayment: method });
+    window.sendRemoteCommand(registerId, "selectPayment", { method });
+  };
+  window.toggleRemoteSplitPayment = (registerId) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const co = selfMonitorCheckoutState(device);
+    setRemotePendingCheckout(registerId, { isSplitPaymentOpen: !co.isSplitPaymentOpen });
+    window.sendRemoteCommand(registerId, "toggleSplitPayment");
+  };
+  window.cancelRemoteSplitBill = (registerId) => {
+    if (!confirm("割り勘をやめますか？支払い済みの人の分はそのまま残ります。")) return;
+    setRemotePendingCheckout(registerId, { splitBill: null, cashDeposit: 0 });
+    window.sendRemoteCommand(registerId, "cancelSplitBill");
+  };
+  window.removeRemoteSplitPayment = (registerId, index) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const co = selfMonitorCheckoutState(device);
+    const removed = co.payments[index];
+    if (!removed) return;
+    const payments = co.payments.filter((_, i) => i !== index);
+    setRemotePendingCheckout(registerId, {
+      payments,
+      splitPaid: Math.max(0, co.splitPaid - Number(removed.amount || 0)),
+      remaining: co.remaining + Number(removed.amount || 0)
+    });
+    window.sendRemoteCommand(registerId, "removeSplitPayment", { index });
+  };
+  window.confirmRemoteCheckout = (registerId) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const co = selfMonitorCheckoutState(device);
+    if (co.splitBill) {
+      const sb = co.splitBill;
+      const share = Number(sb.shares?.[sb.index] || 0);
+      if (!co.selectedPayment) return alert("支払い方法を選択してください");
+      if (co.selectedPayment === "現金" && co.cashDeposit < share) {
+        return alert(`お預かり金額が足りません（${sb.index + 1}人目は¥${share.toLocaleString()}です）`);
+      }
+      const tendered = co.selectedPayment === "現金" ? co.cashDeposit : share;
+      setRemotePendingCheckout(registerId, {
+        payments: [...co.payments, {
+          method: co.selectedPayment,
+          amount: share,
+          tendered,
+          change: Math.max(0, tendered - share),
+          splitBill: true,
+          splitBillCount: sb.people,
+          splitBillIndex: sb.index + 1
+        }],
+        splitBill: sb.index + 1 >= sb.people ? null : { ...sb, index: sb.index + 1 },
+        splitPaid: co.splitPaid + share,
+        remaining: Math.max(0, co.remaining - share),
+        cashDeposit: 0
+      });
+    }
+    window.sendRemoteCommand(registerId, "completeCheckout");
+  };
   const SELF_MONITOR_RETURNABLE_MS = 10 * 60 * 1000;
   function selfMonitorExitedInfo(d) {
     const active = Boolean(d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout);
@@ -6236,7 +6338,7 @@ tr.prod-drag-over {
     const payments = co.payments || st.payments || [];
     const splitPaid = co.splitPaid ?? st.splitPaid
       ?? payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    return {
+    const published = {
       selectedPayment: co.selectedPayment ?? st.selfCheckout?.selectedPayment ?? st.paymentMethod ?? "",
       cashDeposit: Number(co.cashDeposit ?? st.deposit ?? 0),
       change: Number(co.change ?? st.change ?? 0),
@@ -6247,6 +6349,24 @@ tr.prod-drag-over {
       payments,
       splitBill: co.splitBill || null
     };
+    const pending = selfMonitorPendingCheckoutByDevice[d.id];
+    if (!pending) return published;
+    if (Date.now() - pending.at > 20000) {
+      delete selfMonitorPendingCheckoutByDevice[d.id];
+      return published;
+    }
+    const sameSplitBill = JSON.stringify(published.splitBill || null)
+      === JSON.stringify(pending.splitBill || null);
+    if (published.selectedPayment === pending.selectedPayment
+      && published.isSplitPaymentOpen === pending.isSplitPaymentOpen
+      && published.cashDeposit === pending.cashDeposit
+      && published.payments.length === pending.payments.length
+      && sameSplitBill) {
+      delete selfMonitorPendingCheckoutByDevice[d.id];
+      return published;
+    }
+    const { at, ...pendingState } = pending;
+    return pendingState;
   }
   function selfMonitorPaymentStatus(d, operating) {
     const st = d.selfCheckoutState || {};
@@ -6282,7 +6402,7 @@ tr.prod-drag-over {
         lines.push(`<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <span>${escapeHtml(label)}: ${yenText(p.amount)}${tenderedText}</span>
           ${operating && !p.prepaid ? `<button type="button" class="danger" style="padding:2px 8px; font-size:12px;"
-            onclick="sendRemoteCommand('${d.id}','removeSplitPayment',{index:${idx}})">削除</button>` : ""}
+            onclick="removeRemoteSplitPayment('${d.id}',${idx})">削除</button>` : ""}
         </div>`);
       });
     }
@@ -6355,10 +6475,8 @@ tr.prod-drag-over {
       <div style="font-size:13px; font-weight:bold; margin:10px 0 6px; padding:6px 8px; border:1px solid var(--border); border-radius:4px; background:var(--gray);">
         ${escapeHtml(parts.join(" / "))}
       </div>
-      ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" onclick="openRemoteMemberQr('${d.id}')">会員QR読取（この端末）</button>
-        <button type="button" onclick="sendRemoteCommand('${d.id}','openMemberQrScanner')">会員QR読取（お客様側）</button>
-        ${member ? `<button type="button" class="danger" onclick="clearRemoteMember('${d.id}')">会員解除</button>` : ""}
+      ${operating && member ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" class="danger" onclick="clearRemoteMember('${d.id}')">会員解除</button>
       </div>` : ""}`;
   }
 
@@ -6392,20 +6510,19 @@ tr.prod-drag-over {
             <button type="button" ${operating && !co.splitBill ? "" : "disabled"} style="padding:5px 10px; font-size:13px;"
               onclick="openRemoteSplitBillNumpad('${d.id}')">割り勘</button>
             <button type="button" ${operating && !co.splitBill ? "" : "disabled"} class="${co.isSplitPaymentOpen ? "primary" : ""}" style="padding:5px 10px; font-size:13px;"
-              onclick="sendRemoteCommand('${d.id}','toggleSplitPayment')">併用払い</button>
+              onclick="toggleRemoteSplitPayment('${d.id}')">併用払い</button>
           </span>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
           ${methods.map(m => `
             <button type="button" ${operating ? "" : "disabled"} class="${co.selectedPayment === m ? "primary" : ""}"
-              onclick="sendRemoteCommand('${d.id}','selectPayment',{method:decodeURIComponent('${encodeURIComponent(m)}')})">${escapeHtml(m)}</button>`).join("")}
+              onclick="selectRemotePayment('${d.id}',decodeURIComponent('${encodeURIComponent(m)}'))">${escapeHtml(m)}</button>`).join("")}
         </div>
         ${selfMonitorPaymentStatus(d, operating)}
         ${co.splitBill ? `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
-          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','setSplitBillExactCash')">ちょうど</button>
           <button type="button" class="danger" ${operating ? "" : "disabled"}
-            onclick="if(confirm('割り勘をやめますか？支払い済みの人の分はそのまま残ります。'))sendRemoteCommand('${d.id}','cancelSplitBill')">割り勘をやめる</button>
+            onclick="cancelRemoteSplitBill('${d.id}')">割り勘をやめる</button>
         </div>` : ""}
         ${co.isSplitPaymentOpen && !co.splitBill ? `
         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0;">
@@ -6413,14 +6530,13 @@ tr.prod-drag-over {
           <button type="button" ${operating ? "" : "disabled"} onclick="openRemoteSplitAmountNumpad('${d.id}')">金額入力</button>
           <button type="button" class="primary" ${operating ? "" : "disabled"} onclick="confirmRemoteSplitPayment('${d.id}')">確定</button>
         </div>` : ""}
-        ${co.selectedPayment === "現金" && !co.splitBill ? `
+        ${co.selectedPayment === "現金" ? `
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
           <button type="button" ${operating ? "" : "disabled"} onclick="openRemoteCashDepositNumpad('${d.id}')">お預かり金額を入力</button>
-          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','cashExact')">ちょうど</button>
         </div>` : ""}
         <div style="display:flex; gap:6px;">
           <button type="button" ${operating ? "" : "disabled"} style="flex:1; padding:12px;" onclick="sendRemoteCommand('${d.id}','closeCheckout')">戻る</button>
-          ${showConfirm ? `<button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="sendRemoteCommand('${d.id}','completeCheckout')">${confirmLabel}</button>` : ""}
+          ${showConfirm ? `<button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="confirmRemoteCheckout('${d.id}')">${confirmLabel}</button>` : ""}
         </div>`;
     }
     return `
@@ -6438,10 +6554,8 @@ tr.prod-drag-over {
     return `
         ${mobileOrderCodes.length ? `<div style="font-weight:bold; font-size:18px; margin:6px 0;">モバイル番号: ${escapeHtml(mobileOrderCodes.join(", "))}</div>` : ""}
         ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
-          <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード読取（この端末）</button>
-          <button type="button" onclick="sendRemoteCommand('${d.id}','openBarcodeScanner')">バーコード読取（お客様側）</button>
+          <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
           <button type="button" onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
-          <button type="button" onclick="sendRemoteCommand('${d.id}','openOrderLookup')">モバイル番号（お客様側）</button>
         </div>` : ""}
         ${operating ? `<div class="category-tabs">${categories.map(c => `
           <button type="button" class="${c === selectedCategory ? "active" : ""}"
@@ -9756,7 +9870,7 @@ ${counts}
     );
     console.log("[openBarcodeScannerModal]", { target, isSelf });
     const hideManualForSelfMember = target === "customer-member" || (target === "member" && isSelf);
-    const showMemberSearch = target === "remote-member" || (target === "member" && !isSelf);
+    const showMemberSearch = target === "remote-member" || target === "remote-product" || (target === "member" && !isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
       target === "product" || target === "remote-product" ? "商品バーコード読み取り" :
@@ -9779,7 +9893,7 @@ ${counts}
         : target === "remote-member"
           ? "会員カードのQRコードをカメラにかざすか、下で検索してください。"
           : target === "remote-product"
-            ? "商品バーコードをカメラにかざしてください。会員QRも読み取れます。"
+            ? "商品バーコード・会員QRをカメラにかざすか、下で会員検索してください。"
             : "";
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
