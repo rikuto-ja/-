@@ -2155,10 +2155,12 @@ tr.prod-drag-over {
       payableTotal: totals.payableTotal,
       splitPaid,
       remaining,
-      deposit: Math.round(Number(cashDeposit || 0)),
-      change: selectedPayment === "現金" ? Math.max(0, Math.round(Number(cashDeposit || 0)) - remaining) : 0,
-      paymentMethod: selectedPayment || "",
-      payments: splitPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
+      deposit: cart.length ? Math.round(Number(cashDeposit || 0)) : 0,
+      change: cart.length && selectedPayment === "現金" ? Math.max(0, Math.round(Number(cashDeposit || 0)) - remaining) : 0,
+      paymentMethod: cart.length ? (selectedPayment || "") : "",
+      payments: cart.length
+        ? splitPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
+        : []
     });
   }
 
@@ -2956,6 +2958,9 @@ tr.prod-drag-over {
     console.log("[clearCart] before:", { cart, globalDiscount, loadedOrderDocIds });
     cart = [];
     splitBillSession = null;
+    splitPayments = [];
+    isSplitPaymentOpen = false;
+    cashDeposit = 0;
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
     appliedCoupon = null;
@@ -5541,7 +5546,9 @@ tr.prod-drag-over {
       ? `<div style="font-size:20px; margin-top:12px;">${state.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>`
       : "";
     body.innerHTML = `
-      ${itemsHtml}
+      <div id="customer-display-items" style="max-height:52vh; overflow-y:auto; scroll-behavior:smooth; padding-right:4px;">
+        ${itemsHtml}
+      </div>
       ${Number(state.totalDiscount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); margin-top:12px;"><span>割引</span><span>-¥${Number(state.totalDiscount).toLocaleString()}</span></div>` : ""}
       <div style="display:flex; justify-content:space-between; font-size:36px; font-weight:bold; margin-top:16px;"><span>合計</span><span>¥${Number(state.grandTotal || 0).toLocaleString()}</span></div>
       ${paymentsHtml}
@@ -5549,6 +5556,11 @@ tr.prod-drag-over {
       ${completed || Number(state.change || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:28px; font-weight:bold; margin-top:8px;"><span>お釣り</span><span>¥${Number(state.change || 0).toLocaleString()}</span></div>` : ""}
       ${completed ? `<div style="text-align:center; font-size:28px; font-weight:bold; margin-top:24px;">ありがとうございました</div>` : ""}
     `;
+    requestAnimationFrame(() => {
+      const itemsEl = byId("customer-display-items");
+      if (itemsEl) itemsEl.scrollTop = itemsEl.scrollHeight;
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+    });
   }
   async function loadCustomerDisplay() {
     const listEl = byId("customer-display-register-list");
