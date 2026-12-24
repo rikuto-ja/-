@@ -2420,6 +2420,8 @@ tr.prod-drag-over {
   let remoteOrderRegisterId = "";
   let remoteChargeRegisterId = "";
   let remoteChargeIntentRegisterId = "";
+  let memberChargeInFlight = false;
+  let remoteChargeSending = false;
   const selfMonitorPendingMemberByDevice = {};
   let loadedOrderDocIds = [];
 
@@ -5116,10 +5118,16 @@ tr.prod-drag-over {
 
 
   async function performMemberCharge(amount) {
+    if (memberChargeInFlight) return false;
     if (!activeMember) {
       alert("会員カードを読み取ってください");
       return false;
     }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      alert("チャージ金額を入力してください");
+      return false;
+    }
+    memberChargeInFlight = true;
     try {
       const result = await applyMemberMoney(activeMember, "charge", amount, {
         detail: "会員管理画面",
@@ -5146,6 +5154,8 @@ tr.prod-drag-over {
       console.error(e);
       alert(e?.message || "チャージに失敗しました。通信状況を確認してください。");
       return false;
+    } finally {
+      memberChargeInFlight = false;
     }
   }
   window.executeMemberCharge = async () => {
@@ -5155,6 +5165,7 @@ tr.prod-drag-over {
     await performMemberCharge(amount);
   };
   window.executeChargeFromModal = async () => {
+    if (remoteChargeSending) return;
     if (!remoteChargeRegisterId) return window.executeMemberCharge();
     const registerId = remoteChargeRegisterId;
     const amount = Math.floor(Number(document.getElementById("charge-amount-input").value));
@@ -5164,8 +5175,13 @@ tr.prod-drag-over {
       || selfMonitorPendingMemberByDevice[registerId] || null;
     if (!member) return alert("会員カードを読み取ってください");
     const nextBalance = Math.round(Number(member.balance || 0)) + amount;
-    setRemotePendingMember(registerId, { ...member, balance: nextBalance });
-    await window.sendRemoteCommand(registerId, "chargeMember", { amount, memberCode: member.memberCode });
+    remoteChargeSending = true;
+    try {
+      setRemotePendingMember(registerId, { ...member, balance: nextBalance });
+      await window.sendRemoteCommand(registerId, "chargeMember", { amount, memberCode: member.memberCode });
+    } finally {
+      remoteChargeSending = false;
+    }
     remoteChargeRegisterId = "";
     closeModal("member-charge-modal");
     alert(`¥${amount.toLocaleString()}チャージしました（残高: ¥${nextBalance.toLocaleString()}）`);
@@ -6004,10 +6020,18 @@ tr.prod-drag-over {
       void applyRemoteMember(cmd.memberCode);
     } else if (cmd.type === "chargeMember") {
       void (async () => {
-        if (cmd.memberCode && activeMember?.memberCode !== cmd.memberCode) {
+        const chargeAmount = Math.floor(Number(cmd.amount || 0));
+        if (!cmd.memberCode || !Number.isFinite(chargeAmount) || chargeAmount <= 0) return;
+        if (activeMember?.memberCode !== cmd.memberCode) {
           await applyRemoteMember(cmd.memberCode);
         }
-        await performMemberCharge(Math.floor(Number(cmd.amount || 0)));
+        // Never charge whoever happened to be applied before when the
+        // intended member could not be applied (suspended, not found...).
+        if (activeMember?.memberCode !== cmd.memberCode) {
+          publishCurrentCustomerDisplay();
+          return;
+        }
+        await performMemberCharge(chargeAmount);
         publishCurrentCustomerDisplay();
       })();
     } else if (cmd.type === "clearMember") {
@@ -9917,7 +9941,7 @@ ${counts}
     if (!member) return;
     if (member.suspended || member.qrEnabled === false) return alert("この会員カードは利用できません。");
     const target = barcodeScanTarget;
-    await window.closeBarcodeScannerModal();
+    await window.closeBarcodeScannerModal(true);
     if (target === "remote-member" || target === "remote-product") {
       const registerId = target === "remote-member" ? remoteMemberRegisterId : remoteBarcodeRegisterId;
       setRemotePendingMember(registerId, member);
@@ -10026,7 +10050,8 @@ ${counts}
     }
   }
 
-  window.closeBarcodeScannerModal = async () => {
+  window.closeBarcodeScannerModal = async (keepChargeIntent = false) => {
+    if (!keepChargeIntent) remoteChargeIntentRegisterId = "";
     barcodeScanTarget = null;
     document.getElementById("barcode-scanner-modal").classList.add("hidden");
     if (staffOperating) {
@@ -10043,7 +10068,7 @@ ${counts}
     try {
       if (typeof window.playBarcodeScanSound === "function") window.playBarcodeScanSound();
       const target = barcodeScanTarget;
-      await window.closeBarcodeScannerModal();
+      await window.closeBarcodeScannerModal(true);
       if (target === "product") {
         const prodBarcodeInput = document.getElementById("prod-barcode");
         if (prodBarcodeInput) prodBarcodeInput.value = trimmed;
@@ -10093,6 +10118,10 @@ ${counts}
         }
       }
     } finally {
+      // A successful member scan already consumed the intent and opened
+      // the charge modal; anything else (product, staff QR, failed
+      // member) must not leave it armed for a later scan.
+      remoteChargeIntentRegisterId = "";
       barcodeScanApplying = false;
     }
   }
