@@ -1007,6 +1007,14 @@ tr.prod-drag-over {
         <div class="calc-row change"><span>お釣り:</span><span id="pay-modal-change">¥0</span></div>
       </div>
     </div>
+    <div id="split-bill-panel" class="feature-panel hidden" style="margin-bottom:8px; text-align:center;">
+      <div id="split-bill-status" style="font-size:20px; font-weight:bold;"></div>
+      <div id="split-bill-progress" class="feature-muted" style="margin:4px 0;"></div>
+      <div style="display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:8px;">
+        <button type="button" onclick="setSplitBillExactCash()">ちょうど</button>
+        <button type="button" class="danger" onclick="cancelSplitBill()">割り勘をやめる</button>
+      </div>
+    </div>
     <div id="split-input-area" class="hidden" style="display: flex; gap: 8px; margin-bottom: 8px; align-items: center;">
       <input type="text" id="split-payment-amount-input" readonly placeholder="併用金額（空欄で残額全額）" style="flex: 1;">
       <button type="button" onclick="addSplitPayment()">確定</button>
@@ -2288,6 +2296,7 @@ tr.prod-drag-over {
   let selectedPayment = "現金";
   let cashDeposit = 0;
   let splitPayments = [];
+  let splitBillSession = null;
   let isSplitPaymentOpen = false;
   let isChargeCompleteFlow = false;
   let activeMember = null;
@@ -2946,6 +2955,7 @@ tr.prod-drag-over {
   window.clearCart = () => {
     console.log("[clearCart] before:", { cart, globalDiscount, loadedOrderDocIds });
     cart = [];
+    splitBillSession = null;
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
     appliedCoupon = null;
@@ -3833,23 +3843,117 @@ tr.prod-drag-over {
     }
     const base = Math.floor(remaining / people);
     const extra = remaining % people;
-    for (let i = 0; i < people; i++) {
-      const amount = base + (i < extra ? 1 : 0);
-      splitPayments.push({
-        method: selectedPayment,
-        amount,
-        tendered: amount,
-        change: 0,
-        splitBill: true,
-        splitBillCount: people
-      });
-    }
+    splitBillSession = {
+      people,
+      index: 0,
+      shares: Array.from({ length: people }, (_, i) => base + (i < extra ? 1 : 0))
+    };
     isSplitPaymentOpen = true;
     cashDeposit = 0;
     updateCheckoutDisplay();
-    if (getRemainingTotal() === 0 && splitPayments.length > 0) {
-      void window.completeCheckout();
+  };
+
+  function renderSplitBillPanel() {
+    const panel = document.getElementById("split-bill-panel");
+    if (!panel) return;
+    panel.classList.toggle("hidden", !splitBillSession);
+    const confirmBtn = document.getElementById("checkout-confirm-btn");
+    if (!splitBillSession) {
+      if (confirmBtn) confirmBtn.textContent = "会計確定";
+      return;
     }
+    const share = splitBillSession.shares[splitBillSession.index];
+    document.getElementById("split-bill-status").textContent =
+      `割り勘 ${splitBillSession.index + 1}人目 / ${splitBillSession.people}人：¥${share.toLocaleString()}`;
+    document.getElementById("split-bill-progress").textContent =
+      splitBillSession.shares.map((s, i) =>
+        `${i + 1}人目 ¥${s.toLocaleString()}${i < splitBillSession.index ? " 済" : i === splitBillSession.index ? " ←今" : ""}`
+      ).join("　");
+    if (confirmBtn) {
+      confirmBtn.textContent = `${splitBillSession.index + 1}人目の会計を確定`;
+    }
+  }
+
+  window.setSplitBillExactCash = () => {
+    if (!splitBillSession) return;
+    selectedPayment = "現金";
+    cashDeposit = splitBillSession.shares[splitBillSession.index];
+    renderPaymentMethods();
+    updateCheckoutDisplay();
+  };
+
+  window.cancelSplitBill = () => {
+    if (!splitBillSession) return;
+    if (!confirm("割り勘をやめますか？支払い済みの人の分はそのまま残ります。")) return;
+    splitBillSession = null;
+    cashDeposit = 0;
+    updateCheckoutDisplay();
+  };
+
+  window.confirmSplitBillShare = () => {
+    if (!splitBillSession) return false;
+    if (!selectedPayment) {
+      alert("支払い方法を選択してください");
+      return true;
+    }
+    if (isSelfCheckout && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
+      alert("この支払い方法はセルフレジでは利用できません");
+      return true;
+    }
+    const share = splitBillSession.shares[splitBillSession.index];
+    let tendered = share;
+    let change = 0;
+    if (selectedPayment === "現金") {
+      if (cashDeposit < share) {
+        alert(`お預かり金額が足りません（${splitBillSession.index + 1}人目は¥${share.toLocaleString()}です）`);
+        return true;
+      }
+      tendered = cashDeposit;
+      change = cashDeposit - share;
+    } else if (selectedPayment === "カード残高利用") {
+      if (!activeMember || !storeData.balanceCardEnabled) {
+        alert("残高カードが利用できません");
+        return true;
+      }
+      const already = splitPayments.filter(p => p.method === "カード残高利用")
+        .reduce((s, p) => s + p.amount, 0);
+      if (share > Math.max(0, Math.round(Number(activeMember.balance || 0)) - already)) {
+        alert("カード残高が不足しています");
+        return true;
+      }
+    } else if (selectedPayment === "ポイント利用") {
+      if (!activeMember || !storeData.pointCardEnabled) {
+        alert("ポイントカードが利用できません");
+        return true;
+      }
+      const already = splitPayments.filter(p => p.method === "ポイント利用")
+        .reduce((s, p) => s + p.amount, 0);
+      if (share > Math.max(0, Math.round(Number(activeMember.points || 0)) - already)) {
+        alert("ポイントが不足しています");
+        return true;
+      }
+    }
+    splitPayments.push({
+      method: selectedPayment,
+      amount: share,
+      tendered,
+      change,
+      splitBill: true,
+      splitBillCount: splitBillSession.people,
+      splitBillIndex: splitBillSession.index + 1
+    });
+    splitBillSession.index += 1;
+    cashDeposit = 0;
+    if (splitBillSession.index >= splitBillSession.people) {
+      splitBillSession = null;
+      updateCheckoutDisplay();
+      if (getRemainingTotal() === 0) {
+        void window.completeCheckout();
+      }
+    } else {
+      updateCheckoutDisplay();
+    }
+    return true;
   };
 
   window.removeSplitPayment = (idx) => {
@@ -3887,6 +3991,7 @@ tr.prod-drag-over {
       selectedPayment = "現金";
     }
     cashDeposit = 0;
+    splitBillSession = null;
     splitPayments = loadedPrepaidSplitPayments();
     isSplitPaymentOpen = splitPayments.length > 0;
     isChargeCompleteFlow = false;
@@ -3961,10 +4066,10 @@ tr.prod-drag-over {
       && splitPaid >= totals.grandTotal;
     const showSplit = isSplitPaymentOpen || splitPayments.length > 0;
     document.getElementById("split-summary-area")?.classList.toggle("hidden", !showSplit);
-    document.getElementById("split-input-area")?.classList.toggle("hidden", !showSplit || fullyPrepaid);
-    document.getElementById("split-numpad-area")?.classList.toggle("hidden", !isSplitPaymentOpen || fullyPrepaid);
-    document.getElementById("cash-numpad-area")?.classList.toggle("hidden", showSplit);
-    document.getElementById("checkout-confirm-btn")?.classList.toggle("hidden", showSplit && !fullyPrepaid);
+    document.getElementById("split-input-area")?.classList.toggle("hidden", !showSplit || fullyPrepaid || Boolean(splitBillSession));
+    document.getElementById("split-numpad-area")?.classList.toggle("hidden", !isSplitPaymentOpen || fullyPrepaid || Boolean(splitBillSession));
+    document.getElementById("cash-numpad-area")?.classList.toggle("hidden", showSplit && !splitBillSession);
+    document.getElementById("checkout-confirm-btn")?.classList.toggle("hidden", showSplit && !fullyPrepaid && !splitBillSession);
   }
 
   window.pressSplitNum = (val) => {
@@ -4045,20 +4150,21 @@ tr.prod-drag-over {
     const isCash = selectedPayment === "現金";
     const isSplitActive = Boolean(isSplitPaymentOpen || (Array.isArray(splitPayments) && splitPayments.length > 0));
     document.getElementById("cash-calc-area").classList.toggle("hidden", !isCash);
-    document.getElementById("cash-numpad-area").classList.toggle("hidden", !isCash || isSplitActive);
+    document.getElementById("cash-numpad-area").classList.toggle("hidden", !isCash || (isSplitActive && !splitBillSession));
     document.getElementById("split-numpad-area")?.classList.toggle("hidden", !isSplitPaymentOpen);
     const fullyPrepaid = splitPayments.length > 0
       && splitPayments.every(p => p.prepaid)
       && splitPaid >= totals.grandTotal;
-    document.getElementById("checkout-confirm-btn")?.classList.toggle("hidden", isSplitActive && !fullyPrepaid);
-    document.getElementById("split-input-area")?.classList.toggle("hidden", !isSplitActive || fullyPrepaid);
-    document.getElementById("split-numpad-area")?.classList.toggle("hidden", !isSplitPaymentOpen || fullyPrepaid);
+    document.getElementById("checkout-confirm-btn")?.classList.toggle("hidden", isSplitActive && !fullyPrepaid && !splitBillSession);
+    document.getElementById("split-input-area")?.classList.toggle("hidden", !isSplitActive || fullyPrepaid || Boolean(splitBillSession));
+    document.getElementById("split-numpad-area")?.classList.toggle("hidden", !isSplitPaymentOpen || fullyPrepaid || Boolean(splitBillSession));
 
     if (isCash) {
       document.getElementById("pay-modal-deposit").textContent = `¥${cashDeposit.toLocaleString()}`;
       const currentChange = cashDeposit > 0 ? Math.max(0, cashDeposit - remaining) : splitChangeTotal;
       document.getElementById("pay-modal-change").textContent = `¥${currentChange.toLocaleString()}`;
     }
+    renderSplitBillPanel();
     publishCurrentCustomerDisplay();
   }
 
@@ -4072,6 +4178,10 @@ tr.prod-drag-over {
   };
 
   window.completeCheckout = async () => {
+    if (splitBillSession) {
+      window.confirmSplitBillShare();
+      return;
+    }
     const totals = calculateTotals();
     const isSplitActive = Boolean(isSplitPaymentOpen || (Array.isArray(splitPayments) && splitPayments.length > 0));
     if (isSplitActive) {
