@@ -828,7 +828,6 @@ tr.prod-drag-over {
     <!-- セルフレジ時のヘッダーボタン -->
     <div class="header-controls hidden" id="self-header-controls">
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
-      <span id="self-checkout-number-badge" style="font-size:18px; font-weight:bold;">セルフレジ</span>
       <button type="button" class="danger solid" style="font-size: 18px; padding: 10px 20px;" onclick="triggerStaffCall()">店員呼び出し</button>
     </div>
   </header>
@@ -1836,6 +1835,10 @@ tr.prod-drag-over {
     </div>
   </div>
   <div id="self-monitor-body" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; margin-top:20px;"></div>
+  <input type="hidden" id="remote-split-bill-count" value="">
+  <input type="hidden" id="remote-split-amount" value="">
+  <input type="hidden" id="remote-cash-deposit" value="">
+  <input type="hidden" id="remote-qty-count" value="">
 </div>
 
 <!-- セルフレジ管轄：操作するで開く拡大モーダル（1台分） -->
@@ -1979,6 +1982,11 @@ tr.prod-drag-over {
         <input type="text" id="manual-barcode-input" placeholder="バーコード番号" onkeydown="handleManualBarcodeKeydown(event)">
         <button type="button" class="primary" onclick="confirmManualBarcode()">確定</button>
       </div>
+    </div>
+    <div id="barcode-member-search-area" class="hidden" style="margin-top: 14px;">
+      <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">会員検索（名前・会員番号）</p>
+      <input type="text" id="barcode-member-search-keyword" placeholder="名前 または 会員番号で検索" oninput="renderBarcodeMemberSearch()">
+      <div id="barcode-member-search-results" style="margin-top: 8px; max-height: 220px; overflow-y: auto;"></div>
     </div>
   </div>
 </div>
@@ -2156,6 +2164,7 @@ tr.prod-drag-over {
         barcodeScan: Boolean(storeData.soundSettings?.barcodeScan ?? true)
       },
       isSelfCheckout: Boolean(isSelfCheckout),
+      selfCheckoutExitedAt: selfCheckoutExitedAt || "",
       isRefundMode: Boolean(isRefundMode),
       isTestMode: Boolean(isTestMode),
       currentCashier: deviceCurrentCashier,
@@ -2170,7 +2179,7 @@ tr.prod-drag-over {
     customerDisplayPublishTimer = setTimeout(() => {
       const customerState = {
         ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [] }
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [] }
       };
       setDoc(getDeviceOpsDocRef(storeId), {
         customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
@@ -2208,7 +2217,35 @@ tr.prod-drag-over {
         paymentMethods: ["現金",
           ...(activeMember && storeData.balanceCardEnabled ? ["カード残高利用"] : []),
           ...(activeMember && storeData.pointCardEnabled ? ["ポイント利用"] : []),
-          ...(storeData.paymentMethods || [])]
+          ...(storeData.paymentMethods || [])],
+        exitedAt: selfCheckoutExitedAt || "",
+        mobileOrderCodes: Object.values(loadedOrdersMeta || {})
+          .map(order => String(order.orderCode || "")).filter(Boolean),
+        checkout: {
+          selectedPayment: selectedPayment || "",
+          cashDeposit: Math.round(Number(cashDeposit || 0)),
+          change: Math.round(Number(cashDeposit || 0)) > 0
+            ? Math.max(0, Math.round(Number(cashDeposit || 0)) - remaining)
+            : splitPayments.reduce((sum, p) => sum + Math.round(Number(p.change || 0)), 0),
+          remaining,
+          splitPaid,
+          isSplitPaymentOpen: Boolean(isSplitPaymentOpen),
+          payments: splitPayments.map(p => ({
+            method: p.method,
+            amount: Math.round(Number(p.amount || 0)),
+            tendered: Math.round(Number(p.tendered ?? p.amount ?? 0)),
+            change: Math.round(Number(p.change || 0)),
+            prepaid: Boolean(p.prepaid),
+            splitBill: Boolean(p.splitBill),
+            splitBillCount: Math.round(Number(p.splitBillCount || 0)),
+            splitBillIndex: Math.round(Number(p.splitBillIndex || 0))
+          })),
+          splitBill: splitBillSession ? {
+            people: splitBillSession.people,
+            index: splitBillSession.index,
+            shares: [...splitBillSession.shares]
+          } : null
+        }
       },
       status: cart.length ? "cart" : "waiting",
       storeName: storeData.name || "",
@@ -2231,7 +2268,16 @@ tr.prod-drag-over {
       change: cart.length && selectedPayment === "現金" ? Math.max(0, Math.round(Number(cashDeposit || 0)) - remaining) : 0,
       paymentMethod: cart.length ? (selectedPayment || "") : "",
       payments: cart.length
-        ? splitPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
+        ? splitPayments.map(p => ({
+            method: p.method,
+            amount: Math.round(Number(p.amount || 0)),
+            tendered: Math.round(Number(p.tendered ?? p.amount ?? 0)),
+            change: Math.round(Number(p.change || 0)),
+            prepaid: Boolean(p.prepaid),
+            splitBill: Boolean(p.splitBill),
+            splitBillCount: Math.round(Number(p.splitBillCount || 0)),
+            splitBillIndex: Math.round(Number(p.splitBillIndex || 0))
+          }))
         : []
     });
   }
@@ -2278,6 +2324,9 @@ tr.prod-drag-over {
       }
       if (typeof data.isTestMode === "boolean") {
         isTestMode = data.isTestMode;
+      }
+      if (typeof data.selfCheckoutExitedAt === "string") {
+        selfCheckoutExitedAt = data.selfCheckoutExitedAt;
       }
       if (typeof data.isSelfCheckout === "boolean") {
         isSelfCheckout = data.isSelfCheckout;
@@ -2366,6 +2415,11 @@ tr.prod-drag-over {
   let discountTargetIndex = null;
   let remoteDiscountTarget = null;
   let remoteMemberRegisterId = "";
+  let remoteCheckoutRegisterId = "";
+  let remoteQtyTarget = null;
+  let remoteBarcodeRegisterId = "";
+  let remoteOrderRegisterId = "";
+  const selfMonitorPendingMemberByDevice = {};
   let loadedOrderDocIds = [];
 
   // 会計ステート
@@ -2376,6 +2430,7 @@ tr.prod-drag-over {
   let staffCallActive = false;
   let staffCallAt = "";
   let staffOperating = false;
+  let selfCheckoutExitedAt = "";
   let selfCheckoutNumber = Number(localStorage.getItem("rapireji_self_number") || 0) || 0;
   let selfNumberAssigning = false;
   async function ensureSelfCheckoutNumber() {
@@ -2401,9 +2456,15 @@ tr.prod-drag-over {
     const circled = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
     return circled[Number(n) - 1] || String(n);
   }
+  function renderHeaderStoreName() {
+    const el = document.getElementById("header-store-name");
+    if (!el) return;
+    el.textContent = isSelfCheckout && selfCheckoutNumber
+      ? `${storeData.name || "らぴレジ"}-${circledNumber(selfCheckoutNumber)}`
+      : (storeData.name || "店舗POSレジ");
+  }
   function renderSelfCheckoutNumber() {
-    const el = document.getElementById("self-checkout-number-badge");
-    if (el) el.textContent = selfCheckoutNumber ? `${storeData.name || "らぴレジ"}-${circledNumber(selfCheckoutNumber)}` : "セルフレジ";
+    renderHeaderStoreName();
   }
   let isSplitPaymentOpen = false;
   let isChargeCompleteFlow = false;
@@ -2933,7 +2994,7 @@ tr.prod-drag-over {
     updateCashierBadge();
     syncPosActionStatesForMode();
     document.getElementById("toggle-left-camera-btn")?.classList.remove("hidden");
-    document.getElementById("header-store-name").textContent = storeData.name;
+    renderHeaderStoreName();
     renderCategories();
     renderProducts();
     renderCart();
@@ -3766,6 +3827,27 @@ tr.prod-drag-over {
     closeModal("numpad-modal");
     if (targetId === "split-bill-count") {
       window.applySplitBill(Number(numpadCurrentValue));
+    } else if (targetId === "remote-split-bill-count") {
+      const people = Math.floor(Number(numpadCurrentValue));
+      if (!Number.isFinite(people) || people < 2) return alert("割り勘の人数は2人以上で入力してください");
+      if (remoteCheckoutRegisterId) {
+        window.sendRemoteCommand(remoteCheckoutRegisterId, "applySplitBill", { people });
+      }
+    } else if (targetId === "remote-cash-deposit") {
+      const amount = Math.round(Number(numpadCurrentValue));
+      if (!Number.isFinite(amount) || amount < 0) return alert("正しい金額を入力してください");
+      if (remoteCheckoutRegisterId) {
+        window.sendRemoteCommand(remoteCheckoutRegisterId, "setCashDeposit", { amount });
+      }
+    } else if (targetId === "remote-qty-count") {
+      const qty = Math.floor(Number(numpadCurrentValue));
+      if (!Number.isFinite(qty) || qty < 0) return alert("正しい個数を入力してください");
+      if (remoteQtyTarget) {
+        window.sendRemoteCommand(remoteQtyTarget.registerId, "setQty", { index: remoteQtyTarget.index, qty });
+        remoteQtyTarget = null;
+      }
+    } else if (targetId === "remote-split-amount") {
+      if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
     }
   };
 
@@ -3778,6 +3860,7 @@ tr.prod-drag-over {
     }
     isSelfCheckout = true;
     storeData.isSelfCheckout = true;
+    selfCheckoutExitedAt = "";
     document.getElementById("staff-header-controls").classList.add("hidden");
     document.getElementById("self-header-controls").classList.remove("hidden");
     const selfControls = document.getElementById("self-header-controls");
@@ -3791,6 +3874,7 @@ tr.prod-drag-over {
     barcodeBtn?.classList.remove("hidden");
     if (barcodeBtn) barcodeBtn.disabled = false;
     syncPosActionStatesForMode();
+    renderHeaderStoreName();
     renderCart();
     publishCurrentCustomerDisplay();
     ensureSelfCheckoutNumber();
@@ -3843,6 +3927,9 @@ tr.prod-drag-over {
 
   async function exitSelfCheckoutToStaffMode() {
     staffCallActive = false;
+    staffOperating = false;
+    document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+    if (isSelfCheckout) selfCheckoutExitedAt = new Date().toISOString();
     isSelfCheckout = false;
     storeData.isSelfCheckout = false;
     document.getElementById("staff-call-overlay").classList.add("hidden");
@@ -3864,6 +3951,7 @@ tr.prod-drag-over {
     staffControls?.classList.remove("hidden");
     selfControls?.classList.add("hidden");
     syncPosActionStatesForMode();
+    renderHeaderStoreName();
     renderCart();
     saveDeviceOpsSettings();
     await saveStoreData();
@@ -3896,7 +3984,7 @@ tr.prod-drag-over {
 
   window.addSplitPayment = () => {
     if (!selectedPayment) return alert("支払い方法を選択してください");
-    if (isSelfCheckout && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
+    if (isSelfCheckout && !staffOperating && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
       return alert("この支払い方法はセルフレジでは利用できません");
     }
     const remaining = getRemainingTotal();
@@ -3971,7 +4059,7 @@ tr.prod-drag-over {
 
   window.openSplitBillNumpad = () => {
     if (!selectedPayment) return alert("支払い方法を選択してください");
-    if (isSelfCheckout && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
+    if (isSelfCheckout && !staffOperating && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
       return alert("この支払い方法はセルフレジでは利用できません");
     }
     if (getRemainingTotal() <= 0) return alert("すでに合計金額に達しています");
@@ -4059,7 +4147,7 @@ tr.prod-drag-over {
       alert("支払い方法を選択してください");
       return true;
     }
-    if (isSelfCheckout && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
+    if (isSelfCheckout && !staffOperating && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
       alert("この支払い方法はセルフレジでは利用できません");
       return true;
     }
@@ -4174,6 +4262,7 @@ tr.prod-drag-over {
       return;
     }
     document.getElementById("checkout-modal").classList.remove("hidden");
+    publishCurrentCustomerDisplay();
   };
 
   window.selectPaymentMethod = (methodName) => {
@@ -4251,6 +4340,7 @@ tr.prod-drag-over {
   window.toggleSplitPaymentMode = () => {
     isSplitPaymentOpen = !isSplitPaymentOpen;
     syncSplitUiVisibility();
+    publishCurrentCustomerDisplay();
   };
 
   function renderPaymentMethods() {
@@ -4944,20 +5034,30 @@ tr.prod-drag-over {
     clearCart();
   };
 
+  async function lookupMemberByCode(memberCode) {
+    const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", memberCode)));
+    if (snap.empty) return null;
+    const d = snap.docs[0];
+    return ensureMemberProfile({ id: d.id, ...d.data() });
+  }
   async function loadMemberByCodeForPos(code) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
       alert("会員QRを読み取れませんでした。");
       return false;
     }
-    const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", parsed.memberCode)));
-    if (snap.empty) {
+    let member = null;
+    try {
+      member = await lookupMemberByCode(parsed.memberCode);
+    } catch (err) {
+      console.error("[loadMemberByCodeForPos] error", err);
+      alert("会員情報を読み込めませんでした。通信状況を確認してください。");
+      return false;
+    }
+    if (!member) {
       alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
       return false;
     }
-    const d = snap.docs[0];
-    const data = d.data();
-    const member = await ensureMemberProfile({ id: d.id, ...data });
     const validation = await validateMemberQr(member, parsed);
     if (!validation.ok) {
       alert(validation.message);
@@ -5075,15 +5175,19 @@ tr.prod-drag-over {
       ? await memberQrTokenHash(profileToSave.memberCode, token)
       : "";
     if (needsMigration && currentUser) {
-      await setDoc(memberProfileRef(member.id), profileToSave, { merge: true });
-      await updateDoc(memberRef(member.id), {
-        qrTokenHash,
-        birthMonthDay,
-        name: deleteField(),
-        gender: deleteField(),
-        birthdate: deleteField(),
-        qrToken: deleteField()
-      });
+      try {
+        await setDoc(memberProfileRef(member.id), profileToSave, { merge: true });
+        await updateDoc(memberRef(member.id), {
+          qrTokenHash,
+          birthMonthDay,
+          name: deleteField(),
+          gender: deleteField(),
+          birthdate: deleteField(),
+          qrToken: deleteField()
+        });
+      } catch (err) {
+        console.error("[ensureMemberProfile] migration failed", err);
+      }
     }
     const publicMember = { ...member, qrTokenHash, birthMonthDay };
     delete publicMember.name;
@@ -5759,11 +5863,25 @@ tr.prod-drag-over {
   async function applyRemoteMember(memberCode) {
     const code = String(memberCode || "").trim().toUpperCase();
     if (!code || !memberQrAvailable()) return;
-    const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", code)));
-    if (snap.empty) return;
-    const d = snap.docs[0];
-    const member = await ensureMemberProfile({ id: d.id, ...d.data() });
-    if (member.suspended || member.qrEnabled === false) return;
+    let member = null;
+    try {
+      member = await lookupMemberByCode(code);
+    } catch (err) {
+      console.error("[applyRemoteMember] error", err);
+      alert("会員情報を読み込めませんでした。通信状況を確認してください。");
+      publishCurrentCustomerDisplay();
+      return;
+    }
+    if (!member) {
+      alert(`会員番号「${code}」が見つかりません。`);
+      publishCurrentCustomerDisplay();
+      return;
+    }
+    if (member.suspended || member.qrEnabled === false) {
+      alert("この会員カードは利用できません。");
+      publishCurrentCustomerDisplay();
+      return;
+    }
     activeMember = member;
     syncFeatureUi();
     renderCart();
@@ -5828,7 +5946,27 @@ tr.prod-drag-over {
       if (memberQrAvailable()) {
         document.getElementById("staff-operating-overlay")?.classList.add("hidden");
         void window.openBarcodeScannerModal("member");
+      } else {
+        alert("会員QR機能は現在OFFです。");
       }
+    } else if (cmd.type === "openBarcodeScanner") {
+      document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+      void window.openBarcodeScannerModal("pos");
+    } else if (cmd.type === "openOrderLookup") {
+      document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+      void window.openOrderLookupModal();
+    } else if (cmd.type === "loadMobileOrder") {
+      void (async () => {
+        const orders = await fetchActiveOrders();
+        const order = orders.find(o => o.id === cmd.orderId)
+          || orders.find(o => String(o.orderCode) === String(cmd.orderCode || ""));
+        if (!order) {
+          alert("該当する未完了の注文番号が見つかりません");
+          return;
+        }
+        await loadOrderIntoCart(order.id, order, { skipPendingConfirm: true });
+        publishCurrentCustomerDisplay();
+      })();
     } else if (cmd.type === "clearCart") {
       clearCart();
       closeModal("checkout-modal");
@@ -5836,6 +5974,7 @@ tr.prod-drag-over {
       staffOperating = false;
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
       void window.closeBarcodeScannerModal();
+      document.getElementById("order-lookup-modal")?.classList.add("hidden");
       exitSelfCheckoutToStaffMode();
     } else if (cmd.type === "staffOperating") {
       staffOperating = Boolean(cmd.on);
@@ -5845,12 +5984,56 @@ tr.prod-drag-over {
         document.getElementById("staff-call-overlay")?.classList.add("hidden");
       } else {
         void window.closeBarcodeScannerModal();
+        document.getElementById("order-lookup-modal")?.classList.add("hidden");
       }
     } else if (cmd.type === "addProduct") {
       const product = (storeData.products || []).find(p => p.id === cmd.productId);
       if (product) addToCart(product, cmd.options || [], cmd.note || "", Math.max(1, Math.floor(Number(cmd.qty || 1)) || 1));
     } else if (cmd.type === "changeQty") {
       window.changeQty(Number(cmd.index), Number(cmd.delta || 0));
+    } else if (cmd.type === "setQty") {
+      const item = cart[Number(cmd.index)];
+      const nextQty = Math.floor(Number(cmd.qty));
+      if (item && Number.isFinite(nextQty)) {
+        if (nextQty <= 0) {
+          cart.splice(Number(cmd.index), 1);
+        } else {
+          const prod = storeData.products.find(p => p.id === item.productId);
+          if (!isRefundMode && storeData.stockEnabled && prod && nextQty > prod.stock) {
+            alert("在庫数を超えています");
+          } else {
+            item.qty = nextQty;
+          }
+        }
+        renderCart();
+        updateCheckoutDisplay();
+      }
+    } else if (cmd.type === "toggleSplitPayment") {
+      isSplitPaymentOpen = !isSplitPaymentOpen;
+      syncSplitUiVisibility();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "addSplitPayment") {
+      const input = document.getElementById("split-payment-amount-input");
+      if (input) input.value = cmd.amount === null || cmd.amount === undefined ? "" : String(Math.round(Number(cmd.amount)));
+      window.addSplitPayment();
+    } else if (cmd.type === "removeSplitPayment") {
+      window.removeSplitPayment(Number(cmd.index));
+    } else if (cmd.type === "applySplitBill") {
+      if (selectedPayment) window.applySplitBill(Number(cmd.people));
+    } else if (cmd.type === "cancelSplitBill") {
+      splitBillSession = null;
+      cashDeposit = 0;
+      updateCheckoutDisplay();
+    } else if (cmd.type === "setSplitBillExactCash") {
+      window.setSplitBillExactCash();
+    } else if (cmd.type === "setCashDeposit") {
+      cashDeposit = Math.max(0, Math.round(Number(cmd.amount || 0)));
+      renderPaymentMethods();
+      updateCheckoutDisplay();
+    } else if (cmd.type === "returnToSelfCheckout") {
+      staffOperating = false;
+      document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+      void window.enableSelfCheckout();
     } else if (cmd.type === "openCheckout") {
       window.openCheckoutModal();
     } else if (cmd.type === "closeCheckout") {
@@ -5860,10 +6043,14 @@ tr.prod-drag-over {
       renderPaymentMethods();
       updateCheckoutDisplay();
     } else if (cmd.type === "cashExact") {
-      selectedPayment = "現金";
-      cashDeposit = getRemainingTotal();
-      renderPaymentMethods();
-      updateCheckoutDisplay();
+      if (splitBillSession) {
+        window.setSplitBillExactCash();
+      } else {
+        selectedPayment = "現金";
+        cashDeposit = getRemainingTotal();
+        renderPaymentMethods();
+        updateCheckoutDisplay();
+      }
     } else if (cmd.type === "completeCheckout") {
       void window.completeCheckout();
     } else if (cmd.type === "nextCustomer") {
@@ -5919,6 +6106,8 @@ tr.prod-drag-over {
   let selfMonitorModalJustOpened = false;
   const selfMonitorCategoryByDevice = {};
   window.openRemoteOperating = (registerId) => {
+    const splitAmountInput = byId("remote-split-amount");
+    if (splitAmountInput) splitAmountInput.value = "";
     selfMonitorOperating.add(registerId);
     selfMonitorOperatingId = registerId;
     selfMonitorModalJustOpened = true;
@@ -5926,6 +6115,8 @@ tr.prod-drag-over {
     renderSelfMonitorCards();
   };
   window.closeRemoteOperating = () => {
+    const splitAmountInput = byId("remote-split-amount");
+    if (splitAmountInput) splitAmountInput.value = "";
     const registerId = selfMonitorOperatingId;
     selfMonitorOperatingId = "";
     if (registerId) {
@@ -5986,7 +6177,120 @@ tr.prod-drag-over {
     remoteMemberRegisterId = registerId;
     void window.openBarcodeScannerModal("remote-member");
   };
+  window.openRemoteQtyNumpad = (registerId, index) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId);
+    const item = (device?.selfCheckoutState?.items || [])[index];
+    if (!item) return;
+    remoteQtyTarget = { registerId, index };
+    const input = byId("remote-qty-count");
+    if (input) input.value = String(Number(item.qty || 0));
+    window.openNumpadForInput("remote-qty-count", `${item.name} の個数入力`);
+  };
+  window.openRemoteSplitBillNumpad = (registerId) => {
+    remoteCheckoutRegisterId = registerId;
+    const input = byId("remote-split-bill-count");
+    if (input) input.value = "";
+    window.openNumpadForInput("remote-split-bill-count", "割り勘の人数");
+  };
+  window.openRemoteSplitAmountNumpad = (registerId) => {
+    remoteCheckoutRegisterId = registerId;
+    window.openNumpadForInput("remote-split-amount", "併用金額（空欄で残額全額）");
+  };
+  window.confirmRemoteSplitPayment = (registerId) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId);
+    const co = selfMonitorCheckoutState(device || {});
+    const raw = byId("remote-split-amount")?.value.trim() || "";
+    const amount = raw ? Math.round(Number(raw)) : null;
+    if (amount !== null && (!Number.isFinite(amount) || amount <= 0)) {
+      return alert("正しい金額を入力してください");
+    }
+    if (amount !== null && co.selectedPayment !== "現金" && amount > co.remaining) {
+      return alert(`現金以外の併用金額は残りお支払い額（¥${co.remaining.toLocaleString()}）以下にしてください`);
+    }
+    window.sendRemoteCommand(registerId, "addSplitPayment", { amount });
+    const input = byId("remote-split-amount");
+    if (input) input.value = "";
+  };
+  window.openRemoteCashDepositNumpad = (registerId) => {
+    remoteCheckoutRegisterId = registerId;
+    const input = byId("remote-cash-deposit");
+    if (input) input.value = "";
+    window.openNumpadForInput("remote-cash-deposit", "お預かり金額");
+  };
+  window.returnRemoteToSelfCheckout = (registerId) => {
+    window.sendRemoteCommand(registerId, "returnToSelfCheckout");
+  };
   let selfMonitorDevices = [];
+  const SELF_MONITOR_RETURNABLE_MS = 10 * 60 * 1000;
+  function selfMonitorExitedInfo(d) {
+    const active = Boolean(d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout);
+    const exitedAt = d.selfCheckoutExitedAt || d.selfCheckoutState?.selfCheckout?.exitedAt || "";
+    const exitedMs = exitedAt ? Date.parse(exitedAt) : NaN;
+    const returnableMs = Number.isFinite(exitedMs)
+      ? SELF_MONITOR_RETURNABLE_MS - (Date.now() - exitedMs) : 0;
+    return { active, exitedAt, returnableMs, returnable: !active && returnableMs > 0 };
+  }
+  function selfMonitorCheckoutState(d) {
+    const st = d.selfCheckoutState || {};
+    const co = st.selfCheckout?.checkout || {};
+    const payments = co.payments || st.payments || [];
+    const splitPaid = co.splitPaid ?? st.splitPaid
+      ?? payments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    return {
+      selectedPayment: co.selectedPayment ?? st.selfCheckout?.selectedPayment ?? st.paymentMethod ?? "",
+      cashDeposit: Number(co.cashDeposit ?? st.deposit ?? 0),
+      change: Number(co.change ?? st.change ?? 0),
+      remaining: Number(co.remaining ?? st.remaining
+        ?? Math.max(0, Number(st.grandTotal || 0) - Number(splitPaid || 0))),
+      splitPaid: Number(splitPaid || 0),
+      isSplitPaymentOpen: Boolean(co.isSplitPaymentOpen),
+      payments,
+      splitBill: co.splitBill || null
+    };
+  }
+  function selfMonitorPaymentStatus(d, operating) {
+    const st = d.selfCheckoutState || {};
+    const screen = st.selfCheckout?.screen || "cart";
+    const co = selfMonitorCheckoutState(d);
+    if (screen === "cart" && !co.payments.length && !co.splitBill) return "";
+    const yenText = (n) => `¥${Number(n || 0).toLocaleString()}`;
+    const lines = [];
+    if (screen === "checkout") {
+      lines.push(`<div>選択中: <strong>${escapeHtml(co.selectedPayment || "未選択")}</strong></div>`);
+      if (co.payments.length || co.isSplitPaymentOpen) {
+        lines.push(`<div>併用済み額: ${yenText(co.splitPaid)} / 残り: <strong>${yenText(co.remaining)}</strong></div>`);
+      } else {
+        lines.push(`<div>残り: <strong>${yenText(co.remaining)}</strong></div>`);
+      }
+    }
+    if (co.splitBill) {
+      const sb = co.splitBill;
+      const share = Number(sb.shares?.[sb.index] || 0);
+      lines.push(`<div style="font-weight:bold;">割り勘 ${sb.index + 1}人目 / ${sb.people}人：${yenText(share)}</div>`);
+      lines.push(`<div>今: ${escapeHtml(co.selectedPayment || "未選択")}で${yenText(share)}${co.selectedPayment === "現金" && co.cashDeposit > 0 ? `（お預かり ${yenText(co.cashDeposit)}）` : ""}</div>`);
+      lines.push(`<div>${(sb.shares || []).map((s, i) =>
+        `${i + 1}人目 ${yenText(s)}${i < sb.index ? " 済" : i === sb.index ? " ←今" : ""}`).join("　")}</div>`);
+    }
+    if (co.payments.length) {
+      lines.push(`<div style="font-weight:bold; margin-top:6px;">支払い済み内訳</div>`);
+      co.payments.forEach((p, idx) => {
+        const label = p.splitBill
+          ? `割り勘${p.splitBillIndex}人目: ${p.method}`
+          : p.prepaid ? `事前支払い済み（${p.method}）` : p.method;
+        const tenderedText = Number(p.tendered || 0) !== Number(p.amount || 0)
+          ? `（お預かり ${yenText(p.tendered)}${Number(p.change || 0) > 0 ? ` / お釣り ${yenText(p.change)}` : ""}）` : "";
+        lines.push(`<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span>${escapeHtml(label)}: ${yenText(p.amount)}${tenderedText}</span>
+          ${operating && !p.prepaid ? `<button type="button" class="danger" style="padding:2px 8px; font-size:12px;"
+            onclick="sendRemoteCommand('${d.id}','removeSplitPayment',{index:${idx}})">削除</button>` : ""}
+        </div>`);
+      });
+    }
+    if (screen === "checkout" && co.selectedPayment === "現金" && !co.splitBill) {
+      lines.push(`<div>お預かり: ${yenText(co.cashDeposit)} / お釣り: ${yenText(co.change)}</div>`);
+    }
+    return `<div style="border:1px solid var(--border); border-radius:4px; background:var(--gray); padding:8px 10px; margin:10px 0; font-size:14px; line-height:1.6;">${lines.join("")}</div>`;
+  }
   function selfMonitorLabel(d) {
     return `${storeData.name || "らぴレジ"}-${circledNumber(Number(d.selfCheckoutNumber || d.selfCheckoutState?.selfCheckout?.number || 0) || "?")}`;
   }
@@ -6018,7 +6322,9 @@ tr.prod-drag-over {
           <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${item.discount ? ` <small style="color:var(--red);">割引${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : ""}</span>
           <span style="white-space:nowrap;">
             <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
-            ${Number(item.qty || 0)}
+            ${operating
+              ? `<span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; cursor:pointer; padding:2px 4px;" onclick="openRemoteQtyNumpad('${d.id}',${idx})">${Number(item.qty || 0)}</span>`
+              : Number(item.qty || 0)}
             <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
             ¥${Number(item.price || 0).toLocaleString()}
             <button type="button" ${operating ? "" : "disabled"} style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
@@ -6037,8 +6343,12 @@ tr.prod-drag-over {
   }
   function selfMonitorMemberArea(d, operating) {
     if (!memberQrAvailable()) return "";
-    const member = d.selfCheckoutState?.selfCheckout?.member || null;
-    const parts = member ? [`会員: ${member.name} (${member.memberCode})`] : ["会員カード: 未読取"];
+    const published = d.selfCheckoutState?.selfCheckout?.member || null;
+    const pending = selfMonitorPendingMemberByDevice[d.id] || null;
+    const pendingFresh = pending && Date.now() - pending.at < 15000
+      && (!published || published.memberCode !== pending.memberCode);
+    const member = published || (pendingFresh ? pending : null);
+    const parts = member ? [`会員: ${member.name} (${member.memberCode})${pendingFresh && !published ? "（反映中）" : ""}`] : ["会員カード: 未読取"];
     if (member && storeData.balanceCardEnabled) parts.push(`残高: ¥${Number(member.balance || 0).toLocaleString()}`);
     if (member && storeData.pointCardEnabled) parts.push(`ポイント: ${Number(member.points || 0).toLocaleString()} pt`);
     return `
@@ -6048,13 +6358,16 @@ tr.prod-drag-over {
       ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
         <button type="button" onclick="openRemoteMemberQr('${d.id}')">会員QR読取（この端末）</button>
         <button type="button" onclick="sendRemoteCommand('${d.id}','openMemberQrScanner')">会員QR読取（お客様側）</button>
-        ${member ? `<button type="button" class="danger" onclick="sendRemoteCommand('${d.id}','clearMember')">会員解除</button>` : ""}
+        ${member ? `<button type="button" class="danger" onclick="clearRemoteMember('${d.id}')">会員解除</button>` : ""}
       </div>` : ""}`;
   }
+
   function selfMonitorCheckoutArea(d, operating) {
     const st = d.selfCheckoutState || {};
     const screen = st.selfCheckout?.screen || "cart";
+    const co = selfMonitorCheckoutState(d);
     if (screen === "complete") return `
+        ${selfMonitorPaymentStatus(d, operating)}
         <div style="text-align:center; font-size:22px; font-weight:bold; padding:16px 0;">ありがとうございました</div>
         ${Number(st.change || 0) > 0 ? `<div style="text-align:center;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
         <button type="button" class="primary" ${operating ? "" : "disabled"} style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>`;
@@ -6067,35 +6380,76 @@ tr.prod-drag-over {
         ...(st.selfCheckout?.paymentMethods || []),
         ...(storeData.paymentMethods || [])
       ])];
+      const splitAmountRaw = byId("remote-split-amount")?.value.trim() || "";
+      const showConfirm = Boolean(co.splitBill)
+        || !(co.isSplitPaymentOpen || co.payments.length);
+      const confirmLabel = co.splitBill
+        ? `${co.splitBill.index + 1}人目の会計を確定` : "会計確定";
       return `
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:10px 0;">
-          ${methods.map(m => `
-            <button type="button" ${operating ? "" : "disabled"} class="${st.selfCheckout?.selectedPayment === m ? "primary" : ""}"
-              onclick="sendRemoteCommand('${d.id}','selectPayment',{method:decodeURIComponent('${encodeURIComponent(m)}')})">${escapeHtml(m)}</button>`).join("")}
-          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','cashExact')">ちょうど</button>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:10px 0 6px;">
+          <strong>支払い方法を選択</strong>
+          <span style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" ${operating && !co.splitBill ? "" : "disabled"} style="padding:5px 10px; font-size:13px;"
+              onclick="openRemoteSplitBillNumpad('${d.id}')">割り勘</button>
+            <button type="button" ${operating && !co.splitBill ? "" : "disabled"} class="${co.isSplitPaymentOpen ? "primary" : ""}" style="padding:5px 10px; font-size:13px;"
+              onclick="sendRemoteCommand('${d.id}','toggleSplitPayment')">併用払い</button>
+          </span>
         </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
+          ${methods.map(m => `
+            <button type="button" ${operating ? "" : "disabled"} class="${co.selectedPayment === m ? "primary" : ""}"
+              onclick="sendRemoteCommand('${d.id}','selectPayment',{method:decodeURIComponent('${encodeURIComponent(m)}')})">${escapeHtml(m)}</button>`).join("")}
+        </div>
+        ${selfMonitorPaymentStatus(d, operating)}
+        ${co.splitBill ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
+          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','setSplitBillExactCash')">ちょうど</button>
+          <button type="button" class="danger" ${operating ? "" : "disabled"}
+            onclick="if(confirm('割り勘をやめますか？支払い済みの人の分はそのまま残ります。'))sendRemoteCommand('${d.id}','cancelSplitBill')">割り勘をやめる</button>
+        </div>` : ""}
+        ${co.isSplitPaymentOpen && !co.splitBill ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:8px 0;">
+          <span>併用金額: <strong>${splitAmountRaw ? `¥${Number(splitAmountRaw).toLocaleString()}` : "残額全額"}</strong></span>
+          <button type="button" ${operating ? "" : "disabled"} onclick="openRemoteSplitAmountNumpad('${d.id}')">金額入力</button>
+          <button type="button" class="primary" ${operating ? "" : "disabled"} onclick="confirmRemoteSplitPayment('${d.id}')">確定</button>
+        </div>` : ""}
+        ${co.selectedPayment === "現金" && !co.splitBill ? `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin:8px 0;">
+          <button type="button" ${operating ? "" : "disabled"} onclick="openRemoteCashDepositNumpad('${d.id}')">お預かり金額を入力</button>
+          <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','cashExact')">ちょうど</button>
+        </div>` : ""}
         <div style="display:flex; gap:6px;">
           <button type="button" ${operating ? "" : "disabled"} style="flex:1; padding:12px;" onclick="sendRemoteCommand('${d.id}','closeCheckout')">戻る</button>
-          <button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="sendRemoteCommand('${d.id}','completeCheckout')">会計確定</button>
+          ${showConfirm ? `<button type="button" class="primary" ${operating ? "" : "disabled"} style="flex:2; padding:12px; font-size:18px;" onclick="sendRemoteCommand('${d.id}','completeCheckout')">${confirmLabel}</button>` : ""}
         </div>`;
     }
     return `
+        ${selfMonitorPaymentStatus(d, operating)}
         <button type="button" class="primary" ${operating && (st.items || []).length ? "" : "disabled"} style="width:100%; padding:14px; font-size:18px; margin-top:10px;"
           onclick="sendRemoteCommand('${d.id}','openCheckout')">お会計へ進む</button>`;
   }
+
   function selfMonitorMirrorBox(d, operating) {
     const st = d.selfCheckoutState || {};
     const globalDiscount = st.selfCheckout?.globalDiscount || null;
     const categories = ["すべて", ...new Set((storeData.products || []).map(p => p.category || "未分類"))];
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
+    const mobileOrderCodes = st.selfCheckout?.mobileOrderCodes || [];
     return `
+        ${mobileOrderCodes.length ? `<div style="font-weight:bold; font-size:18px; margin:6px 0;">モバイル番号: ${escapeHtml(mobileOrderCodes.join(", "))}</div>` : ""}
+        ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
+          <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード読取（この端末）</button>
+          <button type="button" onclick="sendRemoteCommand('${d.id}','openBarcodeScanner')">バーコード読取（お客様側）</button>
+          <button type="button" onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
+          <button type="button" onclick="sendRemoteCommand('${d.id}','openOrderLookup')">モバイル番号（お客様側）</button>
+        </div>` : ""}
         ${operating ? `<div class="category-tabs">${categories.map(c => `
           <button type="button" class="${c === selectedCategory ? "active" : ""}"
             onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
-        </div>` : ""}
-        <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(${operating ? "110px" : "90px"},1fr)); gap:6px; ${operating ? "" : "max-height:220px; overflow-y:auto;"}">
-          ${selfMonitorProductGrid(d, operating)}
         </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
+          ${selfMonitorProductGrid(d, operating)}
+        </div>` : ""}
         <div style="${operating ? "" : "max-height:220px; overflow-y:auto;"} margin-top:10px;">
           ${selfMonitorCartRows(d, operating)}
         </div>
@@ -6103,24 +6457,24 @@ tr.prod-drag-over {
         ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:10px 0;">
           <button type="button" onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
-          <button type="button" onclick="if(confirm('割引をすべて解除しますか？'))sendRemoteCommand('${d.id}','clearDiscount')">割引解除</button>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
         ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
         <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.grandTotal || 0).toLocaleString()}</div>
-        ${(st.payments || []).length ? `<div>${st.payments.map(p => `${escapeHtml(p.method)}(¥${Number(p.amount || 0).toLocaleString()})`).join(" + ")}</div>` : ""}
         ${selfMonitorMemberArea(d, operating)}
         ${selfMonitorCheckoutArea(d, operating)}`;
   }
   function renderSelfMonitorCards() {
     const devices = selfMonitorDevices;
-    const calling = devices.filter(d => d.selfCheckoutState?.selfCheckout?.staffCall);
+    const activeDevices = devices.filter(d => selfMonitorExitedInfo(d).active);
+    const exitedDevices = devices.filter(d => selfMonitorExitedInfo(d).returnable);
+    const calling = activeDevices.filter(d => d.selfCheckoutState?.selfCheckout?.staffCall);
     const screenEl = byId("self-monitor-screen");
     const listScroll = screenEl ? screenEl.scrollTop : 0;
     const modalEl = byId("self-operate-modal");
     const modalContent = byId("self-operate-modal-content");
     const modalScroll = selfMonitorModalJustOpened ? 0 : (modalContent ? modalContent.scrollTop : 0);
     byId("self-monitor-status").textContent = devices.length
-      ? `${devices.length}台${calling.length ? ` / 呼び出し中: ${calling.map(selfMonitorLabel).join("、")}` : ""}`
+      ? `${activeDevices.length}台${exitedDevices.length ? ` / 解除中 ${exitedDevices.length}台` : ""}${calling.length ? ` / 呼び出し中: ${calling.map(selfMonitorLabel).join("、")}` : ""}`
       : "セルフレジ中の端末はありません";
     if (calling.length && selfMonitorSoundOn && !selfMonitorBeepTimer) {
       selfMonitorBeep();
@@ -6131,21 +6485,27 @@ tr.prod-drag-over {
       selfMonitorBeepTimer = null;
     }
     byId("self-monitor-body").innerHTML = devices.length ? devices.map(d => {
-      const isCalling = Boolean(d.selfCheckoutState?.selfCheckout?.staffCall);
+      const exited = selfMonitorExitedInfo(d);
+      const isCalling = exited.active && Boolean(d.selfCheckoutState?.selfCheckout?.staffCall);
+      const returnableMinutes = Math.max(1, Math.ceil(exited.returnableMs / 60000));
       return `
-      <section class="feature-panel" style="position:relative; ${isCalling ? "border:3px solid var(--red); background:#ffecec;" : ""}">
+      <section class="feature-panel" style="position:relative; ${isCalling ? "border:3px solid var(--red); background:#ffecec;" : ""} ${exited.returnable ? "opacity:0.85;" : ""}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
           <strong style="font-size:22px;">${escapeHtml(selfMonitorLabel(d))}</strong>
-          <button type="button" class="primary" style="padding:10px 18px; font-size:16px;"
-            onclick="openRemoteOperating('${d.id}')">操作する</button>
+          ${exited.returnable
+            ? `<button type="button" class="primary" style="padding:10px 18px; font-size:16px;"
+                onclick="returnRemoteToSelfCheckout('${d.id}')">セルフレジに戻す</button>`
+            : `<button type="button" class="primary" style="padding:10px 18px; font-size:16px;"
+                onclick="openRemoteOperating('${d.id}')">操作する</button>`}
         </div>
         ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">🔔 呼び出し中</div>` : ""}
+        ${exited.returnable ? `<div style="font-weight:bold; text-align:center; margin:8px 0;">セルフレジ解除中（あと約${returnableMinutes}分戻せます）</div>` : ""}
         <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff; opacity:0.9;">
           ${selfMonitorMirrorBox(d, false)}
         </div>
       </section>`;
     }).join("") : `<p style="text-align:center;">セルフレジ中の端末はありません</p>`;
-    const operatingDevice = devices.find(d => d.id === selfMonitorOperatingId);
+    const operatingDevice = activeDevices.find(d => d.id === selfMonitorOperatingId);
     if (operatingDevice && modalEl && modalContent) {
       const d = operatingDevice;
       const isCalling = Boolean(d.selfCheckoutState?.selfCheckout?.staffCall);
@@ -6165,7 +6525,6 @@ tr.prod-drag-over {
           ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
           <button type="button" class="danger" onclick="if(confirm('カートを取り消しますか？'))sendRemoteCommand('${d.id}','clearCart')">カート取消</button>
           <button type="button" onclick="exitRemoteSelfCheckout('${d.id}')">セルフレジ解除</button>
-          <button type="button" class="danger" style="margin-left:auto; padding:10px 18px;" onclick="closeRemoteOperating()">操作を終了</button>
         </div>`;
       modalEl.classList.remove("hidden");
       modalContent.scrollTop = modalScroll;
@@ -6179,17 +6538,33 @@ tr.prod-drag-over {
     selfMonitorModalJustOpened = false;
     if (screenEl) screenEl.scrollTop = listScroll;
   }
+  let selfMonitorRefreshTimer = null;
   function loadSelfMonitor() {
     onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
       selfMonitorDevices = snap.docs
         .map(d => ({ id: d.id, ...(d.data() || {}) }))
-        .filter(d => d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout)
+        .filter(d => {
+          const info = selfMonitorExitedInfo(d);
+          return info.active || info.returnable;
+        })
         .sort((a, b) => Number(a.selfCheckoutNumber || a.selfCheckoutState?.selfCheckout?.number || 999)
           - Number(b.selfCheckoutNumber || b.selfCheckoutState?.selfCheckout?.number || 999));
       renderSelfMonitorCards();
     }, () => {
       byId("self-monitor-status").textContent = "読み込めませんでした";
     });
+    if (!selfMonitorRefreshTimer) {
+      selfMonitorRefreshTimer = setInterval(() => {
+        const before = selfMonitorDevices.length;
+        selfMonitorDevices = selfMonitorDevices.filter(d => {
+          const info = selfMonitorExitedInfo(d);
+          return info.active || info.returnable;
+        });
+        if (selfMonitorDevices.length !== before || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)) {
+          renderSelfMonitorCards();
+        }
+      }, 30000);
+    }
   }
 
   function renderAdminMobileQrTab() {
@@ -6468,7 +6843,52 @@ tr.prod-drag-over {
     btn.disabled = !(Array.isArray(loadedOrderDocIds) && loadedOrderDocIds.length > 0);
   }
 
+  window.openRemoteOrderLookup = async (registerId) => {
+    remoteOrderRegisterId = registerId;
+    document.getElementById("lookup-order-code").value = "";
+    document.getElementById("order-lookup-modal").classList.remove("hidden");
+    const listDiv = document.getElementById("recent-orders-list");
+    listDiv.innerHTML = "";
+    const activeOrders = await fetchActiveOrders();
+    const orders = storeData.orderBoardEnabled
+      ? activeOrders.filter(order =>
+          order.paymentStatus !== "paid"
+          && !order.checkoutCompletedAt
+          && !order.saleTransactionId)
+      : activeOrders;
+    if (!orders.length) {
+      listDiv.innerHTML = "<p class='feature-muted'>未完了の注文はありません。</p>";
+      return;
+    }
+    listDiv.innerHTML = "<p style='font-weight:bold; margin-bottom:6px;'>未完了の注文一覧:</p>";
+    orders.forEach(order => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex; gap:6px; align-items:center; margin:6px 0;";
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.style.flex = "1";
+      addBtn.textContent = `番号: ${order.orderCode} (${order.items?.length || 0}点 / ${orderStatusLabel(order.status)} / ${orderPaymentLabel(order)}) を追加`;
+      addBtn.onclick = async () => {
+        await window.sendRemoteCommand(registerId, "loadMobileOrder", { orderId: order.id, orderCode: order.orderCode });
+        window.closeModal("order-lookup-modal");
+      };
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "danger";
+      delBtn.textContent = "キャンセル";
+      delBtn.onclick = async () => {
+        await cancelOrderById(order.id);
+        if (!document.getElementById("order-lookup-modal").classList.contains("hidden")) {
+          void window.openRemoteOrderLookup(registerId);
+        }
+      };
+      row.append(addBtn, delBtn);
+      listDiv.appendChild(row);
+    });
+  };
+
   window.openOrderLookupModal = async () => {
+    remoteOrderRegisterId = "";
     document.getElementById("lookup-order-code").value = "";
     document.getElementById("order-lookup-modal").classList.remove("hidden");
     const listDiv = document.getElementById("recent-orders-list");
@@ -6515,17 +6935,23 @@ tr.prod-drag-over {
     if (storeData.orderBoardEnabled && order.paymentStatus === "paid") {
       return alert(`注文番号「${order.orderCode}」は会計完了しています。`);
     }
+    if (remoteOrderRegisterId) {
+      await window.sendRemoteCommand(remoteOrderRegisterId, "loadMobileOrder", { orderId: order.id, orderCode: order.orderCode });
+      window.closeModal("order-lookup-modal");
+      return;
+    }
     await loadOrderIntoCart(order.id, order);
   };
 
-  async function loadOrderIntoCart(docId, orderData) {
+  async function loadOrderIntoCart(docId, orderData, options = {}) {
     if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid") {
       return alert(`注文番号「${orderData.orderCode}」は会計完了しています。`);
     }
     if (orderData?.checkoutCompletedAt || orderData?.saleTransactionId) {
       return alert(`注文番号「${orderData.orderCode}」はすでにお会計が終わっています。`);
     }
-    if (orderData?.paymentMethodChoice === "pending"
+    if (!options.skipPendingConfirm
+      && orderData?.paymentMethodChoice === "pending"
       && orderData?.paymentStatus === "unpaid"
       && !orderData?.memberPaymentAppliedAt
       && !confirm(`注文番号 ${orderData.orderCode} は、お客様が支払い方法を選択中の可能性があります。\n今レジに読み込むと、会員カード払いの結果と競合する場合があります。続けますか？`)) {
@@ -9213,6 +9639,111 @@ ${counts}
     }
   };
 
+  function setRemotePendingMember(registerId, member) {
+    if (!registerId || !member) return;
+    selfMonitorPendingMemberByDevice[registerId] = {
+      name: member.name || "",
+      memberCode: member.memberCode || "",
+      balance: Math.round(Number(member.balance || 0)),
+      points: Math.round(Number(member.points || 0)),
+      at: Date.now()
+    };
+    if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+  }
+  async function applyRemoteMemberScan(code, registerId) {
+    const parsed = parseMemberQrPayload(code);
+    if (!parsed.memberCode) {
+      alert("会員QRを読み取れませんでした。");
+      return false;
+    }
+    if (parsed.token) {
+      if (!(await loadMemberByCodeForPos(code))) return false;
+      const member = activeMember;
+      activeMember = null;
+      renderMemberCheckoutStatus();
+      renderPaymentMethods();
+      setRemotePendingMember(registerId, member);
+      if (registerId && member?.memberCode) {
+        await window.sendRemoteCommand(registerId, "applyMember", { memberCode: member.memberCode });
+      }
+      return true;
+    }
+    let member = null;
+    try {
+      member = await lookupMemberByCode(parsed.memberCode);
+    } catch (err) {
+      console.error("[applyRemoteMemberScan] error", err);
+      alert("会員情報を読み込めませんでした。通信状況を確認してください。");
+      return false;
+    }
+    if (!member) {
+      alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
+      return false;
+    }
+    if (member.suspended || member.qrEnabled === false) {
+      alert("この会員カードは利用できません。");
+      return false;
+    }
+    setRemotePendingMember(registerId, member);
+    if (registerId) {
+      await window.sendRemoteCommand(registerId, "applyMember", { memberCode: member.memberCode });
+    }
+    return true;
+  }
+  window.renderBarcodeMemberSearch = () => {
+    const area = document.getElementById("barcode-member-search-results");
+    if (!area) return;
+    const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
+    const rows = (memberDirectory || [])
+      .filter(m => !keyword
+        || String(m.memberCode || "").toLowerCase().includes(keyword)
+        || String(m.name || "").toLowerCase().includes(keyword))
+      .slice(0, 20);
+    area.innerHTML = rows.length ? rows.map(m => {
+      const unavailable = m.suspended || m.qrEnabled === false;
+      const detail = [
+        storeData.balanceCardEnabled ? `残高 ¥${Math.round(Number(m.balance || 0)).toLocaleString()}` : "",
+        storeData.pointCardEnabled ? `${Math.round(Number(m.points || 0)).toLocaleString()} pt` : "",
+        m.suspended ? "一時停止" : m.qrEnabled === false ? "QR無効" : ""
+      ].filter(Boolean).join(" / ");
+      return `<button type="button" ${unavailable ? "disabled" : ""} style="display:block; width:100%; text-align:left; margin:4px 0; padding:10px;"
+        onclick="selectBarcodeMemberSearch(decodeURIComponent('${encodeURIComponent(String(m.id))}'))">
+        ${escapeHtml(m.name || "")} (${escapeHtml(m.memberCode || "")})${detail ? `<br><small>${escapeHtml(detail)}</small>` : ""}
+      </button>`;
+    }).join("") : `<p class="feature-muted">該当する会員はいません</p>`;
+  };
+  window.selectBarcodeMemberSearch = async (memberId) => {
+    const member = (memberDirectory || []).find(m => m.id === memberId);
+    if (!member) return;
+    if (member.suspended || member.qrEnabled === false) return alert("この会員カードは利用できません。");
+    const target = barcodeScanTarget;
+    await window.closeBarcodeScannerModal();
+    if (target === "remote-member" || target === "remote-product") {
+      const registerId = target === "remote-member" ? remoteMemberRegisterId : remoteBarcodeRegisterId;
+      setRemotePendingMember(registerId, member);
+      if (registerId) {
+        await window.sendRemoteCommand(registerId, "applyMember", { memberCode: member.memberCode });
+      }
+    } else {
+      activeMember = member;
+      syncFeatureUi();
+      renderMemberCheckoutStatus();
+      syncSplitUiVisibility();
+      renderPaymentMethods();
+      updateCheckoutDisplay();
+      renderProducts();
+    }
+  };
+  window.openRemoteBarcodeScanner = (registerId) => {
+    remoteBarcodeRegisterId = registerId;
+    void window.openBarcodeScannerModal("remote-product");
+  };
+  window.clearRemoteMember = (registerId) => {
+    delete selfMonitorPendingMemberByDevice[registerId];
+    window.sendRemoteCommand(registerId, "clearMember");
+    if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+  };
+
   window.openBarcodeScannerModal = async (target) => {
     if (target === "member" && !memberQrAvailable()) {
       return alert("会員QR機能は現在OFFです。");
@@ -9224,20 +9755,32 @@ ${counts}
       (typeof storeData !== "undefined" && storeData && storeData.isSelfCheckout)
     );
     console.log("[openBarcodeScannerModal]", { target, isSelf });
-    const hideManualForSelfMember = target === "customer-member" || target === "remote-member" || (target === "member" && isSelf);
+    const hideManualForSelfMember = target === "customer-member" || (target === "member" && isSelf);
+    const showMemberSearch = target === "remote-member" || (target === "member" && !isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
-      target === "product" ? "商品バーコード読み取り" :
+      target === "product" || target === "remote-product" ? "商品バーコード読み取り" :
       target === "member" || target === "customer-member" || target === "remote-member" ? "会員カード読み取り" : "POSバーコード読み取り";
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
+    document.getElementById("barcode-member-search-area")?.classList.toggle("hidden", !showMemberSearch);
+    if (showMemberSearch) {
+      const keywordInput = document.getElementById("barcode-member-search-keyword");
+      if (keywordInput) keywordInput.value = "";
+      window.renderBarcodeMemberSearch();
+      loadMemberDirectory()
+        .then(() => window.renderBarcodeMemberSearch())
+        .catch(err => console.error("[member search] error", err));
+    }
     const scannerStatus = document.getElementById("barcode-scanner-status");
     if (scannerStatus) {
       scannerStatus.textContent = target === "customer-member"
         ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
         : target === "remote-member"
-          ? "会員カードのQRコードをカメラにかざしてください。"
-          : "";
+          ? "会員カードのQRコードをカメラにかざすか、下で検索してください。"
+          : target === "remote-product"
+            ? "商品バーコードをカメラにかざしてください。会員QRも読み取れます。"
+            : "";
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
 
@@ -9245,6 +9788,9 @@ ${counts}
       try {
         if (!html5QrCodeInstance) {
           html5QrCodeInstance = new Html5Qrcode("barcode-reader-box");
+        }
+        if (html5QrCodeInstance.isScanning) {
+          await html5QrCodeInstance.stop().catch(() => {});
         }
         await html5QrCodeInstance.start(
           { facingMode: "environment" },
@@ -9280,40 +9826,73 @@ ${counts}
   }
 
   window.closeBarcodeScannerModal = async () => {
-    await stopBarcodeCamera();
     barcodeScanTarget = null;
     document.getElementById("barcode-scanner-modal").classList.add("hidden");
     if (staffOperating) {
       document.getElementById("staff-operating-overlay")?.classList.remove("hidden");
     }
+    await stopBarcodeCamera();
   };
 
+  let barcodeScanApplying = false;
   async function applyScannedBarcode(code) {
     const trimmed = String(code || "").trim();
-    if (!trimmed) return;
-    if (typeof window.playBarcodeScanSound === "function") window.playBarcodeScanSound();
-    const target = barcodeScanTarget;
-    await window.closeBarcodeScannerModal();
-    if (target === "product") {
-      const prodBarcodeInput = document.getElementById("prod-barcode");
-      if (prodBarcodeInput) prodBarcodeInput.value = trimmed;
-    } else if (target === "pos") {
-      window.addProductByBarcode(trimmed);
-    } else if (target === "member") {
-      await loadMemberByCodeForPos(trimmed);
-    } else if (target === "customer-member") {
-      await loadCustomerMemberByQr(trimmed);
-    } else if (target === "remote-member") {
-      const registerId = remoteMemberRegisterId;
-      if (await loadMemberByCodeForPos(trimmed)) {
-        const memberCode = activeMember?.memberCode || "";
-        activeMember = null;
-        renderMemberCheckoutStatus();
-        renderPaymentMethods();
-        if (registerId && memberCode) {
-          await window.sendRemoteCommand(registerId, "applyMember", { memberCode });
+    if (!trimmed || barcodeScanApplying) return;
+    barcodeScanApplying = true;
+    try {
+      if (typeof window.playBarcodeScanSound === "function") window.playBarcodeScanSound();
+      const target = barcodeScanTarget;
+      await window.closeBarcodeScannerModal();
+      if (target === "product") {
+        const prodBarcodeInput = document.getElementById("prod-barcode");
+        if (prodBarcodeInput) prodBarcodeInput.value = trimmed;
+      } else if (target === "pos") {
+        handlePosBarcodeScan(trimmed);
+      } else if (target === "member") {
+        const parsed = parseMemberQrPayload(trimmed);
+        if (parsed.memberCode && !parsed.token && !isSelfCheckout) {
+          const member = await lookupMemberByCode(parsed.memberCode).catch(() => null);
+          if (!member) {
+            alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
+          } else if (member.suspended || member.qrEnabled === false) {
+            alert("この会員カードは利用できません。");
+          } else {
+            activeMember = member;
+            syncFeatureUi();
+            renderMemberCheckoutStatus();
+            syncSplitUiVisibility();
+            renderPaymentMethods();
+            updateCheckoutDisplay();
+            renderProducts();
+          }
+        } else {
+          await loadMemberByCodeForPos(trimmed);
+        }
+      } else if (target === "customer-member") {
+        await loadCustomerMemberByQr(trimmed);
+      } else if (target === "remote-member") {
+        await applyRemoteMemberScan(trimmed, remoteMemberRegisterId);
+      } else if (target === "remote-product") {
+        const registerId = remoteBarcodeRegisterId;
+        const staffQr = parseStaffQrPayload(trimmed);
+        if (staffQr.isStaffQr) {
+          alert("担当者QRはここでは使えません。");
+        } else if (parseMemberQrPayload(trimmed).memberCode) {
+          await applyRemoteMemberScan(trimmed, registerId);
+        } else {
+          const product = (storeData.products || []).find(p =>
+            String(p.barcode || p.code || p.jan || "").trim() === trimmed);
+          if (!product) {
+            alert(`バーコード「${trimmed}」に一致する商品が見つかりません。`);
+          } else if (Array.isArray(product.options) && product.options.length) {
+            window.openProductOptions(product, "remote", registerId);
+          } else if (registerId) {
+            await window.sendRemoteCommand(registerId, "addProduct", { productId: product.id });
+          }
         }
       }
+    } finally {
+      barcodeScanApplying = false;
     }
   }
 
@@ -9362,6 +9941,7 @@ ${counts}
 
       setDeviceCurrentCashier(String(matchedStaff));
       if (typeof isSelfCheckout !== "undefined") {
+        if (isSelfCheckout) selfCheckoutExitedAt = new Date().toISOString();
         isSelfCheckout = false;
       }
       if (storeData && typeof storeData === "object") {
@@ -9382,6 +9962,7 @@ ${counts}
       }
       staffControls?.classList.remove("hidden");
       selfControls?.classList.add("hidden");
+      renderHeaderStoreName();
 
       if (typeof syncPosActionStatesForMode === "function") syncPosActionStatesForMode();
       if (typeof renderCart === "function") renderCart();
@@ -9505,6 +10086,12 @@ ${counts}
     }
     if (id === "discount-modal") remoteDiscountTarget = null;
     if (id === "product-options-modal") optionTarget = null;
+    if (id === "order-lookup-modal") {
+      remoteOrderRegisterId = "";
+      if (staffOperating) {
+        document.getElementById("staff-operating-overlay")?.classList.remove("hidden");
+      }
+    }
     document.getElementById(id)?.classList.add("hidden");
   };
 
