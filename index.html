@@ -1926,7 +1926,7 @@ tr.prod-drag-over {
     </div>
     <p id="charge-member-info" style="font-weight:bold; margin-bottom:10px;"></p>
     <input type="text" id="charge-amount-input" readonly placeholder="0" onclick="openNumpadForInput('charge-amount-input', 'チャージ金額')" style="font-size:24px; font-weight:bold; text-align:right; margin-bottom:12px;">
-    <button type="button" class="primary" style="width:100%; padding:14px;" onclick="executeMemberCharge()">確定</button>
+    <button type="button" class="primary" style="width:100%; padding:14px;" onclick="executeChargeFromModal()">確定</button>
   </div>
 </div>
 
@@ -2418,6 +2418,8 @@ tr.prod-drag-over {
   let remoteQtyTarget = null;
   let remoteBarcodeRegisterId = "";
   let remoteOrderRegisterId = "";
+  let remoteChargeRegisterId = "";
+  let remoteChargeIntentRegisterId = "";
   const selfMonitorPendingMemberByDevice = {};
   let loadedOrderDocIds = [];
 
@@ -3434,7 +3436,9 @@ tr.prod-drag-over {
         const safeText = escapeHtml(isRefundMode ? entry.text.replaceAll("自動割引", "自動金額調整") : entry.text);
         const safeId = escapeHtml(entry.ruleId);
         if (isSelfCheckout) {
-          return `<div>${safeText}</div>`;
+          return entry.disabled
+            ? `<div style="color: var(--red); text-decoration: line-through;">${safeText}（OFF）</div>`
+            : `<div>${safeText}</div>`;
         }
         const style = entry.disabled
           ? "color: var(--red); text-decoration: line-through; cursor: pointer;"
@@ -5111,11 +5115,11 @@ tr.prod-drag-over {
 
 
 
-  window.executeMemberCharge = async () => {
-    if (!activeMember) return alert("会員カードを読み取ってください");
-    const amount = Math.floor(Number(document.getElementById("charge-amount-input").value));
-    if (!Number.isFinite(amount) || amount <= 0) return alert("チャージ金額を入力してください");
-
+  async function performMemberCharge(amount) {
+    if (!activeMember) {
+      alert("会員カードを読み取ってください");
+      return false;
+    }
     try {
       const result = await applyMemberMoney(activeMember, "charge", amount, {
         detail: "会員管理画面",
@@ -5137,11 +5141,58 @@ tr.prod-drag-over {
       renderPaymentMethods();
       updateCheckoutDisplay();
       alert(`${isTestMode ? "[テストモード] " : ""}¥${amount.toLocaleString()}チャージしました（残高: ¥${result.nextBalance.toLocaleString()}）`);
+      return true;
     } catch (e) {
       console.error(e);
       alert(e?.message || "チャージに失敗しました。通信状況を確認してください。");
+      return false;
     }
+  }
+  window.executeMemberCharge = async () => {
+    if (!activeMember) return alert("会員カードを読み取ってください");
+    const amount = Math.floor(Number(document.getElementById("charge-amount-input").value));
+    if (!Number.isFinite(amount) || amount <= 0) return alert("チャージ金額を入力してください");
+    await performMemberCharge(amount);
   };
+  window.executeChargeFromModal = async () => {
+    if (!remoteChargeRegisterId) return window.executeMemberCharge();
+    const registerId = remoteChargeRegisterId;
+    const amount = Math.floor(Number(document.getElementById("charge-amount-input").value));
+    if (!Number.isFinite(amount) || amount <= 0) return alert("チャージ金額を入力してください");
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const member = device.selfCheckoutState?.selfCheckout?.member
+      || selfMonitorPendingMemberByDevice[registerId] || null;
+    if (!member) return alert("会員カードを読み取ってください");
+    const nextBalance = Math.round(Number(member.balance || 0)) + amount;
+    setRemotePendingMember(registerId, { ...member, balance: nextBalance });
+    await window.sendRemoteCommand(registerId, "chargeMember", { amount, memberCode: member.memberCode });
+    remoteChargeRegisterId = "";
+    closeModal("member-charge-modal");
+    alert(`¥${amount.toLocaleString()}チャージしました（残高: ¥${nextBalance.toLocaleString()}）`);
+  };
+  window.openRemoteCharge = (registerId) => {
+    if (!storeData.balanceCardEnabled) return alert("残高カード機能は現在OFFです。");
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const member = device.selfCheckoutState?.selfCheckout?.member
+      || selfMonitorPendingMemberByDevice[registerId] || null;
+    if (!member) {
+      remoteChargeIntentRegisterId = registerId;
+      window.openRemoteBarcodeScanner(registerId);
+      return;
+    }
+    remoteChargeRegisterId = registerId;
+    document.getElementById("charge-member-info").textContent =
+      `会員: ${member.name} (${member.memberCode}) / 現在残高: ¥${Math.round(Number(member.balance || 0)).toLocaleString()}`;
+    const inp = document.getElementById("charge-amount-input");
+    if (inp) inp.value = "";
+    const chargeModal = document.getElementById("member-charge-modal");
+    if (chargeModal) {
+      chargeModal.classList.remove("hidden");
+      chargeModal.style.display = "flex";
+    }
+    window.openNumpadForInput("charge-amount-input", "チャージ金額");
+  };
+
 
 
   // =========================================================================
@@ -5951,6 +6002,14 @@ tr.prod-drag-over {
       writeAuditLog("remote_auto_discount", `${cmd.ruleId} ${cmd.disabled ? "OFF" : "ON"}`);
     } else if (cmd.type === "applyMember") {
       void applyRemoteMember(cmd.memberCode);
+    } else if (cmd.type === "chargeMember") {
+      void (async () => {
+        if (cmd.memberCode && activeMember?.memberCode !== cmd.memberCode) {
+          await applyRemoteMember(cmd.memberCode);
+        }
+        await performMemberCharge(Math.floor(Number(cmd.amount || 0)));
+        publishCurrentCustomerDisplay();
+      })();
     } else if (cmd.type === "clearMember") {
       activeMember = null;
       if (selectedPayment === "カード残高利用" || selectedPayment === "ポイント利用") {
@@ -6260,6 +6319,15 @@ tr.prod-drag-over {
   };
   let selfMonitorDevices = [];
   const selfMonitorPendingCheckoutByDevice = {};
+  const selfMonitorPendingAutoByDevice = {};
+  window.toggleRemoteAutoDiscount = (registerId, ruleId, disabled) => {
+    const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
+    const entries = (device.selfCheckoutState?.selfCheckout?.autoDiscountEntries || [])
+      .map(entry => entry.ruleId === ruleId ? { ...entry, disabled } : entry);
+    selfMonitorPendingAutoByDevice[registerId] = { at: Date.now(), entries };
+    if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+    window.sendRemoteCommand(registerId, "toggleAutoDiscount", { ruleId, disabled });
+  };
   function setRemotePendingCheckout(registerId, patch) {
     const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
     const base = selfMonitorCheckoutState(device);
@@ -6452,13 +6520,24 @@ tr.prod-drag-over {
         </div>`).join("");
   }
   function selfMonitorAutoDiscountArea(d, operating) {
-    const entries = d.selfCheckoutState?.selfCheckout?.autoDiscountEntries || [];
+    const published = d.selfCheckoutState?.selfCheckout?.autoDiscountEntries || [];
+    const pending = selfMonitorPendingAutoByDevice[d.id];
+    let entries = published;
+    if (pending) {
+      const matches = pending.entries.length === published.length
+        && pending.entries.every((entry, i) => Boolean(entry.disabled) === Boolean(published[i]?.disabled));
+      if (matches || Date.now() - pending.at > 20000) {
+        delete selfMonitorPendingAutoByDevice[d.id];
+      } else {
+        entries = pending.entries;
+      }
+    }
     if (!entries.length) return "";
     return entries.map(entry => `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0;">
         <span style="color:var(--red); ${entry.disabled ? "text-decoration:line-through;" : ""}">${escapeHtml(entry.text)}${entry.disabled ? "（OFF）" : ""}</span>
         ${operating ? `<button type="button" style="font-size:12px; padding:6px 10px;"
-          onclick="sendRemoteCommand('${d.id}','toggleAutoDiscount',{ruleId:decodeURIComponent('${encodeURIComponent(String(entry.ruleId))}'),disabled:${entry.disabled ? "false" : "true"}})">${entry.disabled ? "自動割引をONにする" : "自動割引をOFFにする"}</button>` : ""}
+          onclick="toggleRemoteAutoDiscount('${d.id}',decodeURIComponent('${encodeURIComponent(String(entry.ruleId))}'),${entry.disabled ? "false" : "true"})">${entry.disabled ? "自動割引をONにする" : "自動割引をOFFにする"}</button>` : ""}
       </div>`).join("");
   }
   function selfMonitorMemberArea(d, operating) {
@@ -6466,7 +6545,9 @@ tr.prod-drag-over {
     const published = d.selfCheckoutState?.selfCheckout?.member || null;
     const pending = selfMonitorPendingMemberByDevice[d.id] || null;
     const pendingFresh = pending && Date.now() - pending.at < 15000
-      && (!published || published.memberCode !== pending.memberCode);
+      && (!published || published.memberCode !== pending.memberCode
+        || Number(published.balance || 0) !== Number(pending.balance || 0)
+        || Number(published.points || 0) !== Number(pending.points || 0));
     const member = published || (pendingFresh ? pending : null);
     const parts = member ? [`会員: ${member.name} (${member.memberCode})${pendingFresh && !published ? "（反映中）" : ""}`] : ["会員カード: 未読取"];
     if (member && storeData.balanceCardEnabled) parts.push(`残高: ¥${Number(member.balance || 0).toLocaleString()}`);
@@ -6475,8 +6556,9 @@ tr.prod-drag-over {
       <div style="font-size:13px; font-weight:bold; margin:10px 0 6px; padding:6px 8px; border:1px solid var(--border); border-radius:4px; background:var(--gray);">
         ${escapeHtml(parts.join(" / "))}
       </div>
-      ${operating && member ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <button type="button" class="danger" onclick="clearRemoteMember('${d.id}')">会員解除</button>
+      ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap;">
+        ${storeData.balanceCardEnabled ? `<button type="button" onclick="openRemoteCharge('${d.id}')">チャージ</button>` : ""}
+        ${member ? `<button type="button" class="danger" onclick="clearRemoteMember('${d.id}')">会員解除</button>` : ""}
       </div>` : ""}`;
   }
 
@@ -9763,6 +9845,10 @@ ${counts}
       at: Date.now()
     };
     if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+    if (remoteChargeIntentRegisterId === registerId) {
+      remoteChargeIntentRegisterId = "";
+      window.openRemoteCharge(registerId);
+    }
   }
   async function applyRemoteMemberScan(code, registerId) {
     const parsed = parseMemberQrPayload(code);
@@ -9869,8 +9955,9 @@ ${counts}
       (typeof storeData !== "undefined" && storeData && storeData.isSelfCheckout)
     );
     console.log("[openBarcodeScannerModal]", { target, isSelf });
-    const hideManualForSelfMember = target === "customer-member" || (target === "member" && isSelf);
-    const showMemberSearch = target === "remote-member" || target === "remote-product" || (target === "member" && !isSelf);
+    const hideManualForSelfMember = target === "customer-member" || target === "remote-member"
+      || target === "remote-product" || (target === "member" && isSelf);
+    const showMemberSearch = target === "member" && !isSelf;
 
     document.getElementById("barcode-scanner-title").textContent =
       target === "product" || target === "remote-product" ? "商品バーコード読み取り" :
@@ -9891,9 +9978,9 @@ ${counts}
       scannerStatus.textContent = target === "customer-member"
         ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
         : target === "remote-member"
-          ? "会員カードのQRコードをカメラにかざすか、下で検索してください。"
+          ? "会員カードのQRコードをカメラにかざしてください。"
           : target === "remote-product"
-            ? "商品バーコード・会員QRをカメラにかざすか、下で会員検索してください。"
+            ? "商品バーコード・会員QRをカメラにかざしてください。"
             : "";
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
@@ -10200,6 +10287,7 @@ ${counts}
     }
     if (id === "discount-modal") remoteDiscountTarget = null;
     if (id === "product-options-modal") optionTarget = null;
+    if (id === "member-charge-modal") remoteChargeRegisterId = "";
     if (id === "order-lookup-modal") {
       remoteOrderRegisterId = "";
       if (staffOperating) {
