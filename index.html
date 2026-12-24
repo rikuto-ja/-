@@ -828,6 +828,7 @@ tr.prod-drag-over {
     <!-- セルフレジ時のヘッダーボタン -->
     <div class="header-controls hidden" id="self-header-controls">
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
+      <span id="self-checkout-number-badge" style="font-size:18px; font-weight:bold;">セルフレジ</span>
       <button type="button" class="danger solid" style="font-size: 18px; padding: 10px 20px;" onclick="triggerStaffCall()">店員呼び出し</button>
     </div>
   </header>
@@ -2166,6 +2167,7 @@ tr.prod-drag-over {
     const remaining = Math.max(0, totals.grandTotal - splitPaid);
     publishCustomerDisplayState({
       selfCheckout: {
+        number: selfCheckoutNumber || 0,
         isSelfCheckout: Boolean(isSelfCheckout),
         staffCall: Boolean(staffCallActive),
         staffCallAt,
@@ -2336,6 +2338,31 @@ tr.prod-drag-over {
   let splitBillSession = null;
   let staffCallActive = false;
   let staffCallAt = "";
+  let selfCheckoutNumber = Number(localStorage.getItem("rapireji_self_number") || 0) || 0;
+  let selfNumberAssigning = false;
+  async function ensureSelfCheckoutNumber() {
+    if (!storeId || selfCheckoutNumber || selfNumberAssigning) return;
+    selfNumberAssigning = true;
+    try {
+      const snap = await getDocs(collection(db, "stores", storeId, "devices"));
+      const used = snap.docs.map(d => Number(d.data()?.selfCheckoutNumber || 0)).filter(n => n > 0);
+      const own = snap.docs.find(d => d.id === deviceId);
+      selfCheckoutNumber = Number(own?.data()?.selfCheckoutNumber || 0)
+        || (used.length ? Math.max(...used) + 1 : 1);
+      localStorage.setItem("rapireji_self_number", String(selfCheckoutNumber));
+      await setDoc(getDeviceOpsDocRef(storeId), { selfCheckoutNumber }, { merge: true });
+      renderSelfCheckoutNumber();
+      publishCurrentCustomerDisplay();
+    } catch (err) {
+      console.error("[selfCheckoutNumber] error", err);
+    } finally {
+      selfNumberAssigning = false;
+    }
+  }
+  function renderSelfCheckoutNumber() {
+    const el = document.getElementById("self-checkout-number-badge");
+    if (el) el.textContent = selfCheckoutNumber ? `セルフレジ${selfCheckoutNumber}号機` : "セルフレジ";
+  }
   let isSplitPaymentOpen = false;
   let isChargeCompleteFlow = false;
   let activeMember = null;
@@ -3689,6 +3716,8 @@ tr.prod-drag-over {
     syncPosActionStatesForMode();
     renderCart();
     publishCurrentCustomerDisplay();
+    ensureSelfCheckoutNumber();
+    renderSelfCheckoutNumber();
     await saveStoreData();
     saveDeviceOpsSettings();
   };
@@ -5736,10 +5765,12 @@ tr.prod-drag-over {
     onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
       const devices = snap.docs
         .map(d => ({ id: d.id, ...(d.data() || {}) }))
-        .filter(d => d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout);
+        .filter(d => d.selfCheckoutState?.selfCheckout?.isSelfCheckout || d.isSelfCheckout)
+        .sort((a, b) => Number(a.selfCheckoutNumber || a.selfCheckoutState?.selfCheckout?.number || 999)
+          - Number(b.selfCheckoutNumber || b.selfCheckoutState?.selfCheckout?.number || 999));
       const calling = devices.filter(d => d.selfCheckoutState?.selfCheckout?.staffCall);
       byId("self-monitor-status").textContent = devices.length
-        ? `セルフレジ ${devices.length}台${calling.length ? ` / 呼び出し中 ${calling.length}台` : ""}`
+        ? `セルフレジ ${devices.length}台${calling.length ? ` / 呼び出し中: ${calling.map(d => `${Number(d.selfCheckoutNumber || d.selfCheckoutState?.selfCheckout?.number || 0) || "?"}号機`).join("、")}` : ""}`
         : "セルフレジ中の端末はありません";
       if (calling.length && selfMonitorSoundOn && !selfMonitorBeepTimer) {
         selfMonitorBeep();
@@ -5763,10 +5794,10 @@ tr.prod-drag-over {
         return `
         <section class="feature-panel" style="${isCalling ? "border:3px solid var(--red); background:#ffecec;" : ""}">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-            <strong>${escapeHtml(d.currentCashier || "セルフレジ")}</strong>
+            <strong style="font-size:22px;">セルフレジ${Number(d.selfCheckoutNumber || st.selfCheckout?.number || 0) || "?"}号機</strong>
             <span class="feature-muted" style="font-size:12px;">${escapeHtml(d.id)}</span>
           </div>
-          ${isCalling ? `<div style="color:var(--red); font-size:26px; font-weight:bold; text-align:center; margin:10px 0;">🔔 店員呼び出し中</div>` : ""}
+          ${isCalling ? `<div style="color:var(--red); font-size:26px; font-weight:bold; text-align:center; margin:10px 0;">🔔 ${Number(d.selfCheckoutNumber || st.selfCheckout?.number || 0) || "?"}号機から呼び出し中</div>` : ""}
           <div class="feature-muted">画面: ${st.selfCheckout?.screen === "checkout" ? "会計中" : st.selfCheckout?.screen === "complete" ? "会計完了" : "商品選択中"}</div>
           <div style="max-height:240px; overflow-y:auto; margin:8px 0;">${items || "<p>商品はまだありません</p>"}</div>
           ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
