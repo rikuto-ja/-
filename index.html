@@ -5933,13 +5933,30 @@ tr.prod-drag-over {
 
   let lastRemoteCommandId = "";
   let remoteCommandUnsubscribe = null;
+  function lastRemoteCommandStorageKey() {
+    return `rapireji_last_remote_command:${storeId || "unknown"}:${deviceId}`;
+  }
+  function rememberRemoteCommandId(id) {
+    lastRemoteCommandId = id;
+    try { localStorage.setItem(lastRemoteCommandStorageKey(), id); } catch (_) {}
+  }
   function startRemoteCommandListener() {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     if (remoteCommandUnsubscribe) return;
+    try { lastRemoteCommandId = localStorage.getItem(lastRemoteCommandStorageKey()) || ""; } catch (_) {}
+    let firstSnapshot = true;
     remoteCommandUnsubscribe = onSnapshot(getDeviceOpsDocRef(storeId), (snap) => {
       const cmd = snap.exists() ? snap.data().remoteCommand : null;
+      const isFirst = firstSnapshot;
+      firstSnapshot = false;
       if (!cmd || !cmd.id || cmd.id === lastRemoteCommandId) return;
-      lastRemoteCommandId = cmd.id;
+      rememberRemoteCommandId(cmd.id);
+      // The command already sitting in the device document when this page
+      // loaded was issued before the reload; executing it again would
+      // repeat its effect (charge, discount, quantity, ...).
+      if (isFirst) return;
+      const createdMs = Date.parse(cmd.createdAt || "");
+      if (Number.isFinite(createdMs) && Date.now() - createdMs > 5 * 60 * 1000) return;
       executeRemoteCommand(cmd);
     }, () => {});
     setInterval(() => publishCurrentCustomerDisplay(), 15000);
