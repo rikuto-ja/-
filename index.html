@@ -6669,6 +6669,10 @@ tr.prod-drag-over {
     }).join("");
   }
   const selfMonitorCartOpenByDevice = {};
+  const selfMonitorProductsOpenByDevice = {};
+  window.toggleSelfMonitorProducts = (deviceId, open) => {
+    selfMonitorProductsOpenByDevice[deviceId] = Boolean(open);
+  };
   window.toggleSelfMonitorCart = (deviceId, operating, open) => {
     selfMonitorCartOpenByDevice[`${deviceId}:${operating ? "op" : "list"}`] = Boolean(open);
   };
@@ -6833,13 +6837,16 @@ tr.prod-drag-over {
           <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
           <button type="button" onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
         </div>` : ""}
-        ${operating ? `<div class="category-tabs">${categories.map(c => `
-          <button type="button" class="${c === selectedCategory ? "active" : ""}"
-            onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
-        </div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
-          ${selfMonitorProductGrid(d, operating)}
-        </div>` : ""}
+        ${operating ? `<details ${selfMonitorProductsOpenByDevice[d.id] ? "open" : ""} ontoggle="toggleSelfMonitorProducts('${d.id}',this.open)" style="margin:6px 0;">
+          <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">商品ボタン</summary>
+          <div class="category-tabs">${categories.map(c => `
+            <button type="button" class="${c === selectedCategory ? "active" : ""}"
+              onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
+            ${selfMonitorProductGrid(d, operating)}
+          </div>
+        </details>` : ""}
         <div style="${operating ? "" : "max-height:220px; overflow-y:auto;"} margin-top:10px;">
           ${selfMonitorCartRows(d, operating)}
         </div>
