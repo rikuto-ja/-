@@ -6784,7 +6784,7 @@ tr.prod-drag-over {
         </details>`;
   }
   function selfMonitorScreenLabel(d) {
-    const screen = d.selfCheckoutState?.selfCheckout?.screen || "cart";
+    const screen = isSelfMonitorCompleted(d) ? "complete" : (d.selfCheckoutState?.selfCheckout?.screen || "cart");
     return screen === "checkout" ? "支払い方法選択画面"
       : screen === "complete" ? "会計完了画面" : "商品選択画面";
   }
@@ -6847,12 +6847,16 @@ tr.prod-drag-over {
     }
     window.printDocument(sale, docType);
   };
+  function isSelfMonitorCompleted(d) {
+    const st = d.selfCheckoutState || {};
+    return st.selfCheckout?.screen === "complete" || st.status === "completed";
+  }
   function selfMonitorCheckoutArea(d, operating) {
     const st = d.selfCheckoutState || {};
-    const screen = st.selfCheckout?.screen || "cart";
+    const screen = isSelfMonitorCompleted(d) ? "complete" : (st.selfCheckout?.screen || "cart");
     const co = selfMonitorCheckoutState(d);
     if (screen === "complete") return `
-        ${selfMonitorPaymentStatus(d, operating)}
+        ${selfMonitorPaymentStatus(d, false)}
         ${Number(st.change || 0) > 0 ? `<div style="text-align:center; font-size:18px; font-weight:bold;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
         ${operating ? `<div style="display:flex; gap:6px; margin-top:10px;">
           <button type="button" style="flex:1; padding:12px;" onclick="printMonitorDocument('${d.id}','receipt')">レシート印刷</button>
@@ -6918,7 +6922,7 @@ tr.prod-drag-over {
 
   function selfMonitorMirrorBox(d, operating) {
     const st = d.selfCheckoutState || {};
-    const completed = (st.selfCheckout?.screen || "cart") === "complete";
+    const completed = isSelfMonitorCompleted(d);
     const globalDiscount = st.selfCheckout?.globalDiscount || null;
     const categories = ["すべて", ...new Set((storeData.products || []).map(p => p.category || "未分類"))];
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
@@ -6933,7 +6937,7 @@ tr.prod-drag-over {
         ${operating ? `<details ${selfMonitorProductsOpenByDevice[d.id] ? "open" : ""} ontoggle="toggleSelfMonitorProducts('${d.id}',this.open)" style="margin:6px 0;">
           <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">商品ボタン</summary>
           <div class="category-tabs">${categories.map(c => `
-            <button type="button" class="${c === selectedCategory ? "active" : ""}"
+            <button type="button" ${completed ? "disabled" : ""} class="${c === selectedCategory ? "active" : ""}"
               onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
           </div>
           <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
