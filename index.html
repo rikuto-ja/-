@@ -5204,11 +5204,13 @@ tr.prod-drag-over {
   };
 
   window.confirmAndPrintInvoice = () => {
-    if (!lastCompletedSale) return;
-    lastCompletedSale.addressee = document.getElementById("modal-receipt-addressee").value.trim() || "上様";
-    lastCompletedSale.proviso = document.getElementById("modal-receipt-proviso").value.trim() || "お品代として";
+    const sale = pendingMonitorInvoiceSale || lastCompletedSale;
+    if (!sale) return;
+    sale.addressee = document.getElementById("modal-receipt-addressee").value.trim() || "上様";
+    sale.proviso = document.getElementById("modal-receipt-proviso").value.trim() || "お品代として";
+    pendingMonitorInvoiceSale = null;
     closeModal("receipt-input-modal");
-    printDocument(lastCompletedSale, "invoice");
+    printDocument(sale, "invoice");
   };
 
   window.goToNextCheckout = () => {
@@ -6829,10 +6831,20 @@ tr.prod-drag-over {
       </div>` : ""}`;
   }
 
+  let pendingMonitorInvoiceSale = null;
   window.printMonitorDocument = (deviceId, docType) => {
     const device = (selfMonitorDevices || []).find(d => d.id === deviceId);
     const sale = device?.selfCheckoutState?.selfCheckout?.completedSale;
     if (!sale) return alert("印刷できる会計がありません");
+    if (docType === "invoice") {
+      pendingMonitorInvoiceSale = JSON.parse(JSON.stringify(sale));
+      document.getElementById("modal-receipt-addressee").value = sale.addressee || "上様";
+      document.getElementById("modal-receipt-proviso").value = sale.proviso || "お品代として";
+      const modal = document.getElementById("receipt-input-modal");
+      modal.style.zIndex = "3400";
+      modal.classList.remove("hidden");
+      return;
+    }
     window.printDocument(sale, docType);
   };
   function selfMonitorCheckoutArea(d, operating) {
