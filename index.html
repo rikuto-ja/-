@@ -10055,9 +10055,7 @@ ${counts}
   window.handleBarcodeMemberSearchKeydown = (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
-    if (barcodeScanTarget === "remote-product" || barcodeScanTarget === "remote-member") {
-      void window.applyBarcodeMemberSearch();
-    }
+    void window.applyBarcodeMemberSearch();
   };
   window.applyBarcodeMemberSearch = async () => {
     const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
@@ -10080,10 +10078,8 @@ ${counts}
   window.renderBarcodeMemberSearch = () => {
     const area = document.getElementById("barcode-member-search-results");
     if (!area) return;
-    if (barcodeScanTarget === "remote-product" || barcodeScanTarget === "remote-member") {
-      area.innerHTML = "";
-      return;
-    }
+    area.innerHTML = "";
+    return;
     const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
     const rows = (memberDirectory || [])
       .filter(m => !keyword
@@ -10156,9 +10152,8 @@ ${counts}
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
     document.getElementById("barcode-member-search-area")?.classList.toggle("hidden", !showMemberSearch);
-    const isRemoteSearch = target === "remote-product" || target === "remote-member";
-    document.getElementById("barcode-member-search-results")?.classList.toggle("hidden", isRemoteSearch);
-    document.getElementById("barcode-member-search-apply")?.classList.toggle("hidden", !isRemoteSearch);
+    document.getElementById("barcode-member-search-results")?.classList.add("hidden");
+    document.getElementById("barcode-member-search-apply")?.classList.toggle("hidden", !showMemberSearch);
     if (showMemberSearch) {
       const keywordInput = document.getElementById("barcode-member-search-keyword");
       if (keywordInput) keywordInput.value = "";
