@@ -861,6 +861,7 @@ tr.prod-drag-over {
       <div class="totals-box">
         <div class="total-row"><span>小計</span><span id="subtotal-amount">¥0</span></div>
         <div class="total-row" style="color: var(--red);"><span id="discount-label">割引合計</span><span id="discount-amount">-¥0</span></div>
+        <div class="total-row hidden" id="prepaid-row" style="color: var(--red); font-weight: bold;"><span>事前支払い済み</span><span id="prepaid-amount">-¥0</span></div>
         <div class="total-row" id="tax-summary-lines"><span>内消費税</span><span>¥0</span></div>
         <div class="total-row grand-total"><span>合計</span><span id="total-amount">¥0</span></div>
       </div>
@@ -1301,6 +1302,7 @@ tr.prod-drag-over {
 
       <h3>2. 自動割引ルール</h3>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0;">
+        <input type="text" id="auto-disc-name" placeholder="自動割引名(例: まとめ買い割引)">
         <select id="auto-disc-kind" onchange="syncAutoDiscountFormUI()">
           <option value="product_qty">商品個数条件</option>
           <option value="combo">コラボ割引（2商品同時）</option>
@@ -1328,7 +1330,7 @@ tr.prod-drag-over {
       </div>
       <table>
         <thead>
-          <tr><th>有効</th><th>種別</th><th>対象条件</th><th>計算方式</th><th>割引内容</th><th>削除</th></tr>
+          <tr><th>有効</th><th>名称</th><th>種別</th><th>対象条件</th><th>計算方式</th><th>割引内容</th><th>削除</th></tr>
         </thead>
         <tbody id="admin-auto-disc-list"></tbody>
       </table>
@@ -1411,6 +1413,7 @@ tr.prod-drag-over {
         <div><label>レシート下部メッセージ</label><input type="text" id="set-receipt-footer" placeholder="ありがとうございました"></div>
         <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-revenue-stamp-enabled" onchange="syncRevenueStampSettingsUI()"> 収入印紙表記</label>
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-receipt-discount-names" checked> レシートに割引名称を記載する</label>
         </div>
         <div id="revenue-stamp-options" class="hidden" style="display:grid; gap:8px; padding:10px; border:1px solid var(--border); border-radius:4px;">
           <div>
@@ -2201,7 +2204,7 @@ tr.prod-drag-over {
           ? "checkout"
           : !document.getElementById("checkout-complete-modal")?.classList.contains("hidden")
             ? "complete" : "cart",
-        globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value } : null,
+        globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value, applications: globalDiscount.applications || [] } : null,
         staffOperating: Boolean(staffOperating),
         selectedPayment: selectedPayment || "",
         member: activeMember ? {
@@ -3143,7 +3146,11 @@ tr.prod-drag-over {
     appliedCoupon = null;
     loadedOrderDocIds = [];
     loadedOrdersMeta = {};
+    activeMember = null;
+    lastChargeReceipt = null;
     renderCart();
+    if (typeof renderMemberCheckoutStatus === "function") renderMemberCheckoutStatus();
+    if (typeof renderPaymentMethods === "function") renderPaymentMethods();
     renderLoadedOrderNotice();
     updateMobileOrderSaveButtonState();
     console.log("[clearCart] after:", { cart });
@@ -3192,6 +3199,7 @@ tr.prod-drag-over {
       if (!Number.isFinite(rawVal) || rawVal <= 0) return;
       let disc = 0;
       let label = "";
+      let applyCount = 1;
       const remainingBase = Math.max(0, subtotal - itemDiscountTotal - autoDiscountTotal);
       if (kind === "product_qty") {
         const target = aggregate(item => item.productId === rule.productId);
@@ -3208,6 +3216,7 @@ tr.prod-drag-over {
             disc = calcMode === "per_item" ? target.qty * amount
               : calcMode === "flat_total" ? amount : sets * amount;
           }
+          applyCount = calcMode === "per_item" ? target.qty : calcMode === "flat_total" ? 1 : sets;
           label = `${rule.productName} ${minQty}個以上`;
         }
       } else if (kind === "combo") {
@@ -3227,6 +3236,7 @@ tr.prod-drag-over {
             disc = calcMode === "per_item" ? pairs * amount
               : calcMode === "flat_total" ? amount : sets * amount;
           }
+          applyCount = calcMode === "per_item" ? pairs : calcMode === "flat_total" ? 1 : sets;
           label = `コラボ(${rule.productName}＋${rule.comboProductName})`;
         }
       } else if (kind === "category_qty") {
@@ -3246,6 +3256,7 @@ tr.prod-drag-over {
             disc = calcMode === "per_item" ? target.qty * amount
               : calcMode === "flat_total" ? amount : sets * amount;
           }
+          applyCount = calcMode === "per_item" ? target.qty : calcMode === "flat_total" ? 1 : sets;
           label = `カテゴリ[${rule.category}] ${minQty}個以上`;
         }
       } else if (kind === "subtotal") {
@@ -3259,8 +3270,16 @@ tr.prod-drag-over {
         const ruleId = String(rule.id || label);
         const isDisabled = Boolean(options.useDisabledIds && disabledAutoDiscountIds.has(ruleId));
         const cappedDisc = Math.min(remainingBase, disc);
-        const text = `自動割引(${label}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
-        autoDiscountEntries.push({ ruleId, text, disabled: isDisabled });
+        const discName = String(rule.name || "").trim() || label;
+        const text = `自動割引(${discName}): -¥${(isDisabled ? disc : cappedDisc).toLocaleString()}`;
+        autoDiscountEntries.push({
+          ruleId,
+          name: discName,
+          count: Math.max(1, Math.floor(applyCount || 1)),
+          amount: isDisabled ? 0 : cappedDisc,
+          text,
+          disabled: isDisabled
+        });
         if (!isDisabled && cappedDisc > 0) {
           autoDiscountTotal += cappedDisc;
           appliedAutoMessages.push(text);
@@ -3433,9 +3452,7 @@ tr.prod-drag-over {
       const prepaidForCart = typeof loadedPrepaidTotals === "function" ? loadedPrepaidTotals() : { balance: 0, points: 0 };
       const prepaidAmountForCart = Math.max(0, Math.round(Number(prepaidForCart.balance || 0)))
         + Math.max(0, Math.round(Number(prepaidForCart.points || 0)));
-      autoInfoEl.innerHTML = (prepaidAmountForCart > 0
-        ? `<div style="color:var(--red); font-weight:bold;">事前支払い済み: -¥${prepaidAmountForCart.toLocaleString()}</div>`
-        : "") + (totals.autoDiscountEntries || []).map(entry => {
+      autoInfoEl.innerHTML = (totals.autoDiscountEntries || []).map(entry => {
         const safeText = escapeHtml(isRefundMode ? entry.text.replaceAll("自動割引", "自動金額調整") : entry.text);
         const safeId = escapeHtml(entry.ruleId);
         if (isSelfCheckout) {
@@ -3451,6 +3468,11 @@ tr.prod-drag-over {
     }
     document.getElementById("subtotal-amount").textContent = `¥${totals.subtotal.toLocaleString()}`;
     document.getElementById("discount-amount").textContent = `-¥${totals.totalDiscount.toLocaleString()}`;
+    const prepaidRow = document.getElementById("prepaid-row");
+    if (prepaidRow) {
+      prepaidRow.classList.toggle("hidden", !(totals.prepaidAmount > 0));
+      document.getElementById("prepaid-amount").textContent = `-¥${totals.prepaidAmount.toLocaleString()}`;
+    }
 
     const taxSummaryEl = document.getElementById("tax-summary-lines");
     if (totals.taxBreakdown.length === 0) {
@@ -3515,19 +3537,25 @@ tr.prod-drag-over {
       : `${val}%${isRefundMode ? "調整" : "OFF"}`;
   }
 
-  function mergeDiscountRule(prevDisc, addVal, addType) {
+  function mergeDiscountRule(prevDisc, addVal, addType, name = "") {
     const v = Math.round(Number(addVal || 0));
+    const discName = String(name || "").trim() || (isRefundMode ? "任意調整" : "任意割引");
+    const application = { name: discName, type: addType, value: v, count: 1 };
     if (!prevDisc || prevDisc.type !== addType) {
-      return { value: v, type: addType };
+      return { value: v, type: addType, applications: [application] };
     }
+    const applications = JSON.parse(JSON.stringify(prevDisc.applications || []));
+    const existing = applications.find(a => a.name === discName && a.type === addType && Number(a.value) === v);
+    if (existing) existing.count = Number(existing.count || 1) + 1;
+    else applications.push(application);
     if (addType === "yen") {
-      return { value: Math.round(Number(prevDisc.value || 0)) + v, type: "yen" };
+      return { value: Math.round(Number(prevDisc.value || 0)) + v, type: "yen", applications };
     }
     // 複数回%引きを適用した場合は残額ベースで合算割引率を算出（例: 10% → 10% で 19%OFF）
     const p1 = Math.min(100, Math.max(0, Number(prevDisc.value || 0)));
     const p2 = Math.min(100, Math.max(0, v));
     const combined = Math.min(100, Math.round((100 - ((100 - p1) * (100 - p2)) / 100) * 10) / 10);
-    return { value: combined, type: "percent" };
+    return { value: combined, type: "percent", applications };
   }
 
   function renderAppliedDiscountsList() {
@@ -3570,7 +3598,7 @@ tr.prod-drag-over {
       btn.type = "button";
       btn.textContent = d.name;
       btn.onclick = () => {
-        applyDiscountValue(d.value, d.type);
+        applyDiscountValue(d.value, d.type, d.name);
       };
       box.appendChild(btn);
     });
@@ -3582,26 +3610,26 @@ tr.prod-drag-over {
     const type = document.getElementById("custom-discount-type").value;
     if (!Number.isFinite(val) || val <= 0) return alert("正しい数値を入力してください");
     if (type === "percent" && val > 100) return alert("割引率は100%以下にしてください");
-    applyDiscountValue(val, type);
+    applyDiscountValue(val, type, isRefundMode ? "任意調整" : "任意割引");
     document.getElementById("custom-discount-val").value = "";
   };
 
-  function applyDiscountValue(value, type) {
+  function applyDiscountValue(value, type, name = "") {
     if (remoteDiscountTarget) {
       if (type === "percent" && Number(value) > 100) return alert("割引率は100%以下にしてください");
-      remoteDiscountTarget.currentDiscount = mergeDiscountRule(remoteDiscountTarget.currentDiscount, value, type);
+      remoteDiscountTarget.currentDiscount = mergeDiscountRule(remoteDiscountTarget.currentDiscount, value, type, name);
       if (remoteDiscountTarget.index === null) {
-        window.sendRemoteCommand(remoteDiscountTarget.registerId, "globalDiscount", { value, discountType: type });
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "globalDiscount", { value, discountType: type, name });
       } else {
-        window.sendRemoteCommand(remoteDiscountTarget.registerId, "itemDiscount", { index: remoteDiscountTarget.index, value, discountType: type });
+        window.sendRemoteCommand(remoteDiscountTarget.registerId, "itemDiscount", { index: remoteDiscountTarget.index, value, discountType: type, name });
       }
       renderAppliedDiscountsList();
       return;
     }
     if (discountTargetIndex === null) {
-      globalDiscount = mergeDiscountRule(globalDiscount, value, type);
+      globalDiscount = mergeDiscountRule(globalDiscount, value, type, name);
     } else if (cart[discountTargetIndex]) {
-      cart[discountTargetIndex].discount = mergeDiscountRule(cart[discountTargetIndex].discount, value, type);
+      cart[discountTargetIndex].discount = mergeDiscountRule(cart[discountTargetIndex].discount, value, type, name);
     }
     renderCart();
     renderAppliedDiscountsList();
@@ -4629,6 +4657,12 @@ tr.prod-drag-over {
       couponCode: appliedCoupon?.code || prepaid.couponCode || "",
       couponDiscount: appliedCoupon?.discountAmount || prepaid.couponDiscount || 0,
       autoDiscountAmount: totals.autoDiscountTotal || 0,
+      globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
+      globalDiscountAmount: totals.globalDiscountAmount || 0,
+      itemDiscountTotal: totals.itemDiscountTotal || 0,
+      autoDiscountEntries: (totals.autoDiscountEntries || [])
+        .filter(entry => !entry.disabled && Number(entry.amount || 0) > 0)
+        .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
       prepaidBalanceUsed: prepaid.balance,
       prepaidPointsUsed: prepaid.points,
       stampDelta,
@@ -4859,6 +4893,48 @@ tr.prod-drag-over {
       && (storeData.revenueStampMode || "box") !== "approved";
   }
 
+  function receiptDiscountDetailHtml(sale) {
+    if (storeData.receiptDiscountNamesEnabled === false) return "";
+    const rows = [];
+    const allocate = (applications, totalAmount) => {
+      const apps = (applications || []).filter(a => a && a.name);
+      if (!apps.length || !(totalAmount > 0)) return [];
+      const weights = apps.map(a => Math.max(1, Number(a.value || 0) * Number(a.count || 1)));
+      const weightSum = weights.reduce((sum, w) => sum + w, 0);
+      let assigned = 0;
+      return apps.map((a, i) => {
+        const amount = i === apps.length - 1
+          ? Math.max(0, totalAmount - assigned)
+          : Math.round(totalAmount * weights[i] / weightSum);
+        assigned += amount;
+        return { name: a.name, count: Number(a.count || 1), amount };
+      });
+    };
+    const countText = (count) => Number(count || 1) > 1 ? ` ×${Number(count)}回` : "";
+    (sale.items || []).forEach(item => {
+      if (!item.discount) return;
+      const lineTotal = Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0));
+      const value = Number(item.discount.value || 0);
+      const lineDisc = item.discount.type === "yen"
+        ? Math.min(lineTotal, Math.round(value) * Math.round(Number(item.qty || 0)))
+        : Math.floor(lineTotal * value / 100);
+      const details = allocate(item.discount.applications, lineDisc);
+      if (details.length) {
+        details.forEach(d => rows.push(
+          `<div class="receipt-row"><span>　${escapeHtml(item.name)}: ${escapeHtml(d.name)}${countText(d.count)}</span><span>-¥${d.amount.toLocaleString()}</span></div>`));
+      } else if (lineDisc > 0) {
+        rows.push(`<div class="receipt-row"><span>　${escapeHtml(item.name)}: 割引</span><span>-¥${lineDisc.toLocaleString()}</span></div>`);
+      }
+    });
+    allocate(sale.globalDiscount?.applications, Number(sale.globalDiscountAmount || 0))
+      .forEach(d => rows.push(
+        `<div class="receipt-row"><span>　全体割引: ${escapeHtml(d.name)}${countText(d.count)}</span><span>-¥${d.amount.toLocaleString()}</span></div>`));
+    (sale.autoDiscountEntries || []).forEach(entry => {
+      if (!(Number(entry.amount || 0) > 0)) return;
+      rows.push(`<div class="receipt-row"><span>　自動割引: ${escapeHtml(entry.name || "")}${countText(entry.count)}</span><span>-¥${Number(entry.amount).toLocaleString()}</span></div>`);
+    });
+    return rows.join("");
+  }
   window.printDocument = (sale, docType) => {
     const area = document.getElementById("print-area");
     const dateStr = new Date(sale.createdAt).toLocaleString("ja-JP");
@@ -4920,7 +4996,8 @@ tr.prod-drag-over {
       ${itemsHtml}
       <div class="receipt-line"></div>
       <div class="receipt-row"><span>小計</span><span>¥${Number(sale.subtotal || 0).toLocaleString()}</span></div>
-      <div class="receipt-row"><span>割引</span><span>-¥${Number(sale.totalDiscount || 0).toLocaleString()}</span></div>
+      ${receiptDiscountDetailHtml(sale)}
+      <div class="receipt-row"><span>割引合計</span><span>-¥${Number(sale.totalDiscount || 0).toLocaleString()}</span></div>
       <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>合計</span><span>¥${Number(sale.grandTotal || 0).toLocaleString()}</span></div>
       ${breakdownList}
       <div class="receipt-line"></div>
@@ -6002,14 +6079,14 @@ tr.prod-drag-over {
       document.getElementById("staff-call-overlay")?.classList.add("hidden");
       publishCurrentCustomerDisplay();
     } else if (cmd.type === "globalDiscount") {
-      globalDiscount = mergeDiscountRule(globalDiscount, Number(cmd.value || 0), cmd.discountType || "percent");
+      globalDiscount = mergeDiscountRule(globalDiscount, Number(cmd.value || 0), cmd.discountType || "percent", cmd.name || "");
       renderCart();
       updateCheckoutDisplay();
       writeAuditLog("remote_discount", `${cmd.value}${cmd.discountType === "yen" ? "円" : "%"}`);
     } else if (cmd.type === "itemDiscount") {
       const item = cart[Number(cmd.index)];
       if (item) {
-        item.discount = mergeDiscountRule(item.discount, Number(cmd.value || 0), cmd.discountType || "percent");
+        item.discount = mergeDiscountRule(item.discount, Number(cmd.value || 0), cmd.discountType || "percent", cmd.name || "");
         renderCart();
         updateCheckoutDisplay();
         writeAuditLog("remote_item_discount", `${item.name} ${cmd.value}${cmd.discountType === "yen" ? "円" : "%"}`);
@@ -6697,8 +6774,9 @@ tr.prod-drag-over {
           <button type="button" onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
-        ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
-        ${Number(st.prepaidAmount || 0) > 0 ? `<div style="color:var(--red); font-weight:bold;">事前支払い済み: -¥${Number(st.prepaidAmount).toLocaleString()}</div>` : ""}
+        <div style="display:flex; justify-content:space-between; font-size:18px; margin-top:8px;"><span>小計</span><span>¥${Number(st.subtotal ?? st.grandTotal ?? 0).toLocaleString()}</span></div>
+        <div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>割引</span><span>-¥${Number(st.totalDiscount || 0).toLocaleString()}</span></div>
+        ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red); font-weight:bold;"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
         <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.payableTotal ?? st.grandTotal ?? 0).toLocaleString()}</div>
         ${selfMonitorMemberArea(d, operating)}
         ${selfMonitorCheckoutArea(d, operating)}`;
@@ -6763,7 +6841,7 @@ tr.prod-drag-over {
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; align-items:center;">
           ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
-          <button type="button" class="danger" onclick="if(confirm('カートを取り消しますか？'))sendRemoteCommand('${d.id}','clearCart')">カート取消</button>
+          <button type="button" class="danger" onclick="if(confirm('カートと会員情報をリセットしますか？'))sendRemoteCommand('${d.id}','clearCart')">リセット</button>
           <button type="button" onclick="exitRemoteSelfCheckout('${d.id}')">セルフレジ解除</button>
         </div>`;
       modalEl.classList.remove("hidden");
@@ -8737,6 +8815,7 @@ ${counts}
             ${isEnabled ? "ON" : "OFF"}
           </button>
         </td>
+        <td>${escapeHtml(r.name || "")}</td>
         <td>${escapeHtml(kindLabelMap[kind] || kind)}</td>
         <td>${escapeHtml(conditionText)}</td>
         <td>${escapeHtml(calcModeLabelMap[calcMode] || calcMode)}</td>
@@ -8816,6 +8895,7 @@ ${counts}
     const rule = {
       id: "auto_" + Date.now(),
       enabled: true,
+      name: (document.getElementById("auto-disc-name")?.value || "").trim(),
       kind,
       calcMode,
       discountType,
@@ -8859,6 +8939,7 @@ ${counts}
     }
 
     storeData.autoDiscounts.push(rule);
+    if (document.getElementById("auto-disc-name")) document.getElementById("auto-disc-name").value = "";
     document.getElementById("auto-disc-qty").value = "";
     document.getElementById("auto-disc-val").value = "";
     if (document.getElementById("auto-disc-cat")) document.getElementById("auto-disc-cat").value = "";
@@ -9724,6 +9805,8 @@ ${counts}
     renderMemberCardSettings();
     const stampChk = document.getElementById("set-revenue-stamp-enabled");
     if (stampChk) stampChk.checked = storeData.revenueStampEnabled !== false;
+    const discNamesChk = document.getElementById("set-receipt-discount-names");
+    if (discNamesChk) discNamesChk.checked = storeData.receiptDiscountNamesEnabled !== false;
     const stampMode = document.getElementById("set-revenue-stamp-mode");
     if (stampMode) stampMode.value = storeData.revenueStampMode || "box";
     const stampOffice = document.getElementById("set-revenue-stamp-office");
@@ -9777,6 +9860,7 @@ ${counts}
     storeData.invoiceNo = document.getElementById("set-invoice-no").value.trim();
     storeData.receiptFooter = document.getElementById("set-receipt-footer").value.trim();
     storeData.revenueStampEnabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
+    storeData.receiptDiscountNamesEnabled = Boolean(document.getElementById("set-receipt-discount-names")?.checked);
     storeData.revenueStampMode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
     storeData.revenueStampOffice = (document.getElementById("set-revenue-stamp-office")?.value || "").trim();
     renderMemberCheckoutStatus();
