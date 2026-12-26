@@ -3475,7 +3475,7 @@ tr.prod-drag-over {
         const safeId = escapeHtml(entry.ruleId);
         if (isSelfCheckout) {
           return entry.disabled
-            ? `<div style="color: var(--red); text-decoration: line-through;">${safeText}（OFF）</div>`
+            ? `<div style="color: var(--red); text-decoration: line-through;">${safeText}</div>`
             : `<div>${safeText}</div>`;
         }
         const style = entry.disabled
@@ -6802,7 +6802,7 @@ tr.prod-drag-over {
     if (!entries.length) return "";
     return entries.map(entry => `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin:6px 0;">
-        <span style="color:var(--red); ${entry.disabled ? "text-decoration:line-through;" : ""}">${escapeHtml(entry.text)}${entry.disabled ? "（OFF）" : ""}</span>
+        <span style="color:var(--red); ${entry.disabled ? "text-decoration:line-through;" : ""}">${escapeHtml(entry.text)}</span>
         ${operating ? `<button type="button" style="font-size:12px; padding:6px 10px;"
           onclick="toggleRemoteAutoDiscount('${d.id}',decodeURIComponent('${encodeURIComponent(String(entry.ruleId))}'),${entry.disabled ? "false" : "true"})">${entry.disabled ? "自動割引をONにする" : "自動割引をOFFにする"}</button>` : ""}
       </div>`).join("");
