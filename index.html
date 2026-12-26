@@ -861,7 +861,7 @@ tr.prod-drag-over {
       <div class="totals-box">
         <div class="total-row"><span>小計</span><span id="subtotal-amount">¥0</span></div>
         <div class="total-row" style="color: var(--red);"><span id="discount-label">割引合計</span><span id="discount-amount">-¥0</span></div>
-        <div class="total-row hidden" id="prepaid-row" style="color: var(--red); font-weight: bold;"><span>事前支払い済み</span><span id="prepaid-amount">-¥0</span></div>
+        <div class="total-row hidden" id="prepaid-row" style="color: var(--red);"><span>事前支払い済み</span><span id="prepaid-amount">-¥0</span></div>
         <div class="total-row" id="tax-summary-lines"><span>内消費税</span><span>¥0</span></div>
         <div class="total-row grand-total"><span>合計</span><span id="total-amount">¥0</span></div>
       </div>
@@ -5982,7 +5982,7 @@ tr.prod-drag-over {
         ${itemsHtml}
       </div>
       ${Number(state.totalDiscount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); margin-top:12px;"><span>割引</span><span>-¥${Number(state.totalDiscount).toLocaleString()}</span></div>` : ""}
-      ${Number(state.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); font-weight:bold; margin-top:12px;"><span>事前支払い済み</span><span>-¥${Number(state.prepaidAmount).toLocaleString()}</span></div>` : ""}
+      ${Number(state.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); margin-top:12px;"><span>事前支払い済み</span><span>-¥${Number(state.prepaidAmount).toLocaleString()}</span></div>` : ""}
       <div style="display:flex; justify-content:space-between; font-size:36px; font-weight:bold; margin-top:16px;"><span>合計</span><span>¥${Number(state.payableTotal ?? state.grandTotal ?? 0).toLocaleString()}</span></div>
       ${paymentsHtml}
       ${Number(state.deposit || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:24px; margin-top:8px;"><span>お預かり</span><span>¥${Number(state.deposit).toLocaleString()}</span></div>` : ""}
@@ -6810,7 +6810,7 @@ tr.prod-drag-over {
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
         <div style="display:flex; justify-content:space-between; font-size:18px; margin-top:8px;"><span>小計</span><span>¥${Number(st.subtotal ?? st.grandTotal ?? 0).toLocaleString()}</span></div>
         <div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>割引</span><span>-¥${Number(st.totalDiscount || 0).toLocaleString()}</span></div>
-        ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red); font-weight:bold;"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
+        ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
         <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.payableTotal ?? st.grandTotal ?? 0).toLocaleString()}</div>
         ${selfMonitorMemberArea(d, operating)}
         ${selfMonitorCheckoutArea(d, operating)}`;
