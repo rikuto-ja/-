@@ -2232,6 +2232,11 @@ tr.prod-drag-over {
           remaining,
           splitPaid,
           isSplitPaymentOpen: Boolean(isSplitPaymentOpen),
+          splitAmountInput: (() => {
+            const raw = document.getElementById("split-payment-amount-input")?.value.trim() || "";
+            const num = Number(raw);
+            return raw !== "" && Number.isFinite(num) ? Math.round(num) : null;
+          })(),
           payments: splitPayments.map(p => ({
             method: p.method,
             amount: Math.round(Number(p.amount || 0)),
@@ -2254,7 +2259,7 @@ tr.prod-drag-over {
       cashier: deviceCurrentCashier || "",
       items: cart.map(item => ({
         productId: item.productId || "",
-        discount: item.discount ? { type: item.discount.type, value: item.discount.value } : null,
+        discount: item.discount ? { type: item.discount.type, value: item.discount.value, applications: item.discount.applications || [] } : null,
         name: item.name,
         qty: Number(item.qty || 0),
         price: Math.round(Number(item.price || 0)),
@@ -6534,6 +6539,7 @@ tr.prod-drag-over {
         ?? Math.max(0, Number(st.grandTotal || 0) - Number(splitPaid || 0))),
       splitPaid: Number(splitPaid || 0),
       isSplitPaymentOpen: Boolean(co.isSplitPaymentOpen),
+      splitAmountInput: co.splitAmountInput ?? null,
       payments,
       splitBill: co.splitBill || null
     };
@@ -6569,6 +6575,14 @@ tr.prod-drag-over {
         lines.push(`<div>併用済み額: ${yenText(co.splitPaid)} / 残り: <strong>${yenText(co.remaining)}</strong></div>`);
       } else {
         lines.push(`<div>残り: <strong>${yenText(co.remaining)}</strong></div>`);
+      }
+      if (!co.splitBill && co.selectedPayment) {
+        if (co.isSplitPaymentOpen) {
+          const applying = co.splitAmountInput != null ? yenText(co.splitAmountInput) : `残り全額 ${yenText(co.remaining)}`;
+          lines.push(`<div>併用払い: ${escapeHtml(co.selectedPayment)}で<strong>${applying}</strong>を適用予定</div>`);
+        } else {
+          lines.push(`<div>${escapeHtml(co.selectedPayment)}で<strong>${yenText(co.remaining)}</strong>を適用予定</div>`);
+        }
       }
     }
     if (co.splitBill) {
@@ -6625,19 +6639,34 @@ tr.prod-drag-over {
   function selfMonitorCartRows(d, operating) {
     const st = d.selfCheckoutState || {};
     if (!(st.items || []).length) return `<p>商品はまだありません</p>`;
-    return (st.items || []).map((item, idx) => `
+    return (st.items || []).map((item, idx) => {
+      const discountNames = (item.discount?.applications || []).map(a => a.name).filter(Boolean).join("・");
+      const discountText = item.discount
+        ? ` <small style="color:var(--red);">${escapeHtml(discountNames || "割引")} ${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : "";
+      if (!operating) {
+        return `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 0; border-bottom:1px dashed #bbb;">
-          <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${item.discount ? ` <small style="color:var(--red);">割引${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : ""}</span>
+          <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${discountText}</span>
+          <span style="white-space:nowrap;">×${Number(item.qty || 0)}　¥${(Number(item.price || 0) * Number(item.qty || 0)).toLocaleString()}</span>
+        </div>`;
+      }
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 0; border-bottom:1px dashed #bbb;">
+          <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${discountText}</span>
           <span style="white-space:nowrap;">
-            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
-            ${operating
-              ? `<span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; cursor:pointer; padding:2px 4px;" onclick="openRemoteQtyNumpad('${d.id}',${idx})">${Number(item.qty || 0)}</span>`
-              : Number(item.qty || 0)}
-            <button type="button" ${operating ? "" : "disabled"} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
+            <button type="button" onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
+            <span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; cursor:pointer; padding:2px 4px;" onclick="openRemoteQtyNumpad('${d.id}',${idx})">${Number(item.qty || 0)}</span>
+            <button type="button" onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
             ¥${Number(item.price || 0).toLocaleString()}
-            <button type="button" ${operating ? "" : "disabled"} style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
+            <button type="button" style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
           </span>
-        </div>`).join("");
+        </div>`;
+    }).join("");
+  }
+  function selfMonitorScreenLabel(d) {
+    const screen = d.selfCheckoutState?.selfCheckout?.screen || "cart";
+    return screen === "checkout" ? "支払い方法選択画面"
+      : screen === "complete" ? "会計完了画面" : "商品選択画面";
   }
   function selfMonitorAutoDiscountArea(d, operating) {
     const published = d.selfCheckoutState?.selfCheckout?.autoDiscountEntries || [];
@@ -6690,7 +6719,8 @@ tr.prod-drag-over {
         ${selfMonitorPaymentStatus(d, operating)}
         <div style="text-align:center; font-size:22px; font-weight:bold; padding:16px 0;">ありがとうございました</div>
         ${Number(st.change || 0) > 0 ? `<div style="text-align:center;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
-        <button type="button" class="primary" ${operating ? "" : "disabled"} style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>`;
+        ${operating ? `<button type="button" class="primary" style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>` : ""}`;
+    if (!operating) return selfMonitorPaymentStatus(d, false);
     if (screen === "checkout") {
       const member = st.selfCheckout?.member || null;
       const methods = [...new Set([
@@ -6754,6 +6784,7 @@ tr.prod-drag-over {
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
     const mobileOrderCodes = st.selfCheckout?.mobileOrderCodes || [];
     return `
+        <div style="font-weight:bold; margin:6px 0;">画面: ${selfMonitorScreenLabel(d)}</div>
         ${mobileOrderCodes.length ? `<div style="font-weight:bold; font-size:18px; margin:6px 0;">モバイル番号: ${escapeHtml(mobileOrderCodes.join(", "))}</div>` : ""}
         ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
           <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
