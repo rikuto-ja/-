@@ -475,7 +475,7 @@ tr.prod-drag-over {
   /* 印刷用レシート・領収書・払い戻し伝票スタイル */
   #print-area { display: none; }
   @media print {
-    body * { visibility: hidden; }
+    body > *:not(#print-area) { display: none !important; }
     #print-area, #print-area * { visibility: visible; }
     #print-area {
       display: block !important;
@@ -2188,7 +2188,7 @@ tr.prod-drag-over {
     customerDisplayPublishTimer = setTimeout(() => {
       const customerState = {
         ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [] }
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null }
       };
       setDoc(getDeviceOpsDocRef(storeId), {
         customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
@@ -2196,8 +2196,14 @@ tr.prod-drag-over {
       }, { merge: true }).catch((err) => console.error("[customerDisplay] error", err));
     }, 120);
   }
+  let lastCompletedPublishState = null;
   function publishCurrentCustomerDisplay() {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
+    if (lastCompletedPublishState
+      && !document.getElementById("checkout-complete-modal")?.classList.contains("hidden")) {
+      publishCustomerDisplayState(lastCompletedPublishState);
+      return;
+    }
     const totals = calculateTotals();
     const splitPaid = getSplitPaidTotal();
     const remaining = Math.max(0, totals.grandTotal - splitPaid);
@@ -4827,20 +4833,82 @@ tr.prod-drag-over {
     }
 
     clearCart();
-    publishCustomerDisplayState({
+    lastCompletedPublishState = {
       status: "completed",
       storeName: storeData.name || "",
+      selfCheckout: {
+        number: selfCheckoutNumber || 0,
+        isSelfCheckout: Boolean(isSelfCheckout),
+        staffCall: false,
+        staffCallAt: "",
+        screen: "complete",
+        globalDiscount: saleRecord.globalDiscount || null,
+        staffOperating: Boolean(staffOperating),
+        selectedPayment: "",
+        member: saleRecord.memberCode ? {
+          name: saleRecord.memberName || "",
+          memberCode: saleRecord.memberCode,
+          balance: Math.round(Number(saleRecord.totalBalanceAfter || 0)),
+          points: Math.round(Number(saleRecord.totalPointsAfter || 0))
+        } : null,
+        autoDiscountEntries: (saleRecord.autoDiscountEntries || []).map(entry => ({
+          ruleId: entry.name || "", text: `自動割引(${entry.name || ""}): -¥${Number(entry.amount || 0).toLocaleString()}`,
+          disabled: false
+        })),
+        paymentMethods: [],
+        exitedAt: selfCheckoutExitedAt || "",
+        mobileOrderCodes: saleRecord.orderCodes || [],
+        completedSale: JSON.parse(JSON.stringify(saleRecord)),
+        checkout: {
+          selectedPayment: "",
+          cashDeposit: Math.round(Number(totalDeposit || 0)),
+          change: Math.max(0, Math.round(Number(totalChange || 0))),
+          remaining: 0,
+          splitPaid: Math.round(Number(saleRecord.grandTotal || 0)),
+          isSplitPaymentOpen: false,
+          splitAmountInput: null,
+          payments: finalPayments.map(p => ({
+            method: p.method,
+            amount: Math.round(Number(p.amount || 0)),
+            tendered: Math.round(Number(p.tendered ?? p.amount ?? 0)),
+            change: Math.round(Number(p.change || 0)),
+            prepaid: Boolean(p.prepaid),
+            splitBill: Boolean(p.splitBill),
+            splitBillCount: Math.round(Number(p.splitBillCount || 0)),
+            splitBillIndex: Math.round(Number(p.splitBillIndex || 0))
+          })),
+          splitBill: null
+        }
+      },
+      cashier: cashierName || "",
       items: saleRecord.items.map(item => ({
+        productId: item.productId || "",
+        discount: item.discount ? { type: item.discount.type, value: item.discount.value, applications: item.discount.applications || [] } : null,
         name: item.name, qty: Number(item.qty || 0),
         price: Math.round(Number(item.price || 0)), optionsText: cartItemOptionText(item)
       })),
+      subtotal: saleRecord.subtotal,
+      totalDiscount: saleRecord.totalDiscount,
       grandTotal: saleRecord.grandTotal,
+      prepaidAmount: Math.round(Number(prepaid.balance || 0)) + Math.round(Number(prepaid.points || 0)),
       payableTotal: 0,
+      splitPaid: Math.round(Number(saleRecord.grandTotal || 0)),
+      remaining: 0,
       deposit: totalDeposit,
       change: Math.max(0, totalChange),
       paymentMethod: paymentLabel,
-      payments: finalPayments.map(p => ({ method: p.method, amount: Math.round(Number(p.amount || 0)) }))
-    });
+      payments: finalPayments.map(p => ({
+        method: p.method,
+        amount: Math.round(Number(p.amount || 0)),
+        tendered: Math.round(Number(p.tendered ?? p.amount ?? 0)),
+        change: Math.round(Number(p.change || 0)),
+        prepaid: Boolean(p.prepaid),
+        splitBill: Boolean(p.splitBill),
+        splitBillCount: Math.round(Number(p.splitBillCount || 0)),
+        splitBillIndex: Math.round(Number(p.splitBillIndex || 0))
+      }))
+    };
+    publishCustomerDisplayState(lastCompletedPublishState);
     lastChargeReceipt = null;
 
     if (!isTestMode && !reservedSettlementDone && !reservedSettlementQueued
@@ -5146,6 +5214,7 @@ tr.prod-drag-over {
   window.goToNextCheckout = () => {
     const wasChargeFlow = isChargeCompleteFlow;
     lastCompletedSale = null;
+    lastCompletedPublishState = null;
     isChargeCompleteFlow = false;
     const nextBtn = document.getElementById("complete-next-action-btn");
     if (nextBtn) nextBtn.textContent = "次の会計へ";
@@ -6599,6 +6668,7 @@ tr.prod-drag-over {
     const screen = st.selfCheckout?.screen || "cart";
     const co = selfMonitorCheckoutState(d);
     if (screen === "cart" && !co.payments.length && !co.splitBill) return "";
+    if (screen === "complete" && !co.payments.length && !co.splitBill && !co.selectedPayment) return "";
     const yenText = (n) => `¥${Number(n || 0).toLocaleString()}`;
     const lines = [];
     if (screen === "checkout") {
@@ -6643,6 +6713,7 @@ tr.prod-drag-over {
     if (screen === "checkout" && co.selectedPayment === "現金" && !co.splitBill) {
       lines.push(`<div>お預かり: ${yenText(co.cashDeposit)} / お釣り: ${yenText(co.change)}</div>`);
     }
+    if (!lines.length) return "";
     return `<div style="border:1px solid var(--border); border-radius:4px; background:var(--gray); padding:8px 10px; margin:10px 0; font-size:14px; line-height:1.6;">${lines.join("")}</div>`;
   }
   function selfMonitorLabel(d) {
@@ -6676,7 +6747,7 @@ tr.prod-drag-over {
   window.toggleSelfMonitorCart = (deviceId, operating, open) => {
     selfMonitorCartOpenByDevice[`${deviceId}:${operating ? "op" : "list"}`] = Boolean(open);
   };
-  function selfMonitorCartRows(d, operating) {
+  function selfMonitorCartRows(d, operating, completed = false) {
     const st = d.selfCheckoutState || {};
     if (!(st.items || []).length) return `<p>商品はまだありません</p>`;
     const rows = (st.items || []).map((item, idx) => {
@@ -6694,11 +6765,11 @@ tr.prod-drag-over {
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; padding:6px 0; border-bottom:1px dashed #bbb;">
           <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${discountText}</span>
           <span style="white-space:nowrap;">
-            <button type="button" onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
+            <button type="button" ${completed ? "disabled" : ""} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
             <span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; cursor:pointer; padding:2px 4px;" onclick="openRemoteQtyNumpad('${d.id}',${idx})">${Number(item.qty || 0)}</span>
-            <button type="button" onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
+            <button type="button" ${completed ? "disabled" : ""} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
             ¥${Number(item.price || 0).toLocaleString()}
-            <button type="button" style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
+            <button type="button" ${completed ? "disabled" : ""} style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
           </span>
         </div>`;
     });
@@ -6758,15 +6829,24 @@ tr.prod-drag-over {
       </div>` : ""}`;
   }
 
+  window.printMonitorDocument = (deviceId, docType) => {
+    const device = (selfMonitorDevices || []).find(d => d.id === deviceId);
+    const sale = device?.selfCheckoutState?.selfCheckout?.completedSale;
+    if (!sale) return alert("印刷できる会計がありません");
+    window.printDocument(sale, docType);
+  };
   function selfMonitorCheckoutArea(d, operating) {
     const st = d.selfCheckoutState || {};
     const screen = st.selfCheckout?.screen || "cart";
     const co = selfMonitorCheckoutState(d);
     if (screen === "complete") return `
         ${selfMonitorPaymentStatus(d, operating)}
-        <div style="text-align:center; font-size:22px; font-weight:bold; padding:16px 0;">ありがとうございました</div>
-        ${Number(st.change || 0) > 0 ? `<div style="text-align:center;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
-        ${operating ? `<button type="button" class="primary" style="width:100%; padding:12px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>` : ""}`;
+        ${Number(st.change || 0) > 0 ? `<div style="text-align:center; font-size:18px; font-weight:bold;">お釣り ¥${Number(st.change).toLocaleString()}</div>` : ""}
+        ${operating ? `<div style="display:flex; gap:6px; margin-top:10px;">
+          <button type="button" style="flex:1; padding:12px;" onclick="printMonitorDocument('${d.id}','receipt')">レシート印刷</button>
+          <button type="button" style="flex:1; padding:12px;" onclick="printMonitorDocument('${d.id}','invoice')">領収書印刷</button>
+        </div>
+        <button type="button" class="primary" style="width:100%; padding:12px; margin-top:6px;" onclick="sendRemoteCommand('${d.id}','nextCustomer')">次の会計へ</button>` : ""}`;
     if (!operating) return selfMonitorPaymentStatus(d, false);
     if (screen === "checkout") {
       const member = st.selfCheckout?.member || null;
@@ -6826,6 +6906,7 @@ tr.prod-drag-over {
 
   function selfMonitorMirrorBox(d, operating) {
     const st = d.selfCheckoutState || {};
+    const completed = (st.selfCheckout?.screen || "cart") === "complete";
     const globalDiscount = st.selfCheckout?.globalDiscount || null;
     const categories = ["すべて", ...new Set((storeData.products || []).map(p => p.category || "未分類"))];
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
@@ -6834,8 +6915,8 @@ tr.prod-drag-over {
         <div style="font-weight:bold; margin:6px 0;">画面: ${selfMonitorScreenLabel(d)}</div>
         ${mobileOrderCodes.length ? `<div style="font-weight:bold; font-size:18px; margin:6px 0;">モバイル番号: ${escapeHtml(mobileOrderCodes.join(", "))}</div>` : ""}
         ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;">
-          <button type="button" onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
-          <button type="button" onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
+          <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
+          <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
         </div>` : ""}
         ${operating ? `<details ${selfMonitorProductsOpenByDevice[d.id] ? "open" : ""} ontoggle="toggleSelfMonitorProducts('${d.id}',this.open)" style="margin:6px 0;">
           <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">商品ボタン</summary>
@@ -6844,22 +6925,22 @@ tr.prod-drag-over {
               onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
           </div>
           <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
-            ${selfMonitorProductGrid(d, operating)}
+            ${selfMonitorProductGrid(d, operating && !completed)}
           </div>
         </details>` : ""}
         <div style="${operating ? "" : "max-height:220px; overflow-y:auto;"} margin-top:10px;">
-          ${selfMonitorCartRows(d, operating)}
+          ${selfMonitorCartRows(d, operating, completed)}
         </div>
-        ${selfMonitorAutoDiscountArea(d, operating)}
+        ${selfMonitorAutoDiscountArea(d, operating && !completed)}
         ${operating ? `<div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:10px 0;">
-          <button type="button" onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
+          <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
         <div style="display:flex; justify-content:space-between; font-size:18px; margin-top:8px;"><span>小計</span><span>¥${Number(st.subtotal ?? st.grandTotal ?? 0).toLocaleString()}</span></div>
         <div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>割引</span><span>-¥${Number(st.totalDiscount || 0).toLocaleString()}</span></div>
         ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
         <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.payableTotal ?? st.grandTotal ?? 0).toLocaleString()}</div>
-        ${selfMonitorMemberArea(d, operating)}
+        ${selfMonitorMemberArea(d, operating && !completed)}
         ${selfMonitorCheckoutArea(d, operating)}`;
   }
   function renderSelfMonitorCards() {
