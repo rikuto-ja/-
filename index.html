@@ -1987,7 +1987,10 @@ tr.prod-drag-over {
     </div>
     <div id="barcode-member-search-area" class="hidden" style="margin-top: 14px;">
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">会員検索（名前・会員番号）</p>
-      <input type="text" id="barcode-member-search-keyword" placeholder="名前 または 会員番号で検索" oninput="renderBarcodeMemberSearch()">
+      <div style="display: flex; gap: 8px;">
+        <input type="text" id="barcode-member-search-keyword" placeholder="名前 または 会員番号で検索" style="flex: 1;" oninput="renderBarcodeMemberSearch()" onkeydown="handleBarcodeMemberSearchKeydown(event)">
+        <button type="button" class="primary hidden" id="barcode-member-search-apply" onclick="applyBarcodeMemberSearch()">検索して適用</button>
+      </div>
       <div id="barcode-member-search-results" style="margin-top: 8px; max-height: 220px; overflow-y: auto;"></div>
     </div>
   </div>
@@ -10049,9 +10052,38 @@ ${counts}
     }
     return true;
   }
+  window.handleBarcodeMemberSearchKeydown = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (barcodeScanTarget === "remote-product" || barcodeScanTarget === "remote-member") {
+      void window.applyBarcodeMemberSearch();
+    }
+  };
+  window.applyBarcodeMemberSearch = async () => {
+    const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
+    if (!keyword) return alert("名前または会員番号を入力してください");
+    try {
+      await loadMemberDirectory();
+    } catch (err) {
+      console.error("[member search] error", err);
+      return alert("会員情報を読み込めませんでした。通信状況を確認してください。");
+    }
+    const members = memberDirectory || [];
+    const exact = members.filter(m => String(m.memberCode || "").toLowerCase() === keyword);
+    const matches = exact.length ? exact : members.filter(m =>
+      String(m.memberCode || "").toLowerCase().includes(keyword)
+      || String(m.name || "").toLowerCase().includes(keyword));
+    if (!matches.length) return alert("該当する会員はいません");
+    if (matches.length > 1) return alert("該当する会員が複数います。会員番号を正確に入力してください");
+    await window.selectBarcodeMemberSearch(matches[0].id);
+  };
   window.renderBarcodeMemberSearch = () => {
     const area = document.getElementById("barcode-member-search-results");
     if (!area) return;
+    if (barcodeScanTarget === "remote-product" || barcodeScanTarget === "remote-member") {
+      area.innerHTML = "";
+      return;
+    }
     const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
     const rows = (memberDirectory || [])
       .filter(m => !keyword
@@ -10124,6 +10156,9 @@ ${counts}
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
     document.getElementById("manual-barcode-input").value = "";
     document.getElementById("barcode-member-search-area")?.classList.toggle("hidden", !showMemberSearch);
+    const isRemoteSearch = target === "remote-product" || target === "remote-member";
+    document.getElementById("barcode-member-search-results")?.classList.toggle("hidden", isRemoteSearch);
+    document.getElementById("barcode-member-search-apply")?.classList.toggle("hidden", !isRemoteSearch);
     if (showMemberSearch) {
       const keywordInput = document.getElementById("barcode-member-search-keyword");
       if (keywordInput) keywordInput.value = "";
