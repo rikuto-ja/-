@@ -2260,6 +2260,7 @@ tr.prod-drag-over {
       subtotal: totals.subtotal,
       totalDiscount: totals.totalDiscount,
       grandTotal: totals.grandTotal,
+      prepaidAmount: totals.prepaidAmount,
       payableTotal: totals.payableTotal,
       splitPaid,
       remaining,
@@ -5896,7 +5897,8 @@ tr.prod-drag-over {
         ${itemsHtml}
       </div>
       ${Number(state.totalDiscount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); margin-top:12px;"><span>割引</span><span>-¥${Number(state.totalDiscount).toLocaleString()}</span></div>` : ""}
-      <div style="display:flex; justify-content:space-between; font-size:36px; font-weight:bold; margin-top:16px;"><span>合計</span><span>¥${Number(state.grandTotal || 0).toLocaleString()}</span></div>
+      ${Number(state.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:22px; color:var(--red); font-weight:bold; margin-top:12px;"><span>事前支払い済み</span><span>-¥${Number(state.prepaidAmount).toLocaleString()}</span></div>` : ""}
+      <div style="display:flex; justify-content:space-between; font-size:36px; font-weight:bold; margin-top:16px;"><span>合計</span><span>¥${Number(state.payableTotal ?? state.grandTotal ?? 0).toLocaleString()}</span></div>
       ${paymentsHtml}
       ${Number(state.deposit || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:24px; margin-top:8px;"><span>お預かり</span><span>¥${Number(state.deposit).toLocaleString()}</span></div>` : ""}
       ${completed || Number(state.change || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:28px; font-weight:bold; margin-top:8px;"><span>お釣り</span><span>¥${Number(state.change || 0).toLocaleString()}</span></div>` : ""}
@@ -6696,7 +6698,8 @@ tr.prod-drag-over {
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
         ${Number(st.totalDiscount || 0) > 0 ? `<div style="color:var(--red);">割引: -¥${Number(st.totalDiscount).toLocaleString()}</div>` : ""}
-        <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.grandTotal || 0).toLocaleString()}</div>
+        ${Number(st.prepaidAmount || 0) > 0 ? `<div style="color:var(--red); font-weight:bold;">事前支払い済み: -¥${Number(st.prepaidAmount).toLocaleString()}</div>` : ""}
+        <div style="font-size:28px; font-weight:bold; text-align:right;">合計 ¥${Number(st.payableTotal ?? st.grandTotal ?? 0).toLocaleString()}</div>
         ${selfMonitorMemberArea(d, operating)}
         ${selfMonitorCheckoutArea(d, operating)}`;
   }
@@ -6735,7 +6738,7 @@ tr.prod-drag-over {
             : `<button type="button" class="primary" style="padding:10px 18px; font-size:16px;"
                 onclick="openRemoteOperating('${d.id}')">操作する</button>`}
         </div>
-        ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">🔔 呼び出し中</div>` : ""}
+        ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">呼び出し中</div>` : ""}
         ${exited.returnable ? `<div style="font-weight:bold; text-align:center; margin:8px 0;">セルフレジ解除中（あと約${returnableMinutes}分戻せます）</div>` : ""}
         <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff; opacity:0.9;">
           ${selfMonitorMirrorBox(d, false)}
@@ -6752,8 +6755,8 @@ tr.prod-drag-over {
           <strong style="font-size:24px;">${escapeHtml(selfMonitorLabel(d))}</strong>
           <button type="button" class="danger" style="padding:10px 18px; font-size:16px;" onclick="closeRemoteOperating()">操作を終了</button>
         </div>
-        ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">🔔 呼び出し中</div>` : ""}
-        ${otherCalling.length ? `<div style="color:var(--red); font-weight:bold; text-align:center; margin:8px 0;">🔔 ${escapeHtml(otherCalling.map(selfMonitorLabel).join("、"))}から呼び出し中</div>` : ""}
+        ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">呼び出し中</div>` : ""}
+        ${otherCalling.length ? `<div style="color:var(--red); font-weight:bold; text-align:center; margin:8px 0;">${escapeHtml(otherCalling.map(selfMonitorLabel).join("、"))}から呼び出し中</div>` : ""}
         <div style="text-align:center; font-weight:bold; margin:6px 0;">スタッフ操作中（お客様側はロック中）</div>
         <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff;">
           ${selfMonitorMirrorBox(d, true)}
@@ -9998,7 +10001,7 @@ ${counts}
     console.log("[openBarcodeScannerModal]", { target, isSelf });
     const hideManualForSelfMember = target === "customer-member" || target === "remote-member"
       || target === "remote-product" || (target === "member" && isSelf);
-    const showMemberSearch = target === "member" && !isSelf;
+    const showMemberSearch = target === "remote-product" || (target === "member" && !isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
       target === "product" || target === "remote-product" ? "商品バーコード読み取り" :
@@ -10021,7 +10024,7 @@ ${counts}
         : target === "remote-member"
           ? "会員カードのQRコードをカメラにかざしてください。"
           : target === "remote-product"
-            ? "商品バーコード・会員QRをカメラにかざしてください。"
+            ? "商品バーコード・会員QRをカメラにかざすか、下で会員検索してください。"
             : "";
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
