@@ -964,6 +964,10 @@ tr.prod-drag-over {
       <button type="button" style="flex: 1;" onclick="unlockAndOpenAdminModal()">メニューを開く</button>
       <button type="button" style="flex: 1;" onclick="unlockToStaffMode()">通常レジに戻る</button>
     </div>
+    <div style="display: flex; gap: 8px; margin-top: 8px;">
+      <button type="button" style="flex: 1;" onclick="returnToSelfFromPassBox()">セルフレジに戻る</button>
+      <button type="button" style="flex: 1;" onclick="openBarcodeFromPassBox()">バーコード読み取り</button>
+    </div>
   </div>
 </div>
 
@@ -3967,6 +3971,14 @@ tr.prod-drag-over {
     document.getElementById("staff-pass-box").classList.remove("hidden");
   };
 
+  window.returnToSelfFromPassBox = () => {
+    document.getElementById("staff-unlock-pass").value = "";
+    window.cancelStaffCallToSelf();
+  };
+  window.openBarcodeFromPassBox = () => {
+    document.getElementById("staff-unlock-pass").value = "";
+    void window.openBarcodeScannerModal("pos");
+  };
   window.cancelStaffCallToSelf = () => {
     staffCallActive = false;
     publishCurrentCustomerDisplay();
