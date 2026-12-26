@@ -4955,6 +4955,22 @@ tr.prod-drag-over {
     });
     return rows.join("");
   }
+  function saleDiscountNamesText(sale) {
+    const parts = [];
+    (sale.items || []).forEach(item => {
+      (item.discount?.applications || []).forEach(a => {
+        if (a?.name) parts.push(`${item.name}: ${a.name}${Number(a.count || 1) > 1 ? ` ×${Number(a.count)}回` : ""}`);
+      });
+    });
+    (sale.globalDiscount?.applications || []).forEach(a => {
+      if (a?.name) parts.push(`全体割引: ${a.name}${Number(a.count || 1) > 1 ? ` ×${Number(a.count)}回` : ""}`);
+    });
+    (sale.autoDiscountEntries || []).forEach(entry => {
+      if (entry?.name) parts.push(`自動割引: ${entry.name}${Number(entry.count || 1) > 1 ? ` ×${Number(entry.count)}回` : ""} -¥${Number(entry.amount || 0).toLocaleString()}`);
+    });
+    if (sale.couponCode) parts.push(`クーポン: ${sale.couponCode} -¥${Number(sale.couponDiscount || 0).toLocaleString()}`);
+    return parts.join(" / ");
+  }
   window.printDocument = (sale, docType) => {
     const area = document.getElementById("print-area");
     const dateStr = new Date(sale.createdAt).toLocaleString("ja-JP");
@@ -5095,6 +5111,7 @@ tr.prod-drag-over {
       <div class="receipt-line"></div>
       ${itemsHtml}
       ${adjustmentHtml}
+      ${receiptDiscountDetailHtml(sale)}
       <div class="receipt-line"></div>
       <div class="receipt-row receipt-bold" style="font-size: 15px;"><span>${sale.isItemRefund ? "返品合計" : sale.cancelled ? "キャンセル合計" : "払い戻し合計"}</span><span>-¥${refundTotalAbs.toLocaleString()}</span></div>
       ${sale.memberCode ? `<div>会員: ${escapeHtml(sale.memberName || "")} (${escapeHtml(sale.memberCode)})</div>` : ""}
@@ -6651,10 +6668,14 @@ tr.prod-drag-over {
         </button>`;
     }).join("");
   }
+  const selfMonitorCartOpenByDevice = {};
+  window.toggleSelfMonitorCart = (deviceId, operating, open) => {
+    selfMonitorCartOpenByDevice[`${deviceId}:${operating ? "op" : "list"}`] = Boolean(open);
+  };
   function selfMonitorCartRows(d, operating) {
     const st = d.selfCheckoutState || {};
     if (!(st.items || []).length) return `<p>商品はまだありません</p>`;
-    return (st.items || []).map((item, idx) => {
+    const rows = (st.items || []).map((item, idx) => {
       const discountNames = (item.discount?.applications || []).map(a => a.name).filter(Boolean).join("・");
       const discountText = item.discount
         ? ` <small style="color:var(--red);">${escapeHtml(discountNames || "割引")} ${item.discount.value}${item.discount.type === "yen" ? "円" : "%"}</small>` : "";
@@ -6676,7 +6697,14 @@ tr.prod-drag-over {
             <button type="button" style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
           </span>
         </div>`;
-    }).join("");
+    });
+    if (rows.length <= 5) return rows.join("");
+    const open = Boolean(selfMonitorCartOpenByDevice[`${d.id}:${operating ? "op" : "list"}`]);
+    return rows.slice(0, 5).join("")
+      + `<details ${open ? "open" : ""} ontoggle="toggleSelfMonitorCart('${d.id}',${operating ? "true" : "false"},this.open)">
+          <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">ほか${rows.length - 5}種類を表示</summary>
+          ${rows.slice(5).join("")}
+        </details>`;
   }
   function selfMonitorScreenLabel(d) {
     const screen = d.selfCheckoutState?.selfCheckout?.screen || "cart";
@@ -9559,6 +9587,7 @@ ${counts}
         "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
         "小計": Math.round(Number(s.subtotal || 0)) * sign,
         "割引・金額調整額": Math.round(Number(s.totalDiscount || 0)) * sign,
+        "割引名称": saleDiscountNamesText(s),
         "合計金額": Math.round(Number(s.grandTotal || 0)) * sign,
         "内消費税合計": Math.round(Number(s.tax || 0)) * sign
       };
@@ -11114,6 +11143,9 @@ ${counts}
       subtotal,
       autoDiscountAmount,
       autoDiscountMessages: autoDiscount.appliedAutoMessages,
+      autoDiscountEntries: (autoDiscount.autoDiscountEntries || [])
+        .filter(entry => !entry.disabled && Number(entry.amount || 0) > 0)
+        .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
       availableBalance,
       availablePoints,
       coupon,
@@ -11476,6 +11508,7 @@ ${counts}
           subtotal: preview.subtotal,
           autoDiscountAmount: preview.autoDiscountAmount,
           autoDiscountMessages: preview.autoDiscountMessages,
+          autoDiscountEntries: preview.autoDiscountEntries || [],
           totalAmount: preview.totalAmount,
           couponCode: preview.couponCode,
           couponDiscount: preview.couponDiscount,
@@ -11697,6 +11730,9 @@ ${counts}
               couponPending,
               autoDiscountAmount,
               autoDiscountMessages: autoDiscount.appliedAutoMessages,
+              autoDiscountEntries: (autoDiscount.autoDiscountEntries || [])
+                .filter(entry => !entry.disabled && Number(entry.amount || 0) > 0)
+                .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
               subtotal: validated.subtotal,
               totalAmount,
               paidAmount: 0,
@@ -12607,6 +12643,7 @@ ${counts}
       couponCode: order.couponCode || "",
       couponDiscount: order.couponDiscount || 0,
       autoDiscountAmount: order.autoDiscountAmount || 0,
+      autoDiscountEntries: Array.isArray(order.autoDiscountEntries) ? order.autoDiscountEntries : [],
       pointCardEnabled: Boolean(storeData.pointCardEnabled),
       balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
       earnedPoints: Math.round(Number(order.earnedPoints || 0)),
