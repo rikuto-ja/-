@@ -1646,7 +1646,9 @@ tr.prod-drag-over {
           <label><input type="checkbox" id="set-balance-card-enabled" style="width:auto;"> 残高カード機能</label>
           <label>ポイント付与率（%） <input type="number" id="set-point-rate" min="0" max="100" step="0.1" placeholder="例: 1"></label>
           <label>ポイント有効期限（日、0で無期限） <input type="number" id="feature-point-expiry-days" min="0" placeholder="0"></label>
+          <label><input type="checkbox" id="set-balance-expiry-enabled" style="width:auto;"> 残高をチャージから6か月で失効させる</label>
         </div>
+        <div id="balance-legal-warning" style="margin-top:10px;"></div>
         <div class="feature-actions" style="margin-top:10px;">
           <button type="button" class="primary" onclick="saveMemberCardSettings()">会員カード設定を保存</button>
           <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能またはポイントカード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
@@ -5819,16 +5821,22 @@ tr.prod-drag-over {
     const type = isRefund ? "残高払い戻し" : "残高チャージ";
 
     const buildResult = (data) => {
-      const prevBalance = Math.max(0, Math.round(Number(data.balance) || 0));
+      const expiredState = expireBalanceLots(data);
+      const prevBalance = expiredState.balance;
       const points = Math.max(0, Math.round(Number(data.points) || 0));
       if (!isRefund && data.suspended) throw new Error("一時停止中の会員はチャージできません。");
       if (isRefund && amount > prevBalance) {
         throw new Error(`払い戻し金額が残高（${yen(prevBalance)}）を超えています。`);
       }
       const nextBalance = isRefund ? prevBalance - amount : prevBalance + amount;
+      const nextLots = isRefund
+        ? consumeBalanceLots(expiredState.lots, amount)
+        : addBalanceLot(expiredState.lots, amount);
       return {
         transactionId, createdAt, type, prevBalance, nextBalance, points,
-        member: { ...member, ...data, id: member.id, balance: nextBalance, points },
+        expiredAmount: expiredState.expired,
+        balanceLots: nextLots,
+        member: { ...member, ...data, id: member.id, balance: nextBalance, points, balanceLots: nextLots },
         log: {
           type,
           location: storeData.name,
@@ -5847,7 +5855,15 @@ tr.prod-drag-over {
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("会員が見つかりませんでした");
       const result = buildResult(snap.data());
-      tx.update(ref, { balance: result.nextBalance });
+      tx.update(ref, { balance: result.nextBalance, balanceLots: result.balanceLots });
+      if (result.expiredAmount > 0) {
+        tx.set(doc(memberLogsRef(member.id)), {
+          type: "残高失効", location: storeData.name,
+          detail: `チャージから6か月経過のため失効 (${transactionId})`,
+          balanceDelta: -result.expiredAmount, pointsDelta: 0,
+          transactionId, createdAt
+        });
+      }
       tx.set(doc(memberLogsRef(member.id)), result.log);
       return result;
     });
@@ -10035,19 +10051,98 @@ ${counts}
     alert("セルフレジ用パスコードを保存しました。");
   };
 
+  function balanceExpiryDate(from = new Date()) {
+    const d = new Date(from);
+    d.setMonth(d.getMonth() + 6);
+    return d.toISOString();
+  }
+  function normalizeBalanceLots(data) {
+    const lots = Array.isArray(data?.balanceLots) ? data.balanceLots : [];
+    return lots
+      .map(lot => ({ amount: Math.max(0, Math.round(Number(lot.amount || 0))), expiresAt: String(lot.expiresAt || "") }))
+      .filter(lot => lot.amount > 0);
+  }
+  function expireBalanceLots(data) {
+    const balance = Math.max(0, Math.round(Number(data?.balance || 0)));
+    if (!storeData.balanceExpiryEnabled) return { balance, lots: normalizeBalanceLots(data), expired: 0 };
+    const now = Date.now();
+    let lots = normalizeBalanceLots(data);
+    const lotTotal = lots.reduce((sum, lot) => sum + lot.amount, 0);
+    if (lotTotal < balance) {
+      lots = [{ amount: balance - lotTotal, expiresAt: balanceExpiryDate(storeData.balanceExpiryEnabledAt || new Date()) }, ...lots];
+    }
+    let expired = 0;
+    lots = lots.filter(lot => {
+      if (lot.expiresAt && new Date(lot.expiresAt).getTime() <= now) { expired += lot.amount; return false; }
+      return true;
+    });
+    return { balance: Math.max(0, balance - expired), lots, expired };
+  }
+  function consumeBalanceLots(lots, amount) {
+    let remaining = Math.max(0, Math.round(Number(amount || 0)));
+    const next = [];
+    [...lots].sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt))).forEach(lot => {
+      if (remaining >= lot.amount) { remaining -= lot.amount; return; }
+      next.push({ amount: lot.amount - remaining, expiresAt: lot.expiresAt });
+      remaining = 0;
+    });
+    return next;
+  }
+  function addBalanceLot(lots, amount) {
+    if (!storeData.balanceExpiryEnabled || amount <= 0) return lots;
+    return [...lots, { amount: Math.round(amount), expiresAt: balanceExpiryDate() }];
+  }
+  function renderBalanceLegalWarning() {
+    const el = byId("balance-legal-warning");
+    if (!el) return;
+    const total = (memberDirectory || []).reduce((sum, m) =>
+      sum + Math.max(0, Math.round(Number(m.balance || 0)) - Math.round(Number(m.reservedBalance || 0))), 0);
+    if (total > 10000000) {
+      el.innerHTML = `<div style="border:2px solid var(--red); color:var(--red); padding:10px; font-weight:bold;">
+        警告: 未使用残高の合計が ¥${total.toLocaleString()} で、1,000万円を超えています。<br>
+        資金決済法では、自店だけで使える前払い残高（自家型前払式支払手段）は、3月31日・9月30日の時点で未使用残高が1,000万円を超えると、財務局への届出と残高の半額以上の供託が必要になります。
+        チャージから6か月以内に失効する設計にすると、この規制の対象外になります。残高の受け入れを続ける前に、届出・供託か失効設定のどちらかで対応してください。</div>`;
+    } else {
+      el.innerHTML = `<div class="feature-muted">未使用残高の合計: ¥${total.toLocaleString()}（資金決済法の届出・供託が必要になる目安は、3月31日・9月30日時点で1,000万円超です）</div>`;
+    }
+  }
   function renderMemberCardSettings() {
     if (byId("set-point-rate")) byId("set-point-rate").value = storeData.pointRatePercent ?? 1;
     if (byId("set-point-card-enabled")) byId("set-point-card-enabled").checked = Boolean(storeData.pointCardEnabled);
     if (byId("set-balance-card-enabled")) byId("set-balance-card-enabled").checked = Boolean(storeData.balanceCardEnabled);
     if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
+    if (byId("set-balance-expiry-enabled")) byId("set-balance-expiry-enabled").checked = Boolean(storeData.balanceExpiryEnabled);
+    renderBalanceLegalWarning();
   }
   window.saveMemberCardSettings = async () => {
+    const wantExpiry = Boolean(byId("set-balance-expiry-enabled")?.checked);
+    if (wantExpiry && !storeData.balanceExpiryEnabled) {
+      const ok1 = confirm("残高をチャージから6か月で失効させる設定をONにします。\n\n・既存の残高も、ONにした日から6か月後に失効します\n・失効した残高は元に戻せません\n・お客様への事前の案内が必要です\n\n本当にONにしますか？");
+      if (!ok1) { renderMemberCardSettings(); return; }
+      const typed = prompt("確認のため「6か月で失効」と入力してください");
+      if (typed !== "6か月で失効") { alert("入力が一致しないため、設定は変更されませんでした。"); renderMemberCardSettings(); return; }
+      const ok2 = confirm("最後の確認です。残高の6か月失効をONにして保存しますか？この変更は操作履歴に残ります。");
+      if (!ok2) { renderMemberCardSettings(); return; }
+    }
+    if (!wantExpiry && storeData.balanceExpiryEnabled) {
+      if (!confirm("残高の6か月失効をOFFにします。失効済みの残高は戻りません。この変更は操作履歴に残ります。続けますか？")) {
+        renderMemberCardSettings(); return;
+      }
+    }
     const rateVal = Number(byId("set-point-rate")?.value);
     storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? Math.min(100, rateVal) : 1;
     storeData.pointCardEnabled = Boolean(byId("set-point-card-enabled")?.checked);
     storeData.balanceCardEnabled = Boolean(byId("set-balance-card-enabled")?.checked);
     storeData.pointExpiryDays = Math.max(0, Math.floor(Number(byId("feature-point-expiry-days")?.value || 0)));
+    const expiryChanged = wantExpiry !== Boolean(storeData.balanceExpiryEnabled);
+    storeData.balanceExpiryEnabled = wantExpiry;
+    if (wantExpiry && expiryChanged) storeData.balanceExpiryEnabledAt = new Date().toISOString();
     await saveStoreData();
+    if (expiryChanged) {
+      writeAuditLog("member_balance_expiry_settings", wantExpiry
+        ? "残高6か月失効をONにした（既存残高はON日から6か月後に失効）"
+        : "残高6か月失効をOFFにした");
+    }
     renderMemberCardSettings();
     renderMemberCheckoutStatus();
     renderManagedMember();
@@ -12649,7 +12744,8 @@ ${counts}
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("会員が見つかりません");
       const data = snap.data();
-      const balance = Math.max(0, Math.round(Number(data.balance || 0)));
+      const expiredState = expireBalanceLots(data);
+      const balance = expiredState.balance;
       const points = Math.round(Number(data.points || 0));
       if (balanceUsed > balance) throw new Error("カード残高が不足しています");
       if (pointsUsed > Math.max(0, points)) throw new Error("ポイント残高が不足しています");
@@ -12670,6 +12766,7 @@ ${counts}
       }
       const patch = {
         balance: balance - balanceUsed,
+        balanceLots: consumeBalanceLots(expiredState.lots, balanceUsed),
         points: points - pointsUsed + earnedPoints,
         stamps,
         memberCoupons,
@@ -12680,6 +12777,14 @@ ${counts}
         patch.pointExpiresAt = new Date(Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
       }
       tx.update(ref, patch);
+      if (expiredState.expired > 0) {
+        tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
+          type: "残高失効", location: storeData.name,
+          detail: "チャージから6か月経過のため失効",
+          balanceDelta: -expiredState.expired, pointsDelta: 0,
+          createdAt: new Date().toISOString()
+        });
+      }
       tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), logEntry);
       return { ...member, ...data, ...patch, id: member.id };
     });
@@ -12706,8 +12811,10 @@ ${counts}
         const idx = memberCoupons.findIndex(c => String(c.code || "").toUpperCase() === String(couponCode).toUpperCase() && c.used);
         if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, restoredAt: new Date().toISOString() };
       }
+      const expiredState = expireBalanceLots(data);
       const patch = {
-        balance: Math.max(0, Math.round(Number(data.balance || 0))) + Math.max(0, Math.round(Number(balanceReturn || 0))),
+        balance: expiredState.balance + Math.max(0, Math.round(Number(balanceReturn || 0))),
+        balanceLots: addBalanceLot(expiredState.lots, Math.max(0, Math.round(Number(balanceReturn || 0)))),
         // Earned points are clawed back even if they were already spent;
         // a negative balance is the accurate ledger state.
         points: Math.round(Number(data.points || 0)) + pointsDelta,
@@ -13198,6 +13305,7 @@ ${counts}
         daily_report_print: "日報印刷", feature_settings: "機能設定",
         item_return: "返品", item_refund: "返品",
         member_card_settings: "会員カード設定",
+        member_balance_expiry_settings: "残高失効設定",
         member_qr_disable: "会員QR無効化", member_qr_reissue: "会員QR再発行",
         order_board_settings: "注文ボード設定", order_cancel: "注文キャンセル",
         order_handover: "注文受け渡し", order_prepare: "注文準備開始",
