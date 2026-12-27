@@ -1706,6 +1706,7 @@ tr.prod-drag-over {
           <button type="button" data-member-action="reissue-qr">QRを再発行</button>
           <button type="button" class="danger" data-member-action="delete">会員削除</button>
         </div>
+        <div id="member-refund-legal-note" style="margin:-8px 0 16px;"></div>
         <div class="member-card-box">
           <div id="member-detail-qr"></div>
           <div>
@@ -5751,7 +5752,18 @@ tr.prod-drag-over {
     byId("member-detail-points")?.parentElement?.classList.toggle("hidden", !storeData.pointCardEnabled);
     byId("member-detail-qr-status")?.parentElement?.classList.toggle("hidden", !memberQrAvailable());
     document.querySelector('[data-member-action="charge"]')?.classList.toggle("hidden", !storeData.balanceCardEnabled);
-    document.querySelector('[data-member-action="refund"]')?.classList.toggle("hidden", !storeData.balanceCardEnabled);
+    const refundBtn = document.querySelector('[data-member-action="refund"]');
+    refundBtn?.classList.toggle("hidden", !storeData.balanceCardEnabled);
+    const refundRestricted = isBalanceRefundRestricted();
+    if (refundBtn) refundBtn.disabled = refundRestricted;
+    const refundNote = byId("member-refund-legal-note");
+    if (refundNote) {
+      refundNote.innerHTML = refundRestricted && storeData.balanceCardEnabled
+        ? `<div style="border:2px solid var(--red); color:var(--red); padding:10px; font-weight:bold;">
+            残高の払い戻しは現在使えません。未使用残高の合計が1,000万円を超えていて、6か月失効もOFFのため、資金決済法の届出・供託の対象になる状態です。
+            この状態では残高を現金に戻す払戻しは原則禁止されています。6か月失効をONにするか、届出・供託の対応をしてから使ってください。</div>`
+        : "";
+    }
     document.querySelector('[data-member-action="disable-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
     document.querySelector('[data-member-action="reissue-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
     document.querySelector(".member-card-box")?.classList.toggle("hidden", !memberQrAvailable());
@@ -5871,6 +5883,9 @@ tr.prod-drag-over {
 
   function openMemberMoneyModal(mode, afterDelete = false) {
     if (!managedMember) return;
+    if (mode === "refund" && isBalanceRefundRestricted()) {
+      return alert("未使用残高が1,000万円を超えていて6か月失効もOFFのため、資金決済法の対象になる状態です。残高を現金に戻す払戻しは原則禁止されているため、現在は使えません。");
+    }
     if (mode === "charge" && managedMember.suspended) {
       return alert("一時停止中の会員はチャージできません。");
     }
@@ -10092,11 +10107,17 @@ ${counts}
     if (!storeData.balanceExpiryEnabled || amount <= 0) return lots;
     return [...lots, { amount: Math.round(amount), expiresAt: balanceExpiryDate() }];
   }
+  function unusedBalanceTotal() {
+    return (memberDirectory || []).reduce((sum, m) =>
+      sum + Math.max(0, Math.round(Number(m.balance || 0)) - Math.round(Number(m.reservedBalance || 0))), 0);
+  }
+  function isBalanceRefundRestricted() {
+    return !storeData.balanceExpiryEnabled && unusedBalanceTotal() > 10000000;
+  }
   function renderBalanceLegalWarning() {
     const el = byId("balance-legal-warning");
     if (!el) return;
-    const total = (memberDirectory || []).reduce((sum, m) =>
-      sum + Math.max(0, Math.round(Number(m.balance || 0)) - Math.round(Number(m.reservedBalance || 0))), 0);
+    const total = unusedBalanceTotal();
     if (total > 10000000) {
       el.innerHTML = `<div style="border:2px solid var(--red); color:var(--red); padding:10px; font-weight:bold;">
         警告: 未使用残高の合計が ¥${total.toLocaleString()} で、1,000万円を超えています。<br>
