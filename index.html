@@ -5755,7 +5755,13 @@ tr.prod-drag-over {
     const refundBtn = document.querySelector('[data-member-action="refund"]');
     refundBtn?.classList.toggle("hidden", !storeData.balanceCardEnabled);
     const refundRestricted = isBalanceRefundRestricted();
-    if (refundBtn) refundBtn.disabled = false;
+    if (refundBtn) {
+      refundBtn.disabled = false;
+      refundBtn.style.opacity = refundRestricted ? "0.45" : "";
+      refundBtn.style.filter = refundRestricted ? "grayscale(1)" : "";
+      if (refundRestricted) refundBtn.setAttribute("aria-disabled", "true");
+      else refundBtn.removeAttribute("aria-disabled");
+    }
     const refundNote = byId("member-refund-legal-note");
     if (refundNote) {
       refundNote.innerHTML = refundRestricted && storeData.balanceCardEnabled
