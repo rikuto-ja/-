@@ -5755,13 +5755,13 @@ tr.prod-drag-over {
     const refundBtn = document.querySelector('[data-member-action="refund"]');
     refundBtn?.classList.toggle("hidden", !storeData.balanceCardEnabled);
     const refundRestricted = isBalanceRefundRestricted();
-    if (refundBtn) refundBtn.disabled = refundRestricted;
+    if (refundBtn) refundBtn.disabled = false;
     const refundNote = byId("member-refund-legal-note");
     if (refundNote) {
       refundNote.innerHTML = refundRestricted && storeData.balanceCardEnabled
         ? `<div style="border:2px solid var(--red); color:var(--red); padding:10px; font-weight:bold;">
-            残高の払い戻しは現在使えません。未使用残高の合計が1,000万円を超えていて、6か月失効もOFFのため、資金決済法の届出・供託の対象になる状態です。
-            この状態では残高を現金に戻す払戻しは原則禁止されています。6か月失効をONにするか、届出・供託の対応をしてから使ってください。</div>`
+            未使用残高の合計が1,000万円を超えていて、6か月失効もOFFのため、資金決済法の届出・供託の対象になる状態です。
+            この状態では残高を現金に戻す払戻しは原則禁止されています。発行をやめる時・少額な時・やむを得ない事情がある時などの例外の場合だけ払い戻してください。</div>`
         : "";
     }
     document.querySelector('[data-member-action="disable-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
@@ -5884,7 +5884,15 @@ tr.prod-drag-over {
   function openMemberMoneyModal(mode, afterDelete = false) {
     if (!managedMember) return;
     if (mode === "refund" && isBalanceRefundRestricted()) {
-      return alert("未使用残高が1,000万円を超えていて6か月失効もOFFのため、資金決済法の対象になる状態です。残高を現金に戻す払戻しは原則禁止されているため、現在は使えません。");
+      const ok = confirm(
+        "資金決済法の確認\n\n" +
+        "未使用残高の合計が1,000万円を超えていて、6か月失効もOFFのため、資金決済法の届出・供託の対象になる状態です。\n" +
+        "この状態では、残高を現金に戻す払戻しは原則禁止されています。\n" +
+        "払戻しができるのは、発行をやめる時、払戻し額が少額な時、利用者にやむを得ない事情がある時などの例外の場合だけです。\n\n" +
+        "例外に当てはまる場合のみ払い戻してください。この払い戻しは操作履歴に記録されます。\n" +
+        "それでも払い戻しますか？"
+      );
+      if (!ok) return;
     }
     if (mode === "charge" && managedMember.suspended) {
       return alert("一時停止中の会員はチャージできません。");
@@ -5948,6 +5956,10 @@ tr.prod-drag-over {
     const result = await applyMemberMoney(managedMember, memberMoneyMode, amount, {
       detail: shouldDelete ? "退会・削除時精算" : "会員管理画面"
     });
+    if (isRefund && isBalanceRefundRestricted()) {
+      writeAuditLog("member_balance_refund_restricted",
+        `資金決済法の対象状態で残高払い戻し: ${result.member.memberCode} ${result.member.name} ${yen(amount)}`);
+    }
     const cashAmount = isRefund ? 0 : amount;
     const receiptHtml = memberReceiptHtml(
       isRefund ? "会員残高 払い戻しレシート" : "会員残高 チャージレシート",
@@ -13356,6 +13368,7 @@ ${counts}
         item_return: "返品", item_refund: "返品",
         member_card_settings: "会員カード設定",
         member_balance_expiry_settings: "残高失効設定",
+        member_balance_refund_restricted: "残高払い戻し（法対象状態）",
         member_qr_disable: "会員QR無効化", member_qr_reissue: "会員QR再発行",
         order_board_settings: "注文ボード設定", order_cancel: "注文キャンセル",
         order_handover: "注文受け渡し", order_prepare: "注文準備開始",
