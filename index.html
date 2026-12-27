@@ -4844,6 +4844,8 @@ tr.prod-drag-over {
       completeModal.style.display = "flex";
     }
 
+    let settlementMember = activeMember;
+    const settlementCouponCode = appliedCoupon?.code || "";
     clearCart();
     lastCompletedPublishState = {
       status: "completed",
@@ -4925,7 +4927,7 @@ tr.prod-drag-over {
     lastChargeReceipt = null;
 
     if (!isTestMode && !reservedSettlementDone && !reservedSettlementQueued
-      && activeMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDeltaNew > 0 || appliedCoupon)) {
+      && settlementMember && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0 || stampDeltaNew > 0 || settlementCouponCode)) {
       const memberLogEntry = {
         location: storeData.name,
         detail: `会計 (${transactionId})`,
@@ -4939,32 +4941,32 @@ tr.prod-drag-over {
         if (!navigator.onLine) {
           enqueuePosOfflineTask({
             kind: "memberUpdate",
-            memberId: activeMember.id,
+            memberId: settlementMember.id,
             nextBalance,
             nextPoints,
             logEntry: memberLogEntry
           });
-          activeMember.balance = nextBalance;
-          activeMember.points = nextPoints;
+          settlementMember.balance = nextBalance;
+          settlementMember.points = nextPoints;
         } else {
-          activeMember = await applyCheckoutMemberUpdate({
-            member: activeMember,
+          settlementMember = await applyCheckoutMemberUpdate({
+            member: settlementMember,
             balanceUsed: newBalanceUsed,
             pointsUsed: newPointsUsed,
             earnedPoints: earnedPointsNow,
             stampDelta: stampDeltaNew,
-            couponCode: appliedCoupon?.code || "",
+            couponCode: settlementCouponCode,
             logEntry: memberLogEntry
           });
-          upsertMember(activeMember);
+          upsertMember(settlementMember);
         }
       } catch (err) {
         console.error("[completeCheckout] member update error (queued):", err);
-        activeMember.balance = nextBalance;
-        activeMember.points = nextPoints;
+        settlementMember.balance = nextBalance;
+        settlementMember.points = nextPoints;
         enqueuePosOfflineTask({
           kind: "memberUpdate",
-          memberId: activeMember.id,
+          memberId: settlementMember.id,
           nextBalance,
           nextPoints,
           logEntry: memberLogEntry
