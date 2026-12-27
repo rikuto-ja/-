@@ -1911,7 +1911,7 @@ tr.prod-drag-over {
   <div class="modal-content" style="max-width: 420px;">
     <div class="modal-header">
       <h2>領収書 発行内容入力</h2>
-      <button type="button" onclick="closeModal('receipt-input-modal')">戻る</button>
+      <button type="button" onclick="closeReceiptInputModal()">戻る</button>
     </div>
     <div style="margin-bottom: 12px;">
       <label style="font-weight: bold; display: block; margin-bottom: 4px;">宛名</label>
@@ -2188,7 +2188,7 @@ tr.prod-drag-over {
     customerDisplayPublishTimer = setTimeout(() => {
       const customerState = {
         ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null }
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null }
       };
       setDoc(getDeviceOpsDocRef(storeId), {
         customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
@@ -2218,6 +2218,7 @@ tr.prod-drag-over {
           : !document.getElementById("checkout-complete-modal")?.classList.contains("hidden")
             ? "complete" : "cart",
         globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value, applications: globalDiscount.applications || [] } : null,
+        coupon: appliedCoupon ? { code: appliedCoupon.code || "", amount: totals.couponDiscountAmount || 0 } : null,
         staffOperating: Boolean(staffOperating),
         selectedPayment: selectedPayment || "",
         member: activeMember ? {
@@ -3348,12 +3349,20 @@ tr.prod-drag-over {
       }
     }
 
-    const totalDiscount = itemDiscountTotal + autoDiscountTotal + globalDiscountAmount;
+    const afterGlobal = Math.max(0, afterItemAndAuto - globalDiscountAmount);
+    let couponDiscountAmount = 0;
+    if (appliedCoupon) {
+      couponDiscountAmount = appliedCoupon.type === "percent"
+        ? Math.floor((afterGlobal * Math.round(Number(appliedCoupon.value || 0))) / 100)
+        : Math.min(afterGlobal, Math.round(Number(appliedCoupon.discountAmount ?? appliedCoupon.value ?? 0)));
+      couponDiscountAmount = Math.max(0, Math.min(afterGlobal, couponDiscountAmount));
+    }
+    const totalDiscount = itemDiscountTotal + autoDiscountTotal + globalDiscountAmount + couponDiscountAmount;
     const grandTotal = Math.max(0, subtotal - totalDiscount);
 
     // 税率ごとの内消費税計算（整数按分）
     const taxByRateMap = new Map();
-    const extraDiscToDistribute = autoDiscountTotal + globalDiscountAmount;
+    const extraDiscToDistribute = autoDiscountTotal + globalDiscountAmount + couponDiscountAmount;
     const baseSumForDist = lineDetails.reduce((acc, d) => acc + d.netAfterItemDisc, 0);
 
     let distributedExtra = 0;
@@ -3390,6 +3399,7 @@ tr.prod-drag-over {
       itemDiscountTotal,
       autoDiscountTotal,
       globalDiscountAmount,
+      couponDiscountAmount,
       totalDiscount,
       grandTotal,
       prepaidAmount,
@@ -3482,7 +3492,9 @@ tr.prod-drag-over {
           ? "color: var(--red); text-decoration: line-through; cursor: pointer;"
           : "color: var(--red); cursor: pointer;";
         return `<div style="${style}" onclick="openAutoDiscountToggleModal('${safeId}', '${safeText}')">${safeText}</div>`;
-      }).join("");
+      }).join("") + (appliedCoupon
+        ? `<div style="color: var(--red);">クーポン: ${escapeHtml(appliedCoupon.code || "")} -¥${Number(totals.couponDiscountAmount || 0).toLocaleString()}</div>`
+        : "");
     }
     document.getElementById("subtotal-amount").textContent = `¥${totals.subtotal.toLocaleString()}`;
     document.getElementById("discount-amount").textContent = `-¥${totals.totalDiscount.toLocaleString()}`;
@@ -4681,7 +4693,7 @@ tr.prod-drag-over {
       orderIds: [...loadedOrderDocIds],
       orderCodes: Object.values(loadedOrdersMeta).map(o => o.orderCode).filter(Boolean),
       couponCode: appliedCoupon?.code || prepaid.couponCode || "",
-      couponDiscount: appliedCoupon?.discountAmount || prepaid.couponDiscount || 0,
+      couponDiscount: totals.couponDiscountAmount || prepaid.couponDiscount || 0,
       autoDiscountAmount: totals.autoDiscountTotal || 0,
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       globalDiscountAmount: totals.globalDiscountAmount || 0,
@@ -4843,6 +4855,7 @@ tr.prod-drag-over {
         staffCallAt: "",
         screen: "complete",
         globalDiscount: saleRecord.globalDiscount || null,
+        coupon: saleRecord.couponCode ? { code: saleRecord.couponCode, amount: saleRecord.couponDiscount || 0 } : null,
         staffOperating: Boolean(staffOperating),
         selectedPayment: "",
         member: saleRecord.memberCode ? {
@@ -5198,9 +5211,17 @@ tr.prod-drag-over {
 
   window.openReceiptInputFromComplete = () => {
     if (!lastCompletedSale) return;
+    pendingMonitorInvoiceSale = null;
     document.getElementById("modal-receipt-addressee").value = lastCompletedSale.addressee || "上様";
     document.getElementById("modal-receipt-proviso").value = lastCompletedSale.proviso || "お品代として";
     document.getElementById("receipt-input-modal").classList.remove("hidden");
+  };
+
+  window.closeReceiptInputModal = () => {
+    pendingMonitorInvoiceSale = null;
+    const modal = document.getElementById("receipt-input-modal");
+    modal.style.zIndex = "";
+    closeModal("receipt-input-modal");
   };
 
   window.confirmAndPrintInvoice = () => {
@@ -6768,7 +6789,7 @@ tr.prod-drag-over {
           <span>${escapeHtml(item.name)}${item.optionsText ? `<br><small>${escapeHtml(item.optionsText)}</small>` : ""}${discountText}</span>
           <span style="white-space:nowrap;">
             <button type="button" ${completed ? "disabled" : ""} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:-1})">-</button>
-            <span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; cursor:pointer; padding:2px 4px;" onclick="openRemoteQtyNumpad('${d.id}',${idx})">${Number(item.qty || 0)}</span>
+            <span style="min-width:28px; display:inline-block; text-align:center; font-weight:bold; ${completed ? "color:#999;" : "cursor:pointer;"} padding:2px 4px;" ${completed ? "" : `onclick="openRemoteQtyNumpad('${d.id}',${idx})"`}>${Number(item.qty || 0)}</span>
             <button type="button" ${completed ? "disabled" : ""} onclick="sendRemoteCommand('${d.id}','changeQty',{index:${idx},delta:1})">+</button>
             ¥${Number(item.price || 0).toLocaleString()}
             <button type="button" ${completed ? "disabled" : ""} style="font-size:12px;" onclick="openRemoteDiscountModal('${d.id}',${idx})">割引</button>
@@ -6952,6 +6973,7 @@ tr.prod-drag-over {
           <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
+        ${st.selfCheckout?.coupon ? `<div style="color:var(--red);">クーポン: ${escapeHtml(st.selfCheckout.coupon.code)} -¥${Number(st.selfCheckout.coupon.amount || 0).toLocaleString()}</div>` : ""}
         <div style="display:flex; justify-content:space-between; font-size:18px; margin-top:8px;"><span>小計</span><span>¥${Number(st.subtotal ?? st.grandTotal ?? 0).toLocaleString()}</span></div>
         <div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>割引</span><span>-¥${Number(st.totalDiscount || 0).toLocaleString()}</span></div>
         ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
@@ -7019,8 +7041,8 @@ tr.prod-drag-over {
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; align-items:center;">
           ${isCalling ? `<button type="button" class="primary" onclick="sendRemoteCommand('${d.id}','ackStaffCall')">呼び出し対応済み</button>` : ""}
-          <button type="button" class="danger" onclick="if(confirm('カートと会員情報をリセットしますか？'))sendRemoteCommand('${d.id}','clearCart')">リセット</button>
-          <button type="button" onclick="exitRemoteSelfCheckout('${d.id}')">セルフレジ解除</button>
+          <button type="button" class="danger" ${isSelfMonitorCompleted(d) ? "disabled" : ""} onclick="if(confirm('カートと会員情報をリセットしますか？'))sendRemoteCommand('${d.id}','clearCart')">リセット</button>
+          <button type="button" ${isSelfMonitorCompleted(d) ? "disabled" : ""} onclick="exitRemoteSelfCheckout('${d.id}')">セルフレジ解除</button>
         </div>`;
       modalEl.classList.remove("hidden");
       modalContent.scrollTop = modalScroll;
@@ -7482,8 +7504,7 @@ tr.prod-drag-over {
       }
     });
     if (orderData.couponDiscount > 0) {
-      globalDiscount = { type: "yen", value: Math.round(Number(orderData.couponDiscount || 0)), source: "coupon" };
-      appliedCoupon = { code: orderData.couponCode || "", discountAmount: Math.round(Number(orderData.couponDiscount || 0)) };
+      appliedCoupon = { code: orderData.couponCode || "", type: "yen", discountAmount: Math.round(Number(orderData.couponDiscount || 0)) };
     }
     if (orderData.memberId) {
       try {
@@ -7520,7 +7541,7 @@ tr.prod-drag-over {
       paymentMethodChoice: "local",
       subtotal: totals.subtotal,
       couponCode: appliedCoupon?.code || "",
-      couponDiscount: appliedCoupon?.discountAmount || 0,
+      couponDiscount: calculateTotals().couponDiscountAmount || 0,
       totalAmount: totals.grandTotal,
       paidAmount: 0,
       amountDue: totals.grandTotal,
@@ -7559,7 +7580,7 @@ tr.prod-drag-over {
         items: itemsCopy,
         subtotal: totals.subtotal,
         couponCode: appliedCoupon?.code || "",
-        couponDiscount: appliedCoupon?.discountAmount || 0,
+        couponDiscount: calculateTotals().couponDiscountAmount || 0,
         totalAmount: totals.grandTotal,
         amountDue: totals.grandTotal,
         updatedAt: new Date().toISOString()
@@ -12973,12 +12994,9 @@ ${counts}
       const subtotal = calculateTotals().subtotal;
       const coupon = findCoupon(storeData, activeMember, code, subtotal);
       appliedCoupon = coupon;
-      globalDiscount = coupon.type === "percent"
-        ? { type: "percent", value: Number(coupon.value || 0), source: "coupon" }
-        : { type: "yen", value: coupon.discountAmount, source: "coupon" };
       renderCart();
       updateCheckoutDisplay();
-      alert(`クーポンを適用しました（-${yen(coupon.discountAmount)}）`);
+      alert(`クーポンを適用しました（-${yen(calculateTotals().couponDiscountAmount || 0)}）`);
     } catch (e) {
       alert(e.message);
     }
