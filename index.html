@@ -9858,6 +9858,35 @@ ${counts}
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(demographicData), "性別_年齢層別売上");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(taxRateSheetData), "税率別集計");
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), "集計サマリー");
+    const prepaidUnusedTotal = demographicMembers.reduce((sum, m) =>
+      sum + Math.max(0, Math.round(Number(m.balance || 0)) - Math.round(Number(m.reservedBalance || 0))), 0);
+    const prepaidReservedTotal = demographicMembers.reduce((sum, m) =>
+      sum + Math.max(0, Math.round(Number(m.reservedBalance || 0))), 0);
+    const prepaidMembersWithBalance = demographicMembers.filter(m => Number(m.balance || 0) > 0).length;
+    const prepaidFilingData = [
+      { "項目": "店舗名", "値": storeData.name || "", "備考": "発行者（レジの使用者）の名称" },
+      { "項目": "店舗住所", "値": storeData.address || "", "備考": "主たる営業所の所在地。管轄の財務局の確認に使う" },
+      { "項目": "店舗電話番号", "値": storeData.phone || "", "備考": "" },
+      { "項目": "出力日時", "値": new Date().toLocaleString("ja-JP"), "備考": "基準日（3月31日・9月30日）時点の残高で判定する" },
+      { "項目": "会員数", "値": demographicMembers.length, "備考": "" },
+      { "項目": "残高のある会員数", "値": prepaidMembersWithBalance, "備考": "" },
+      { "項目": "未使用残高合計（円）", "値": prepaidUnusedTotal, "備考": "残高合計から予約中残高を引いた額" },
+      { "項目": "予約中残高合計（円）", "値": prepaidReservedTotal, "備考": "モバイル注文で確保中の残高" },
+      { "項目": "残高合計（円）", "値": prepaidUnusedTotal + prepaidReservedTotal, "備考": "" },
+      { "項目": "6か月失効設定", "値": storeData.balanceExpiryEnabled ? "ON" : "OFF", "備考": "ONなら資金決済法の前払式支払手段の規制対象外" },
+      { "項目": "届出の要否の目安", "値": storeData.balanceExpiryEnabled
+          ? "6か月失効ONのため対象外"
+          : prepaidUnusedTotal > 10000000
+            ? "未使用残高が1,000万円超。基準日の翌日から2か月以内に財務局へ届出が必要"
+            : "未使用残高が1,000万円以下。現時点では届出不要",
+        "備考": "自家型前払式支払手段。届出するのは開発者ではなくレジの使用者（発行者）" },
+      { "項目": "発行保証金の目安（円）", "値": prepaidUnusedTotal > 10000000 && !storeData.balanceExpiryEnabled
+          ? Math.ceil(prepaidUnusedTotal / 2) : 0,
+        "備考": "基準日未使用残高の2分の1以上を供託する" },
+      { "項目": "払戻しの扱い", "値": "原則禁止", "備考": "発行廃止・少額・やむを得ない事情などの例外を除く" },
+      { "項目": "注意", "値": "このシートは届出の準備用です", "備考": "実際の届出書類と手続きは管轄の財務局・専門家に確認してください" }
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(prepaidFilingData), "前払い残高_届出用");
     XLSX.writeFile(wb, `sales_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
