@@ -823,7 +823,6 @@ tr.prod-drag-over {
       <span class="header-title" id="header-store-name">店舗POSレジ</span>
       <span class="header-sub-badge test-badge hidden" id="test-mode-badge">テストモード</span>
       <span class="header-sub-badge hidden" id="current-cashier-badge">担当: 未設定</span>
-      <span class="header-sub-badge hidden" id="offline-queue-badge" style="color:var(--red); border-color:var(--red); font-weight:bold;"></span>
     </div>
     <div class="header-controls" id="staff-header-controls">
       <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
@@ -2570,11 +2569,6 @@ tr.prod-drag-over {
     if (btn) {
       btn.textContent = `未送信同期 (${count})`;
       btn.classList.toggle("hidden", count === 0);
-    }
-    const badge = document.getElementById("offline-queue-badge");
-    if (badge) {
-      badge.textContent = count > 0 ? `未送信のデータがあります（${count}件）` : "";
-      badge.classList.toggle("hidden", count === 0);
     }
   }
   function isAuthError(err) {
