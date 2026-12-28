@@ -811,6 +811,11 @@ tr.prod-drag-over {
   </div>
 </div>
 
+<div id="auth-expired-banner" class="hidden" style="position:fixed; top:0; left:0; right:0; z-index:4000; background:var(--red); color:#fff; font-weight:bold; text-align:center; padding:10px;">
+  ログインが切れている可能性があります。再度ログインしてください。
+  <button type="button" onclick="location.reload()" style="margin-left:8px;">ログイン画面へ</button>
+</div>
+
 <!-- ==================== 2. メインレジ画面 ==================== -->
 <div id="pos-app" class="hidden" style="display: flex; flex-direction: column; height: 100vh;">
   <header>
@@ -818,6 +823,7 @@ tr.prod-drag-over {
       <span class="header-title" id="header-store-name">店舗POSレジ</span>
       <span class="header-sub-badge test-badge hidden" id="test-mode-badge">テストモード</span>
       <span class="header-sub-badge hidden" id="current-cashier-badge">担当: 未設定</span>
+      <span class="header-sub-badge hidden" id="offline-queue-badge" style="color:var(--red); border-color:var(--red); font-weight:bold;"></span>
     </div>
     <div class="header-controls" id="staff-header-controls">
       <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
@@ -841,6 +847,7 @@ tr.prod-drag-over {
           <button type="button" onclick="restartPosLeftCamera()">カメラ再起動</button>
         </div>
         <div id="pos-left-camera-box" style="width:100%; min-height:280px; border:2px solid var(--border); border-radius:6px; background:var(--gray);"></div>
+        <p id="pos-left-camera-status" style="margin-top:8px; color:var(--red); font-weight:bold;"></p>
       </div>
       <div class="category-tabs" id="category-tabs"></div>
       <div class="product-grid" id="product-grid"></div>
@@ -2191,12 +2198,15 @@ tr.prod-drag-over {
     customerDisplayPublishTimer = setTimeout(() => {
       const customerState = {
         ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null }
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "" }
       };
       setDoc(getDeviceOpsDocRef(storeId), {
         customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
         selfCheckoutState: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
-      }, { merge: true }).catch((err) => console.error("[customerDisplay] error", err));
+      }, { merge: true }).catch((err) => {
+        console.error("[customerDisplay] error", err);
+        showAuthExpiredNotice(err);
+      });
     }, 120);
   }
   let lastCompletedPublishState = null;
@@ -2238,6 +2248,11 @@ tr.prod-drag-over {
           ...(activeMember && storeData.pointCardEnabled ? ["ポイント利用"] : []),
           ...(storeData.paymentMethods || [])],
         exitedAt: selfCheckoutExitedAt || "",
+        offlineQueueCount: loadPosOfflineQueue().length,
+        lastRemoteCommandId: (() => {
+          try { return localStorage.getItem(`rapireji_last_remote_command:${storeId || "unknown"}:${deviceId}`) || ""; }
+          catch (_) { return ""; }
+        })(),
         mobileOrderCodes: Object.values(loadedOrdersMeta || {})
           .map(order => String(order.orderCode || "")).filter(Boolean),
         checkout: {
@@ -2552,9 +2567,26 @@ tr.prod-drag-over {
   function updatePosOfflineQueueUI() {
     const count = loadPosOfflineQueue().length;
     const btn = document.getElementById("offline-queue-sync-btn");
-    if (!btn) return;
-    btn.textContent = `未送信同期 (${count})`;
-    btn.classList.toggle("hidden", count === 0);
+    if (btn) {
+      btn.textContent = `未送信同期 (${count})`;
+      btn.classList.toggle("hidden", count === 0);
+    }
+    const badge = document.getElementById("offline-queue-badge");
+    if (badge) {
+      badge.textContent = count > 0 ? `未送信のデータがあります（${count}件）` : "";
+      badge.classList.toggle("hidden", count === 0);
+    }
+  }
+  function isAuthError(err) {
+    const code = String(err?.code || "");
+    const message = String(err?.message || err || "");
+    return code.includes("permission-denied") || code.includes("unauthenticated")
+      || message.includes("permission-denied") || message.includes("unauthenticated");
+  }
+  function showAuthExpiredNotice(err) {
+    if (!isAuthError(err)) return false;
+    document.getElementById("auth-expired-banner")?.classList.remove("hidden");
+    return true;
   }
 
   async function applyOfflineTaskToFirestore(task) {
@@ -2613,6 +2645,7 @@ tr.prod-drag-over {
           syncedCount += 1;
         } catch (err) {
           console.error("[offlineQueue] task sync failed:", task.id, err);
+          showAuthExpiredNotice(err);
           remaining.push(task);
         }
       }
@@ -2730,7 +2763,17 @@ tr.prod-drag-over {
           await loadStoreData();
         }
       } else {
+        const wasLoggedIn = Boolean(currentUser);
+        let manualLogout = false;
+        try {
+          manualLogout = sessionStorage.getItem("rapireji_manual_logout") === "1";
+          sessionStorage.removeItem("rapireji_manual_logout");
+        } catch (_) {}
         currentUser = null;
+        if (wasLoggedIn && !manualLogout) {
+          document.getElementById("login-error").textContent =
+            "ログインが切れました。再度ログインしてください。";
+        }
         if (sharedStoreSettingsUnsubscribe) {
           sharedStoreSettingsUnsubscribe();
           sharedStoreSettingsUnsubscribe = null;
@@ -2770,6 +2813,7 @@ tr.prod-drag-over {
     } else {
       document.getElementById("admin-modal")?.classList.add("hidden");
     }
+    try { sessionStorage.setItem("rapireji_manual_logout", "1"); } catch (_) {}
     await signOut(auth);
   };
 
@@ -4808,6 +4852,7 @@ tr.prod-drag-over {
       }
     } catch (err) {
       console.error("[completeCheckout] sales save error (queued):", err);
+      showAuthExpiredNotice(err);
       if (!isTestMode) {
         enqueuePosOfflineTask({
           kind: "sale",
@@ -4876,6 +4921,11 @@ tr.prod-drag-over {
         })),
         paymentMethods: [],
         exitedAt: selfCheckoutExitedAt || "",
+        offlineQueueCount: loadPosOfflineQueue().length,
+        lastRemoteCommandId: (() => {
+          try { return localStorage.getItem(`rapireji_last_remote_command:${storeId || "unknown"}:${deviceId}`) || ""; }
+          catch (_) { return ""; }
+        })(),
         mobileOrderCodes: saleRecord.orderCodes || [],
         completedSale: JSON.parse(JSON.stringify(saleRecord)),
         checkout: {
@@ -4966,6 +5016,7 @@ tr.prod-drag-over {
         }
       } catch (err) {
         console.error("[completeCheckout] member update error (queued):", err);
+        showAuthExpiredNotice(err);
         settlementMember.balance = nextBalance;
         settlementMember.points = nextPoints;
         enqueuePosOfflineTask({
@@ -6237,8 +6288,12 @@ tr.prod-drag-over {
       const createdMs = Date.parse(cmd.createdAt || "");
       if (Number.isFinite(createdMs) && Date.now() - createdMs > 5 * 60 * 1000) return;
       executeRemoteCommand(cmd);
+      publishCurrentCustomerDisplay();
     }, () => {});
-    setInterval(() => publishCurrentCustomerDisplay(), 15000);
+    setInterval(() => {
+      updatePosOfflineQueueUI();
+      publishCurrentCustomerDisplay();
+    }, 15000);
   }
   async function applyRemoteMember(memberCode) {
     const code = String(memberCode || "").trim().toUpperCase();
@@ -6489,13 +6544,25 @@ tr.prod-drag-over {
     osc.stop(ctx.currentTime + 0.35);
   }
 
+  const selfMonitorPendingCommandByDevice = {};
+  const selfMonitorCommandWarningByDevice = {};
   window.sendRemoteCommand = async (registerId, type, extra = {}) => {
-    await setDoc(doc(db, "stores", storeId, "devices", registerId), {
-      remoteCommand: {
-        id: `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-        type, ...extra, createdAt: new Date().toISOString()
-      }
-    }, { merge: true });
+    const commandId = `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    selfMonitorPendingCommandByDevice[registerId] = { id: commandId, at: Date.now() };
+    delete selfMonitorCommandWarningByDevice[registerId];
+    try {
+      await setDoc(doc(db, "stores", storeId, "devices", registerId), {
+        remoteCommand: {
+          id: commandId,
+          type, ...extra, createdAt: new Date().toISOString()
+        }
+      }, { merge: true });
+    } catch (err) {
+      console.error("[sendRemoteCommand] error", err);
+      showAuthExpiredNotice(err);
+      selfMonitorCommandWarningByDevice[registerId] = true;
+      if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+    }
   };
   const selfMonitorOperating = new Set();
   let selfMonitorOperatingId = "";
@@ -6742,6 +6809,7 @@ tr.prod-drag-over {
     if (!pending) return published;
     if (Date.now() - pending.at > 20000) {
       delete selfMonitorPendingCheckoutByDevice[d.id];
+      selfMonitorCommandWarningByDevice[d.id] = true;
       return published;
     }
     const sameSplitBill = JSON.stringify(published.splitBill || null)
@@ -6887,8 +6955,11 @@ tr.prod-drag-over {
     if (pending) {
       const matches = pending.entries.length === published.length
         && pending.entries.every((entry, i) => Boolean(entry.disabled) === Boolean(published[i]?.disabled));
-      if (matches || Date.now() - pending.at > 20000) {
+      if (matches) {
         delete selfMonitorPendingAutoByDevice[d.id];
+      } else if (Date.now() - pending.at > 20000) {
+        delete selfMonitorPendingAutoByDevice[d.id];
+        selfMonitorCommandWarningByDevice[d.id] = true;
       } else {
         entries = pending.entries;
       }
@@ -6909,6 +6980,11 @@ tr.prod-drag-over {
       && (!published || published.memberCode !== pending.memberCode
         || Number(published.balance || 0) !== Number(pending.balance || 0)
         || Number(published.points || 0) !== Number(pending.points || 0));
+    if (pending && Date.now() - pending.at >= 15000 && !pendingFresh
+        && (!published || published.memberCode !== pending.memberCode)) {
+      delete selfMonitorPendingMemberByDevice[d.id];
+      selfMonitorCommandWarningByDevice[d.id] = true;
+    }
     const member = published || (pendingFresh ? pending : null);
     const parts = member ? [`会員: ${member.name} (${member.memberCode})${pendingFresh && !published ? "（反映中）" : ""}`] : ["会員カード: 未読取"];
     if (member && storeData.balanceCardEnabled) parts.push(`残高: ¥${Number(member.balance || 0).toLocaleString()}`);
@@ -7052,6 +7128,36 @@ tr.prod-drag-over {
         ${selfMonitorMemberArea(d, operating && !completed)}
         ${selfMonitorCheckoutArea(d, operating)}`;
   }
+  function selfMonitorDeviceUpdatedMs(d) {
+    const raw = d.selfCheckoutState?.updatedAt || d.updatedAt || "";
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  function selfMonitorDeviceStale(d) {
+    const ms = selfMonitorDeviceUpdatedMs(d);
+    return !ms || Date.now() - ms > 45000;
+  }
+  function selfMonitorWarningHtml(d) {
+    const ack = d.selfCheckoutState?.selfCheckout?.lastRemoteCommandId || "";
+    const pendingCmd = selfMonitorPendingCommandByDevice[d.id];
+    if (pendingCmd && ack && ack === pendingCmd.id) {
+      delete selfMonitorPendingCommandByDevice[d.id];
+      delete selfMonitorCommandWarningByDevice[d.id];
+    }
+    const commandNotDelivered = Boolean(selfMonitorCommandWarningByDevice[d.id])
+      || Boolean(pendingCmd && Date.now() - pendingCmd.at > 20000);
+    const ms = selfMonitorDeviceUpdatedMs(d);
+    const timeText = ms ? new Date(ms).toLocaleTimeString("ja-JP") : "不明";
+    const stale = selfMonitorDeviceStale(d);
+    const queueCount = Math.round(Number(d.selfCheckoutState?.selfCheckout?.offlineQueueCount || 0));
+    const lines = [
+      `<div style="font-size:12px; color:${stale ? "var(--red)" : "var(--dark-gray)"}; margin:4px 0;">最終更新: ${escapeHtml(timeText)}</div>`
+    ];
+    if (stale) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">通信が途絶えています</div>`);
+    if (queueCount > 0) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">未送信のデータがあります（${queueCount}件）</div>`);
+    if (commandNotDelivered) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">操作が端末に届いていない可能性があります</div>`);
+    return lines.join("");
+  }
   function renderSelfMonitorCards() {
     const devices = selfMonitorDevices;
     const activeDevices = devices.filter(d => selfMonitorExitedInfo(d).active);
@@ -7089,6 +7195,7 @@ tr.prod-drag-over {
         </div>
         ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">呼び出し中</div>` : ""}
         ${exited.returnable ? `<div style="font-weight:bold; text-align:center; margin:8px 0;">セルフレジ解除中（あと約${returnableMinutes}分戻せます）</div>` : ""}
+        ${exited.active ? selfMonitorWarningHtml(d) : ""}
         <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff; opacity:0.9;">
           ${selfMonitorMirrorBox(d, false)}
         </div>
@@ -7107,6 +7214,7 @@ tr.prod-drag-over {
         ${isCalling ? `<div style="color:var(--red); font-size:24px; font-weight:bold; text-align:center; margin:8px 0;">呼び出し中</div>` : ""}
         ${otherCalling.length ? `<div style="color:var(--red); font-weight:bold; text-align:center; margin:8px 0;">${escapeHtml(otherCalling.map(selfMonitorLabel).join("、"))}から呼び出し中</div>` : ""}
         <div style="text-align:center; font-weight:bold; margin:6px 0;">スタッフ操作中（お客様側はロック中）</div>
+        ${selfMonitorWarningHtml(d)}
         <div style="border:2px solid #000; border-radius:8px; padding:12px; background:#fff;">
           ${selfMonitorMirrorBox(d, true)}
         </div>
@@ -7149,10 +7257,13 @@ tr.prod-drag-over {
           const info = selfMonitorExitedInfo(d);
           return info.active || info.returnable;
         });
-        if (selfMonitorDevices.length !== before || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)) {
+        if (selfMonitorDevices.length !== before
+            || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)
+            || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).active && selfMonitorDeviceStale(d))
+            || Object.values(selfMonitorPendingCommandByDevice).some(p => Date.now() - p.at > 20000)) {
           renderSelfMonitorCards();
         }
-      }, 30000);
+      }, 10000);
     }
   }
 
@@ -10531,6 +10642,8 @@ ${counts}
     }
     const scannerStatus = document.getElementById("barcode-scanner-status");
     if (scannerStatus) {
+      scannerStatus.style.color = "";
+      scannerStatus.style.fontWeight = "";
       scannerStatus.textContent = target === "customer-member"
         ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
         : target === "remote-member"
@@ -10561,14 +10674,20 @@ ${counts}
         console.log("カメラ起動スキップ:", err);
         const scannerStatus = document.getElementById("barcode-scanner-status");
         if (scannerStatus) {
+          scannerStatus.style.color = "var(--red)";
+          scannerStatus.style.fontWeight = "bold";
           scannerStatus.textContent = target === "customer-member"
-            ? "カメラを起動できませんでした。ブラウザでカメラを許可するか、現地払いを選んでください。"
-            : "カメラを起動できませんでした。";
+            ? "カメラを起動できません。カメラの許可を確認するか、現地払いを選んでください。"
+            : "カメラを起動できません。カメラの許可を確認してください。";
         }
       }
     } else {
       const scannerStatus = document.getElementById("barcode-scanner-status");
-      if (scannerStatus) scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
+      if (scannerStatus) {
+        scannerStatus.style.color = "var(--red)";
+        scannerStatus.style.fontWeight = "bold";
+        scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
+      }
     }
   };
 
@@ -10797,7 +10916,12 @@ ${counts}
   }
 
   async function startPosLeftCamera() {
-    if (!window.Html5Qrcode) return;
+    const statusEl = document.getElementById("pos-left-camera-status");
+    if (!window.Html5Qrcode) {
+      if (statusEl) statusEl.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
+      return;
+    }
+    if (statusEl) statusEl.textContent = "";
     const box = document.getElementById("pos-left-camera-box");
     if (!box) return;
     try {
@@ -10820,6 +10944,7 @@ ${counts}
       );
     } catch (e) {
       console.log("POS左カメラ起動スキップ:", e);
+      if (statusEl) statusEl.textContent = "カメラを起動できません。カメラの許可を確認してください。";
     }
   }
 
