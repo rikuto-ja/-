@@ -4523,7 +4523,8 @@ tr.prod-drag-over {
     updateCheckoutDisplay();
   };
 
-  window.completeCheckout = async () => {
+  let checkoutInProgress = false;
+  async function completeCheckoutOnce() {
     if (splitBillSession) {
       window.confirmSplitBillShare();
       return;
@@ -4979,6 +4980,23 @@ tr.prod-drag-over {
     appliedCoupon = null;
     loadedOrdersMeta = {};
     renderLoadedOrderNotice();
+  }
+
+  window.completeCheckout = async () => {
+    if (splitBillSession) {
+      window.confirmSplitBillShare();
+      return;
+    }
+    if (checkoutInProgress || cart.length === 0) return;
+    checkoutInProgress = true;
+    const confirmBtn = document.getElementById("checkout-confirm-btn");
+    if (confirmBtn) confirmBtn.disabled = true;
+    try {
+      await completeCheckoutOnce();
+    } finally {
+      checkoutInProgress = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+    }
   };
 
   function revenueStampHtml(cashAmount) {
