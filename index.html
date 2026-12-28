@@ -2013,7 +2013,17 @@ tr.prod-drag-over {
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  const APP_VERSION = "v75";
+  // v75c: リモートコマンドの実行結果ack（成功・失敗とも理由付きで保持し
+  // publish する）。lastRemoteCommandId は「最後に成功したコマンド」だけを指す。
+  let v75cRemoteCommandAcks = [];
+  let v75cLastSuccessfulRemoteCommandId = "";
+  const v75cSeenRemoteCommandIds = new Set();
+  let v75cRemoteCommandChain = Promise.resolve();
+  const v75cPendingRemoteCommandTrimIds = new Set();
+  let v75cRemoteCommandTrimTimer = null;
 
   // =========================================================================
   // 1. Firebase設定
@@ -2186,6 +2196,7 @@ tr.prod-drag-over {
       isRefundMode: Boolean(isRefundMode),
       isTestMode: Boolean(isTestMode),
       currentCashier: deviceCurrentCashier,
+      appVersion: APP_VERSION,
       updatedAt: new Date().toISOString()
     };
   }
@@ -2197,11 +2208,23 @@ tr.prod-drag-over {
     customerDisplayPublishTimer = setTimeout(() => {
       const customerState = {
         ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "" }
+        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "", remoteCommandAcks: [], appVersion: "" }
+      };
+      const v75cSelfCheckoutState = {
+        ...state,
+        appVersion: APP_VERSION,
+        selfCheckout: {
+          ...(state.selfCheckout || {}),
+          appVersion: APP_VERSION,
+          remoteCommandAcks: v75cRemoteCommandAcks.slice(-30),
+          lastRemoteCommandId: v75cLastSuccessfulRemoteCommandId
+            || state.selfCheckout?.lastRemoteCommandId || ""
+        }
       };
       setDoc(getDeviceOpsDocRef(storeId), {
+        appVersion: APP_VERSION,
         customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
-        selfCheckoutState: { ...state, registerId: deviceId, updatedAt: new Date().toISOString() }
+        selfCheckoutState: { ...v75cSelfCheckoutState, registerId: deviceId, updatedAt: new Date().toISOString() }
       }, { merge: true }).catch((err) => {
         console.error("[customerDisplay] error", err);
         showAuthExpiredNotice(err);
@@ -2555,6 +2578,11 @@ tr.prod-drag-over {
 
   function enqueuePosOfflineTask(task) {
     const queue = loadPosOfflineQueue();
+    const v75aKey = v75aQueueKey(task);
+    if (v75aKey && queue.some((queued) => v75aQueueKey(queued) === v75aKey)) {
+      updatePosOfflineQueueUI();
+      return;
+    }
     queue.push({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       createdAt: new Date().toISOString(),
@@ -2583,7 +2611,233 @@ tr.prod-drag-over {
     return true;
   }
 
+  // v75a: deterministic ids / markers so resending an offline task after
+  // a partial failure applies each effect at most once.
+  function v75aSanitizeDocId(raw) {
+    return String(raw || "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 100);
+  }
+  function v75aHashText(text) {
+    let v75aHashA = 0x811c9dc5;
+    let v75aHashB = 0x01000193;
+    const v75aText = String(text || "");
+    for (let v75aIndex = 0; v75aIndex < v75aText.length; v75aIndex += 1) {
+      const v75aCode = v75aText.charCodeAt(v75aIndex);
+      v75aHashA = Math.imul(v75aHashA ^ v75aCode, 0x01000193);
+      v75aHashB = Math.imul(v75aHashB ^ (v75aCode + v75aIndex), 0x811c9dc5);
+    }
+    return (v75aHashA >>> 0).toString(16).padStart(8, "0")
+      + (v75aHashB >>> 0).toString(16).padStart(8, "0");
+  }
+  function v75aSaleDocIdFor(saleRecord) {
+    const v75aRecord = (saleRecord && typeof saleRecord === "object") ? saleRecord : {};
+    const v75aExplicit = v75aSanitizeDocId(v75aRecord.v75aSaleDocId || "");
+    if (v75aExplicit) return v75aExplicit;
+    // A record queued after addDoc had already succeeded carries that
+    // document id; reusing it makes the resend find the existing sale.
+    if (v75aRecord.id && v75aSanitizeDocId(v75aRecord.id) === String(v75aRecord.id)) {
+      return String(v75aRecord.id);
+    }
+    const { id: v75aIgnoredId, v75aSaleDocId: v75aIgnoredDocId, ...v75aRest } = v75aRecord;
+    return `v75a_sale_${v75aSanitizeDocId(v75aRecord.transactionId || "sale")}_${v75aHashText(JSON.stringify(v75aRest))}`;
+  }
+  function v75aNewSaleDocId(transactionId) {
+    const v75aSuffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+    return `v75a_sale_${v75aSanitizeDocId(transactionId || "sale")}_${v75aSuffix}`;
+  }
+  function v75aMemberLogDocId(key, suffix = "") {
+    return `v75a_log_${v75aSanitizeDocId(key)}${suffix ? `_${v75aSanitizeDocId(suffix)}` : ""}`;
+  }
+  function v75aAppliedTaskIds(data) {
+    return Array.isArray(data?.appliedOfflineTaskIds)
+      ? data.appliedOfflineTaskIds.filter((value) => typeof value === "string" && value)
+      : [];
+  }
+  function v75aWithAppliedTaskId(data, key) {
+    return [...v75aAppliedTaskIds(data).filter((value) => value !== key), key].slice(-50);
+  }
+  function v75aQueueKey(task) {
+    if (!task || typeof task !== "object") return "";
+    if (task.kind === "sale" && task.saleRecord) {
+      return `sale:${v75aSaleDocIdFor(task.saleRecord)}`;
+    }
+    if (task.kind === "memberUpdate" && task.memberId) {
+      const v75aKey = task.v75aIdempotencyKey || task.logEntry?.transactionId || "";
+      return v75aKey ? `memberUpdate:${task.memberId}:${v75aKey}` : "";
+    }
+    return "";
+  }
+  async function v75aFindLegacySaleId(saleRecord) {
+    // Sales saved by an older build used a random id. Only legacy records
+    // (no deterministic id of their own) need this lookup; matching on
+    // createdAt/total/member avoids mistaking a different checkout that
+    // happens to share a transactionId.
+    if (!saleRecord || saleRecord.v75aSaleDocId || saleRecord.id || !saleRecord.transactionId) return "";
+    try {
+      const v75aSnap = await getDocs(query(
+        collection(db, "stores", storeId, "sales"),
+        where("transactionId", "==", saleRecord.transactionId)
+      ));
+      let v75aFound = "";
+      v75aSnap.forEach((saleDoc) => {
+        if (v75aFound) return;
+        const v75aData = saleDoc.data() || {};
+        if (String(v75aData.createdAt || "") === String(saleRecord.createdAt || "")
+          && Math.round(Number(v75aData.grandTotal || 0)) === Math.round(Number(saleRecord.grandTotal || 0))
+          && String(v75aData.memberId || "") === String(saleRecord.memberId || "")) {
+          v75aFound = saleDoc.id;
+        }
+      });
+      return v75aFound;
+    } catch (err) {
+      console.error("[v75a] legacy sale lookup failed:", err);
+      return "";
+    }
+  }
+  async function v75aSaveSaleOnce(saleRecord) {
+    if (!saleRecord || typeof saleRecord !== "object") throw new Error("販売履歴がありません");
+    const v75aSaleId = v75aSaleDocIdFor(saleRecord);
+    const v75aLegacyId = await v75aFindLegacySaleId(saleRecord);
+    if (v75aLegacyId) {
+      saleRecord.id = v75aLegacyId;
+      return { id: v75aLegacyId, alreadyExisted: true };
+    }
+    const v75aSaleRef = doc(db, "stores", storeId, "sales", v75aSaleId);
+    const v75aResult = await runTransaction(db, async (tx) => {
+      const v75aSnap = await tx.get(v75aSaleRef);
+      // Never overwrite: the existing record may already be refunded.
+      if (v75aSnap.exists()) return { id: v75aSaleId, alreadyExisted: true };
+      const { id: v75aIgnoredId, ...v75aRecord } = saleRecord;
+      tx.set(v75aSaleRef, { ...v75aRecord, v75aSaleDocId: saleRecord.v75aSaleDocId || v75aSaleId });
+      return { id: v75aSaleId, alreadyExisted: false };
+    });
+    saleRecord.id = v75aResult.id;
+    return v75aResult;
+  }
+  async function v75aUpdateOrderOnce(entry) {
+    if (!entry?.orderId) return;
+    try {
+      await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data || {});
+    } catch (err) {
+      // The order is gone; the sale is already saved, so keeping the task
+      // queued would retry forever without changing anything.
+      if (String(err?.code || "").includes("not-found")) return;
+      throw err;
+    }
+  }
+  async function v75aApplyMemberUpdateTask(task) {
+    const v75aLogEntry = (task.logEntry && typeof task.logEntry === "object") ? task.logEntry : null;
+    const v75aKey = String(task.v75aIdempotencyKey || v75aLogEntry?.transactionId
+      || task.id || v75aHashText(JSON.stringify(task)));
+    // New tasks carry explicit deltas. Legacy tasks only stored absolute
+    // nextBalance/nextPoints, but their logEntry still has the deltas, so
+    // recover them instead of overwriting another terminal's changes.
+    const v75aBalanceDeltaRaw = task.balanceDelta ?? v75aLogEntry?.balanceDelta;
+    const v75aPointsDeltaRaw = task.pointsDelta ?? v75aLogEntry?.pointsDelta;
+    const v75aHasBalanceDelta = v75aBalanceDeltaRaw !== undefined && v75aBalanceDeltaRaw !== null
+      && Number.isFinite(Number(v75aBalanceDeltaRaw));
+    const v75aHasPointsDelta = v75aPointsDeltaRaw !== undefined && v75aPointsDeltaRaw !== null
+      && Number.isFinite(Number(v75aPointsDeltaRaw));
+    const v75aBalanceDelta = v75aHasBalanceDelta ? Math.round(Number(v75aBalanceDeltaRaw)) : 0;
+    const v75aPointsDelta = v75aHasPointsDelta ? Math.round(Number(v75aPointsDeltaRaw)) : 0;
+    const v75aBalanceUsed = Math.max(0, Math.round(Number(
+      task.balanceUsed ?? Math.max(0, -v75aBalanceDelta))));
+    const v75aPointsUsed = Math.max(0, Math.round(Number(
+      task.pointsUsed ?? Math.max(0, -v75aPointsDelta))));
+    const v75aEarnedPoints = Math.max(0, Math.round(Number(
+      task.earnedPoints ?? Math.max(0, v75aPointsDelta + v75aPointsUsed))));
+    const v75aStampDelta = Math.max(0, Math.round(Number(task.stampDelta || 0)));
+    const v75aCouponCode = String(task.couponCode || "");
+    const v75aMemberRef = doc(db, "stores", storeId, "members", task.memberId);
+    const v75aLogRef = doc(db, "stores", storeId, "members", task.memberId, "logs",
+      v75aMemberLogDocId(v75aKey));
+    const v75aResult = await runTransaction(db, async (tx) => {
+      const v75aMemberSnap = await tx.get(v75aMemberRef);
+      if (!v75aMemberSnap.exists()) throw new Error("会員が見つかりません");
+      const v75aLogSnap = await tx.get(v75aLogRef);
+      const v75aData = v75aMemberSnap.data() || {};
+      if (v75aLogSnap.exists() || v75aAppliedTaskIds(v75aData).includes(v75aKey)) {
+        return { alreadyApplied: true, patch: null };
+      }
+      const v75aExpiredState = expireBalanceLots(v75aData);
+      const v75aCurrentBalance = v75aExpiredState.balance;
+      const v75aCurrentPoints = Math.round(Number(v75aData.points || 0));
+      if (v75aHasBalanceDelta && v75aBalanceUsed > v75aCurrentBalance) {
+        throw new Error("カード残高が不足しています");
+      }
+      if (v75aHasPointsDelta && v75aPointsUsed > Math.max(0, v75aCurrentPoints)) {
+        throw new Error("ポイント残高が不足しています");
+      }
+      const v75aNow = new Date().toISOString();
+      let v75aStamps = Math.max(0, Math.round(Number(v75aData.stamps || 0))) + v75aStampDelta;
+      const v75aMemberCoupons = Array.isArray(v75aData.memberCoupons) ? [...v75aData.memberCoupons] : [];
+      if (v75aCouponCode) {
+        const v75aCouponIndex = v75aMemberCoupons.findIndex((coupon) =>
+          String(coupon.code || "").toUpperCase() === v75aCouponCode.toUpperCase() && !coupon.used);
+        if (v75aCouponIndex >= 0) {
+          v75aMemberCoupons[v75aCouponIndex] = {
+            ...v75aMemberCoupons[v75aCouponIndex], used: true, usedAt: v75aNow
+          };
+        }
+      }
+      if (v75aStampDelta && v75aStamps >= Math.max(1, Number(storeData.stampRequired || 10))) {
+        v75aStamps -= Math.max(1, Number(storeData.stampRequired || 10));
+        v75aMemberCoupons.push({
+          code: `STAMP${randomToken(8).toUpperCase()}`,
+          name: "スタンプ特典", type: "yen",
+          value: Math.max(0, Number(storeData.stampRewardYen || 0)),
+          used: false, issuedAt: v75aNow
+        });
+      }
+      const v75aPatch = {
+        balance: Math.max(0, v75aHasBalanceDelta
+          ? v75aCurrentBalance + v75aBalanceDelta
+          : Math.round(Number(task.nextBalance ?? v75aCurrentBalance))),
+        balanceLots: v75aHasBalanceDelta
+          ? (v75aBalanceDelta < 0
+            ? consumeBalanceLots(v75aExpiredState.lots, -v75aBalanceDelta)
+            : addBalanceLot(v75aExpiredState.lots, v75aBalanceDelta))
+          : v75aExpiredState.lots,
+        points: v75aHasPointsDelta
+          ? v75aCurrentPoints + v75aPointsDelta
+          : Math.round(Number(task.nextPoints ?? v75aCurrentPoints)),
+        stamps: v75aStamps,
+        memberCoupons: v75aMemberCoupons,
+        visitCount: Math.max(0, Number(v75aData.visitCount || 0)) + 1,
+        lastVisitAt: v75aNow,
+        appliedOfflineTaskIds: v75aWithAppliedTaskId(v75aData, v75aKey)
+      };
+      if (v75aEarnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
+        v75aPatch.pointExpiresAt = new Date(
+          Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
+      }
+      tx.update(v75aMemberRef, v75aPatch);
+      if (v75aExpiredState.expired > 0) {
+        tx.set(doc(db, "stores", storeId, "members", task.memberId, "logs",
+          v75aMemberLogDocId(v75aKey, "expiry")), {
+          type: "残高失効", location: storeData.name,
+          detail: "チャージから6か月経過のため失効",
+          balanceDelta: -v75aExpiredState.expired, pointsDelta: 0,
+          createdAt: v75aNow
+        });
+      }
+      tx.set(v75aLogRef, v75aLogEntry || {
+        type: "商品会計", location: storeData.name, detail: "会計",
+        balanceDelta: v75aBalanceDelta, pointsDelta: v75aPointsDelta,
+        createdAt: v75aNow
+      });
+      return { alreadyApplied: false, patch: v75aPatch };
+    });
+    if (v75aResult.patch && Array.isArray(memberDirectory)) {
+      const v75aIndex = memberDirectory.findIndex((member) => member.id === task.memberId);
+      if (v75aIndex >= 0) {
+        memberDirectory[v75aIndex] = { ...memberDirectory[v75aIndex], ...v75aResult.patch };
+      }
+    }
+    return v75aResult;
+  }
+
   async function applyOfflineTaskToFirestore(task) {
+    if (!task || typeof task !== "object") return;
     if (task.kind === "sale") {
       const orderUpdates = Array.isArray(task.orderUpdates) && task.orderUpdates.length
         ? task.orderUpdates
@@ -2598,25 +2852,23 @@ tr.prod-drag-over {
         const reservedIds = new Set(task.reservedOrders.map(o => o.id));
         for (const entry of orderUpdates) {
           if (!reservedIds.has(entry.orderId)) {
-            await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data);
+            await v75aUpdateOrderOnce(entry);
           }
         }
         return;
       }
-      const salesCol = collection(db, "stores", storeId, "sales");
-      await addDoc(salesCol, task.saleRecord);
+      // A plain sale task's activeMemberSettlement is settled by its own
+      // memberUpdate task (or already was online); applying it here too
+      // would deduct twice.
+      await v75aSaveSaleOnce(task.saleRecord);
       for (const entry of orderUpdates) {
-        await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data);
+        await v75aUpdateOrderOnce(entry);
       }
       return;
     }
 
     if (task.kind === "memberUpdate" && task.memberId) {
-      await updateDoc(doc(db, "stores", storeId, "members", task.memberId), {
-        balance: task.nextBalance,
-        points: task.nextPoints
-      });
-      await addDoc(collection(db, "stores", storeId, "members", task.memberId, "logs"), task.logEntry);
+      await v75aApplyMemberUpdateTask(task);
     }
   }
 
@@ -2814,27 +3066,260 @@ tr.prod-drag-over {
   // =========================================================================
   // 5. 店舗データ読み書き・表示反映
   // =========================================================================
+  // v75b: multi-terminal store merge. v75bBaseline is the last store
+  // document state incorporated from the server; local changes are the
+  // diff against it. Stock merges as a delta, other fields merge only
+  // where local differs from the baseline.
+  let v75bBaseline = null;
+  let v75bSaveChain = Promise.resolve();
+  let v75bStoreSavePending = false;
+  let v75bPublicSyncTimer = null;
+  const v75bExcludedStoreKeys = ["currentCashier", "orderBoardEnabled", "staffPass", "permissionsEnabled", "staffRoles", "v75bRev"];
+  const v75bDeviceStoreKeys = ["isSelfCheckout", "isRefundMode", "soundSettings"];
+
+  function v75bClone(v75bValue) {
+    return v75bValue === undefined ? undefined : JSON.parse(JSON.stringify(v75bValue));
+  }
+
+  function v75bEqual(v75bA, v75bB) {
+    if (v75bA === v75bB) return true;
+    if (typeof v75bA !== typeof v75bB) return false;
+    if (!v75bA || !v75bB || typeof v75bA !== "object") return false;
+    if (Array.isArray(v75bA) !== Array.isArray(v75bB)) return false;
+    if (Array.isArray(v75bA)) {
+      return v75bA.length === v75bB.length
+        && v75bA.every((v75bItem, v75bIdx) => v75bEqual(v75bItem, v75bB[v75bIdx]));
+    }
+    const v75bKeysA = Object.keys(v75bA).filter(v75bKey => v75bA[v75bKey] !== undefined);
+    const v75bKeysB = Object.keys(v75bB).filter(v75bKey => v75bB[v75bKey] !== undefined);
+    return v75bKeysA.length === v75bKeysB.length
+      && v75bKeysA.every(v75bKey =>
+        Object.prototype.hasOwnProperty.call(v75bB, v75bKey)
+        && v75bEqual(v75bA[v75bKey], v75bB[v75bKey]));
+  }
+
+  function v75bProductMap(v75bList) {
+    const v75bMap = new Map();
+    (Array.isArray(v75bList) ? v75bList : []).forEach(v75bProd => {
+      if (v75bProd && v75bProd.id != null && String(v75bProd.id) !== "") {
+        v75bMap.set(String(v75bProd.id), v75bProd);
+      }
+    });
+    return v75bMap;
+  }
+
+  // Merge products: v75bFresh is the newest server list, v75bLocal is this
+  // terminal's list, v75bBase is what this terminal last incorporated.
+  // Stock = fresh + (local - base). A field edited locally wins; a field
+  // untouched locally keeps the fresh value. Locally added products are
+  // kept, remotely added products are kept, deletions on either side win.
+  function v75bMergeProducts(v75bFreshList, v75bLocalList, v75bBaseList) {
+    const v75bFresh = v75bProductMap(v75bFreshList);
+    const v75bLocal = v75bProductMap(v75bLocalList);
+    const v75bBase = v75bProductMap(v75bBaseList);
+    const v75bMergedById = new Map();
+    const v75bIdless = [];
+    (Array.isArray(v75bLocalList) ? v75bLocalList : []).forEach(v75bLocalProd => {
+      if (!v75bLocalProd || v75bLocalProd.id == null || String(v75bLocalProd.id) === "") {
+        v75bIdless.push(v75bClone(v75bLocalProd));
+        return;
+      }
+      const v75bId = String(v75bLocalProd.id);
+      if (v75bMergedById.has(v75bId)) return;
+      const v75bFreshProd = v75bFresh.get(v75bId);
+      const v75bBaseProd = v75bBase.get(v75bId);
+      if (!v75bFreshProd) {
+        // Locally added (not in base) is kept; remotely deleted stays deleted.
+        if (!v75bBaseProd) v75bMergedById.set(v75bId, v75bClone(v75bLocalProd));
+        return;
+      }
+      if (!v75bBaseProd) {
+        // Same id appeared on both sides independently: fresh wins.
+        v75bMergedById.set(v75bId, v75bClone(v75bFreshProd));
+        return;
+      }
+      const v75bMerged = v75bClone(v75bFreshProd);
+      const v75bKeys = new Set([...Object.keys(v75bBaseProd), ...Object.keys(v75bLocalProd)]);
+      v75bKeys.forEach(v75bKey => {
+        if (v75bKey === "stock") return;
+        if (!v75bEqual(v75bLocalProd[v75bKey], v75bBaseProd[v75bKey])) {
+          if (v75bLocalProd[v75bKey] === undefined) delete v75bMerged[v75bKey];
+          else v75bMerged[v75bKey] = v75bClone(v75bLocalProd[v75bKey]);
+        }
+      });
+      const v75bStockDelta = Number(v75bLocalProd.stock || 0) - Number(v75bBaseProd.stock || 0);
+      v75bMerged.stock = Math.max(0, Number(v75bFreshProd.stock || 0) + v75bStockDelta);
+      v75bMergedById.set(v75bId, v75bMerged);
+    });
+    (Array.isArray(v75bFreshList) ? v75bFreshList : []).forEach(v75bFreshProd => {
+      if (!v75bFreshProd || v75bFreshProd.id == null || String(v75bFreshProd.id) === "") return;
+      const v75bId = String(v75bFreshProd.id);
+      if (v75bMergedById.has(v75bId) || v75bLocal.has(v75bId)) return;
+      if (v75bBase.has(v75bId)) return; // locally deleted
+      v75bMergedById.set(v75bId, v75bClone(v75bFreshProd)); // remotely added
+    });
+    const v75bLocalSeq = [...v75bLocal.keys()];
+    const v75bBaseSeq = [...v75bBase.keys()];
+    const v75bFreshSeq = [...v75bFresh.keys()];
+    // Keep the remote order unless this terminal reordered locally.
+    const v75bOrder = v75bEqual(v75bLocalSeq, v75bBaseSeq) ? v75bFreshSeq : v75bLocalSeq;
+    const v75bResult = [];
+    const v75bSeen = new Set();
+    [...v75bOrder, ...v75bFreshSeq, ...v75bLocalSeq].forEach(v75bId => {
+      if (v75bSeen.has(v75bId) || !v75bMergedById.has(v75bId)) return;
+      v75bSeen.add(v75bId);
+      v75bResult.push(v75bMergedById.get(v75bId));
+    });
+    return [...v75bResult, ...v75bIdless];
+  }
+
+  function v75bMergeStoreDoc(v75bFresh, v75bLocal, v75bBase) {
+    const v75bMerged = { ...(v75bFresh || {}) };
+    const v75bKeys = new Set([
+      ...Object.keys(v75bBase || {}),
+      ...Object.keys(v75bLocal || {})
+    ]);
+    v75bKeys.forEach(v75bKey => {
+      if (v75bKey === "products" || v75bExcludedStoreKeys.includes(v75bKey)) return;
+      if (v75bEqual(v75bLocal?.[v75bKey], v75bBase?.[v75bKey])) return;
+      if (v75bLocal[v75bKey] === undefined) delete v75bMerged[v75bKey];
+      else v75bMerged[v75bKey] = v75bClone(v75bLocal[v75bKey]);
+    });
+    v75bMerged.products = v75bMergeProducts(
+      v75bFresh?.products, v75bLocal?.products, v75bBase?.products);
+    return v75bMerged;
+  }
+
+  function v75bInitBaselineFromLocal() {
+    v75bBaseline = v75bClone(storeData);
+  }
+
+  function v75bSchedulePublicSync() {
+    if (v75bPublicSyncTimer) clearTimeout(v75bPublicSyncTimer);
+    v75bPublicSyncTimer = setTimeout(() => {
+      v75bPublicSyncTimer = null;
+      syncPublicStoreData().catch(v75bErr =>
+        console.error("[syncPublicStoreData]", v75bErr));
+    }, 800);
+  }
+
+  // Apply a server store document to local state, preserving unsaved
+  // local changes (diff against v75bBaseline). Returns what changed.
+  function v75bApplyRemoteStoreData(v75bData) {
+    if (!v75bData || typeof v75bData !== "object") return { changed: false };
+    if (v75bBaseline
+      && typeof v75bBaseline.v75bRev === "number"
+      && typeof v75bData.v75bRev === "number"
+      && v75bData.v75bRev < v75bBaseline.v75bRev) {
+      return { changed: false, ignored: true };
+    }
+    const v75bBeforeProducts = v75bClone(storeData.products || []);
+    const v75bBeforeName = storeData.name;
+    const v75bMerged = v75bMergeStoreDoc(v75bData, storeData, v75bBaseline || {});
+    v75bDeviceStoreKeys.forEach(v75bKey => {
+      if (storeData[v75bKey] === undefined) delete v75bMerged[v75bKey];
+      else v75bMerged[v75bKey] = storeData[v75bKey];
+    });
+    v75bMerged.currentCashier = storeData.currentCashier;
+    delete v75bMerged.permissionsEnabled;
+    delete v75bMerged.staffRoles;
+    v75bMerged.staffPass = typeof v75bData.staffPass === "string"
+      ? v75bData.staffPass : storeData.staffPass;
+    v75bMerged.orderBoardEnabled = Boolean(v75bData.orderBoardEnabled);
+    delete v75bMerged.v75bRev;
+    storeData = { ...createDefaultStoreData(), ...v75bMerged };
+    v75bBaseline = v75bClone(v75bData);
+    v75bDeviceStoreKeys.forEach(v75bKey => {
+      if (storeData[v75bKey] === undefined) delete v75bBaseline[v75bKey];
+      else v75bBaseline[v75bKey] = v75bClone(storeData[v75bKey]);
+    });
+    v75bBaseline.currentCashier = storeData.currentCashier;
+    return {
+      changed: true,
+      productsChanged: !v75bEqual(v75bBeforeProducts, storeData.products || []),
+      nameChanged: v75bBeforeName !== storeData.name
+    };
+  }
+
+  function v75bHasPendingRefundSteps(v75bSale) {
+    const v75bSteps = v75bSale?.v75bRefundSteps;
+    return Boolean(v75bSteps && typeof v75bSteps === "object"
+      && Object.values(v75bSteps).some(v75bStep => v75bStep === "pending"));
+  }
+
+  // Atomically restore stock and mark the refund step done, in one
+  // transaction over the store document and the sale document. Re-running
+  // after the step is done is a no-op, so retries never double-restore.
+  async function v75bApplyStockDeltaStep(v75bSaleRef, v75bStepKey, v75bDeltas) {
+    let v75bMergedDoc = null;
+    let v75bAlreadyDone = false;
+    await runTransaction(db, async (v75bTx) => {
+      v75bMergedDoc = null;
+      v75bAlreadyDone = false;
+      const v75bSaleSnap = await v75bTx.get(v75bSaleRef);
+      if (!v75bSaleSnap.exists()) throw new Error("販売履歴が見つかりません");
+      const v75bSteps = v75bSaleSnap.data()?.v75bRefundSteps || {};
+      if (v75bSteps[v75bStepKey] === "done" || v75bSteps[v75bStepKey] === "skip") {
+        v75bAlreadyDone = true;
+        return;
+      }
+      const v75bStoreRef = doc(db, "stores", storeId);
+      const v75bStoreSnap = await v75bTx.get(v75bStoreRef);
+      const v75bFresh = v75bStoreSnap.exists() ? (v75bStoreSnap.data() || {}) : {};
+      const v75bProducts = (Array.isArray(v75bFresh.products) ? v75bFresh.products : [])
+        .map(v75bProd => {
+          const v75bDelta = Number(v75bDeltas[String(v75bProd?.id)] || 0);
+          return v75bDelta
+            ? { ...v75bProd, stock: Math.max(0, Number(v75bProd.stock || 0) + v75bDelta) }
+            : v75bProd;
+        });
+      v75bMergedDoc = {
+        ...v75bFresh,
+        products: v75bProducts,
+        v75bRev: (typeof v75bFresh.v75bRev === "number" ? v75bFresh.v75bRev : 0) + 1
+      };
+      v75bTx.set(v75bStoreRef, v75bMergedDoc);
+      v75bTx.update(v75bSaleRef, { [`v75bRefundSteps.${v75bStepKey}`]: "done" });
+    });
+    if (v75bMergedDoc) {
+      const v75bResult = v75bApplyRemoteStoreData(v75bMergedDoc);
+      if (v75bResult.productsChanged) {
+        renderCategories();
+        renderProducts();
+      }
+      v75bSchedulePublicSync();
+    }
+    return { alreadyDone: v75bAlreadyDone };
+  }
+
+  window.addEventListener("online", () => {
+    if (v75bStoreSavePending) {
+      saveStoreData().catch(v75bErr =>
+        console.error("[saveStoreData] retry after online failed", v75bErr));
+    }
+  });
+
   function startSharedStoreSettingsListener() {
     if (!currentUser || !storeId || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     if (sharedStoreSettingsUnsubscribe) sharedStoreSettingsUnsubscribe();
     sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
       const data = snap.data() || {};
-      if (typeof data.staffPass === "string" && data.staffPass !== storeData.staffPass) {
-        storeData.staffPass = data.staffPass;
+      const v75bPrevStaffPass = storeData.staffPass;
+      const v75bPrevOrderBoardEnabled = Boolean(storeData.orderBoardEnabled);
+      const v75bPrevStaffMembers = v75bClone(storeData.staffMembers || []);
+      const v75bResult = v75bApplyRemoteStoreData(data);
+      if (v75bResult.ignored) return;
+      if (typeof data.staffPass === "string" && data.staffPass !== v75bPrevStaffPass) {
         const passInput = byId("ops-staff-pass");
         if (passInput && document.activeElement !== passInput) passInput.value = data.staffPass;
         updateSelfCheckoutButtonState();
       }
       const nextOrderBoardEnabled = Boolean(data.orderBoardEnabled);
-      const orderBoardChanged = nextOrderBoardEnabled !== Boolean(storeData.orderBoardEnabled);
-      storeData.orderBoardEnabled = nextOrderBoardEnabled;
-      if (data.staffQrSettings && typeof data.staffQrSettings === "object") {
-        storeData.staffQrSettings = data.staffQrSettings;
-      }
-      if (Array.isArray(data.staffMembers)) {
-        storeData.staffMembers = data.staffMembers;
-        if (deviceCurrentCashier && !storeData.staffMembers.includes(deviceCurrentCashier)) {
+      const orderBoardChanged = nextOrderBoardEnabled !== v75bPrevOrderBoardEnabled;
+      if (Array.isArray(data.staffMembers)
+        && !v75bEqual(v75bPrevStaffMembers, storeData.staffMembers || [])) {
+        if (deviceCurrentCashier && !(storeData.staffMembers || []).includes(deviceCurrentCashier)) {
           setDeviceCurrentCashier("");
         }
         renderStaffTabUI();
@@ -2846,6 +3331,22 @@ tr.prod-drag-over {
         }
         startOrderBoardListener();
       }
+      if (v75bResult.productsChanged) {
+        renderCategories();
+        renderProducts();
+        applyStockVisibilityState();
+        const v75bActiveId = document.activeElement?.id || "";
+        const v75bEditingProduct = v75bActiveId.startsWith("prod-")
+          || v75bActiveId.startsWith("inv-input-")
+          || v75bActiveId === "edit-prod-id";
+        const v75bAdminOpen = !byId("admin-modal")?.classList.contains("hidden");
+        if (v75bAdminOpen && !v75bEditingProduct) {
+          renderAdminProducts();
+          renderAdminInventory();
+        }
+        v75bSchedulePublicSync();
+      }
+      if (v75bResult.nameChanged) renderHeaderStoreName();
       syncPosActionStatesForMode();
       syncFeatureUi();
       applyAdminMenuVisibility();
@@ -2964,22 +3465,74 @@ tr.prod-drag-over {
     if (storeData.mobileMemberPaymentEnabled) {
       await loadMemberDirectory().catch(e => console.error("[member lookup sync]", e));
     }
+    v75bInitBaselineFromLocal();
   }
 
-  async function saveStoreData() {
-    const docRef = doc(db, "stores", storeId);
-    const {
-      currentCashier,
-      orderBoardEnabled,
-      staffPass,
-      permissionsEnabled,
-      staffRoles,
-      ...sharedStoreData
-    } = storeData;
-    await setDoc(docRef, sharedStoreData, { merge: true });
+  async function v75bSaveStoreDataOnce() {
+    if (!storeId) return;
+    const v75bSnapshot = v75bClone(storeData);
+    const v75bBase = v75bBaseline ? v75bClone(v75bBaseline) : null;
+    let v75bMergedDoc = null;
+    try {
+      v75bMergedDoc = await runTransaction(db, async (v75bTx) => {
+        const v75bRef = doc(db, "stores", storeId);
+        const v75bSnap = await v75bTx.get(v75bRef);
+        const v75bFresh = v75bSnap.exists() ? (v75bSnap.data() || {}) : {};
+        const v75bMerged = v75bMergeStoreDoc(
+          v75bFresh, v75bSnapshot, v75bBase || v75bFresh);
+        v75bExcludedStoreKeys.forEach(v75bKey => {
+          if (v75bKey === "v75bRev") return;
+          if (v75bFresh[v75bKey] === undefined) delete v75bMerged[v75bKey];
+          else v75bMerged[v75bKey] = v75bFresh[v75bKey];
+        });
+        v75bMerged.v75bRev =
+          (typeof v75bFresh.v75bRev === "number" ? v75bFresh.v75bRev : 0) + 1;
+        v75bTx.set(v75bRef, v75bMerged);
+        return v75bMerged;
+      });
+    } catch (v75bErr) {
+      if (!navigator.onLine || v75bErr?.code === "unavailable") {
+        v75bStoreSavePending = true;
+        console.error("[saveStoreData] offline; diff kept for retry", v75bErr);
+        updateHeaderAndUI();
+        syncFeatureUi();
+        return;
+      }
+      throw v75bErr;
+    }
+    v75bStoreSavePending = false;
+    // Reconcile local state with what was written, preserving edits made
+    // while the save was in flight (diff of current local vs snapshot).
+    const v75bReconciled = v75bMergeStoreDoc(v75bMergedDoc, storeData, v75bSnapshot);
+    v75bDeviceStoreKeys.forEach(v75bKey => {
+      if (storeData[v75bKey] === undefined) delete v75bReconciled[v75bKey];
+      else v75bReconciled[v75bKey] = storeData[v75bKey];
+    });
+    v75bReconciled.currentCashier = storeData.currentCashier;
+    delete v75bReconciled.permissionsEnabled;
+    delete v75bReconciled.staffRoles;
+    v75bReconciled.staffPass = typeof v75bMergedDoc.staffPass === "string"
+      ? v75bMergedDoc.staffPass : storeData.staffPass;
+    v75bReconciled.orderBoardEnabled = v75bMergedDoc.orderBoardEnabled !== undefined
+      ? Boolean(v75bMergedDoc.orderBoardEnabled)
+      : storeData.orderBoardEnabled;
+    delete v75bReconciled.v75bRev;
+    storeData = { ...createDefaultStoreData(), ...v75bReconciled };
+    v75bBaseline = v75bClone(v75bMergedDoc);
+    v75bDeviceStoreKeys.forEach(v75bKey => {
+      if (storeData[v75bKey] === undefined) delete v75bBaseline[v75bKey];
+      else v75bBaseline[v75bKey] = v75bClone(storeData[v75bKey]);
+    });
+    v75bBaseline.currentCashier = storeData.currentCashier;
     await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
     updateHeaderAndUI();
     syncFeatureUi();
+  }
+
+  function saveStoreData() {
+    const v75bRun = v75bSaveChain.then(() => v75bSaveStoreDataOnce());
+    v75bSaveChain = v75bRun.catch(() => {});
+    return v75bRun;
   }
 
   function applyStockVisibilityState() {
@@ -3748,6 +4301,18 @@ tr.prod-drag-over {
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
     appliedCoupon = null;
+    activeMember = null;
+    splitBillSession = null;
+    splitPayments = [];
+    isSplitPaymentOpen = false;
+    cashDeposit = 0;
+    selectedPayment = "現金";
+    lastChargeReceipt = null;
+    discountTargetIndex = null;
+    const v75eCouponInput = document.getElementById("checkout-coupon-code");
+    if (v75eCouponInput) v75eCouponInput.value = "";
+    const v75eSplitInput = document.getElementById("split-payment-amount-input");
+    if (v75eSplitInput) v75eSplitInput.value = "";
     loadedOrderDocIds = [];
     loadedOrdersMeta = {};
     renderLoadedOrderNotice();
@@ -3765,31 +4330,39 @@ tr.prod-drag-over {
     saveStoreData();
     renderProducts();
     renderCart();
+    syncFeatureUi();
+    if (typeof renderMemberCheckoutStatus === "function") renderMemberCheckoutStatus();
+    if (typeof renderPaymentMethods === "function") renderPaymentMethods();
   };
 
-  window.processSelectedRefund = async () => {
-    if (cart.length === 0) return alert("返品する商品をタップして選択してください");
-    const totals = calculateTotals();
-    if (!confirm(`以下の合計 ¥${totals.grandTotal.toLocaleString()} を返品処理しますか？`)) return;
+  let v75bItemRefundInFlight = false;
+  let v75bPendingItemRefund = null;
 
-    const cashierName = getActiveCashierName();
+  function v75bItemRefundFingerprint(v75bItems, v75bMemberId, v75bGrandTotal) {
+    return JSON.stringify({
+      items: (v75bItems || []).map(v75bItem => [
+        v75bItem.productId, v75bItem.qty, v75bItem.price, v75bItem.discount || null
+      ]),
+      memberId: v75bMemberId || "",
+      grandTotal: v75bGrandTotal
+    });
+  }
 
-    if (!isTestMode && storeData.stockEnabled) {
-      cart.forEach(item => {
-        const prod = storeData.products.find(p => p.id === item.productId);
-        if (prod) prod.stock += item.qty;
-      });
-      await saveStoreData();
-    }
-
+  function v75bBuildItemRefundPending(v75bTotals, v75bFingerprint) {
     const transactionId = generateTransactionId();
+    const cashierName = getActiveCashierName();
     const refundToMember = Boolean(activeMember && memberQrAvailable());
     const refundBalanceReturn = refundToMember && storeData.balanceCardEnabled
-      ? totals.grandTotal
+      ? v75bTotals.grandTotal
       : 0;
     const refundEarnedPoints = refundToMember && storeData.pointCardEnabled
-      ? Math.floor((totals.grandTotal * Number(storeData.pointRatePercent ?? 1)) / 100)
+      ? Math.floor((v75bTotals.grandTotal * Number(storeData.pointRatePercent ?? 1)) / 100)
       : 0;
+    const v75bStampDelta = refundToMember && storeData.stampsEnabled ? 1 : 0;
+    const v75bSteps = {
+      stock: (!isTestMode && storeData.stockEnabled) ? "pending" : "skip",
+      member: refundToMember ? "pending" : "skip"
+    };
     const refundRecord = {
       transactionId,
       items: JSON.parse(JSON.stringify(cart)),
@@ -3800,11 +4373,11 @@ tr.prod-drag-over {
       pointsUsed: 0,
       earnedPoints: refundEarnedPoints,
       memberRefundApplied: refundToMember,
-      subtotal: -totals.subtotal,
-      totalDiscount: -totals.totalDiscount,
-      grandTotal: -totals.grandTotal,
-      tax: -totals.tax,
-      taxBreakdown: totals.taxBreakdown.map(t => ({
+      subtotal: -v75bTotals.subtotal,
+      totalDiscount: -v75bTotals.totalDiscount,
+      grandTotal: -v75bTotals.grandTotal,
+      tax: -v75bTotals.tax,
+      taxBreakdown: v75bTotals.taxBreakdown.map(t => ({
         rate: t.rate,
         taxableAmount: -Math.abs(Math.round(Number(t.taxableAmount || 0))),
         taxAmount: -Math.abs(Math.round(Number(t.taxAmount || 0)))
@@ -3812,7 +4385,7 @@ tr.prod-drag-over {
       paymentMethod: "返品",
       payments: [{
         method: refundBalanceReturn > 0 ? "カード残高利用" : "現金",
-        amount: totals.grandTotal
+        amount: v75bTotals.grandTotal
       }],
       deposit: 0,
       change: 0,
@@ -3822,34 +4395,201 @@ tr.prod-drag-over {
       proviso: "返品明細",
       refunded: true,
       isItemRefund: true,
+      v75bRefundSteps: v75bSteps,
+      v75bStampDelta,
       createdAt: new Date().toISOString()
     };
+    return {
+      saleDocId: `v75b-${transactionId}-${Math.random().toString(36).slice(2, 10)}`,
+      fingerprint: v75bFingerprint,
+      record: refundRecord,
+      steps: { ...v75bSteps },
+      memberId: refundToMember ? activeMember.id : "",
+      balanceReturn: refundBalanceReturn,
+      earnedPoints: refundEarnedPoints,
+      stampDelta: v75bStampDelta,
+      grandTotal: v75bTotals.grandTotal
+    };
+  }
 
-    if (!isTestMode) {
-      await addDoc(collection(db, "stores", storeId, "sales"), refundRecord);
-      if (refundToMember) {
-        activeMember = await applyMemberRefundAdjustment({
-          memberId: activeMember.id,
-          balanceReturn: refundBalanceReturn,
-          pointsReturn: 0,
-          earnedPointsToClawBack: refundEarnedPoints,
-          stampDelta: storeData.stampsEnabled ? 1 : 0,
-          detail: `商品返品 (${transactionId})`
-        });
-        activeMember = await ensureMemberProfile(activeMember);
-        upsertMember(activeMember);
-        syncFeatureUi();
+  async function v75bRunItemRefundSteps(v75bPending) {
+    const v75bSaleRef = doc(db, "stores", storeId, "sales", v75bPending.saleDocId);
+    const v75bWarnings = [];
+    await runTransaction(db, async (v75bTx) => {
+      const v75bSnap = await v75bTx.get(v75bSaleRef);
+      if (v75bSnap.exists()) {
+        const v75bData = v75bSnap.data() || {};
+        if (v75bData.transactionId !== v75bPending.record.transactionId) {
+          throw new Error("返品伝票番号が重複しました");
+        }
+        v75bPending.steps = { ...(v75bData.v75bRefundSteps || v75bPending.steps) };
+        return;
       }
-      writeAuditLog("item_return", `${transactionId} ${yen(totals.grandTotal)}`);
+      v75bTx.set(v75bSaleRef, v75bPending.record);
+    });
+    if (v75bPending.steps.stock === "pending") {
+      try {
+        const v75bDeltas = {};
+        (v75bPending.record.items || []).forEach(v75bItem => {
+          if (v75bItem.productId) {
+            v75bDeltas[v75bItem.productId] =
+              (v75bDeltas[v75bItem.productId] || 0) + Number(v75bItem.qty || 0);
+          }
+        });
+        await v75bApplyStockDeltaStep(v75bSaleRef, "stock", v75bDeltas);
+        v75bPending.steps.stock = "done";
+      } catch (v75bErr) {
+        console.error("[processSelectedRefund] stock restore error", v75bErr);
+        v75bWarnings.push(`在庫の戻しに失敗しました: ${v75bErr?.message || v75bErr}`);
+      }
     }
+    if (v75bPending.steps.member === "pending") {
+      try {
+        const v75bMember = await applyMemberRefundAdjustment({
+          memberId: v75bPending.memberId,
+          balanceReturn: v75bPending.balanceReturn,
+          pointsReturn: 0,
+          earnedPointsToClawBack: v75bPending.earnedPoints,
+          stampDelta: v75bPending.stampDelta,
+          detail: `商品返品 (${v75bPending.record.transactionId})`,
+          v75bSaleStepRef: v75bSaleRef,
+          v75bSaleStepKey: "member"
+        });
+        v75bPending.steps.member = "done";
+        const v75bMemberForDirectory = { ...v75bMember };
+        delete v75bMemberForDirectory.v75bAlreadyDone;
+        if (activeMember && activeMember.id === v75bPending.memberId) {
+          try {
+            activeMember = await ensureMemberProfile(v75bMemberForDirectory);
+            upsertMember(activeMember);
+            syncFeatureUi();
+          } catch (v75bErr) {
+            console.error("[processSelectedRefund] member display refresh error", v75bErr);
+          }
+        } else {
+          upsertMember(v75bMemberForDirectory);
+        }
+      } catch (v75bErr) {
+        console.error("[processSelectedRefund] member adjustment error", v75bErr);
+        v75bWarnings.push(`会員残高・ポイントの戻しに失敗しました: ${v75bErr?.message || v75bErr}`);
+      }
+    }
+    const v75bPendingSteps = Object.keys(v75bPending.steps)
+      .filter(v75bKey => v75bPending.steps[v75bKey] === "pending");
+    await updateDoc(v75bSaleRef, {
+      memberRefundWarning: v75bWarnings.join(" / ")
+    }).catch(() => {});
+    return { pendingSteps: v75bPendingSteps, warnings: v75bWarnings };
+  }
 
-    lastCompletedRefund = refundRecord;
-    document.getElementById("refund-complete-title").textContent = "返品完了";
-    document.getElementById("refund-complete-print-btn").textContent = "返品伝票を印刷する";
-    document.getElementById("refund-complete-summary").textContent =
-      `${isTestMode ? "[テストモード] " : ""}返品合計: -¥${totals.grandTotal.toLocaleString()}`;
-    document.getElementById("refund-complete-modal").classList.remove("hidden");
-    clearCart();
+  window.processSelectedRefund = async () => {
+    if (v75bItemRefundInFlight) return;
+    if (cart.length === 0) return alert("返品する商品をタップして選択してください");
+    const totals = calculateTotals();
+    const v75bCurrentMemberId = (activeMember && memberQrAvailable()) ? activeMember.id : "";
+    const v75bFingerprint =
+      v75bItemRefundFingerprint(cart, v75bCurrentMemberId, totals.grandTotal);
+    if (!confirm(`以下の合計 ¥${totals.grandTotal.toLocaleString()} を返品処理しますか？`)) return;
+
+    v75bItemRefundInFlight = true;
+    const v75bActionBtn = document.getElementById("main-action-btn");
+    if (v75bActionBtn) v75bActionBtn.disabled = true;
+    try {
+      if (isTestMode) {
+        const v75bTestPending = v75bBuildItemRefundPending(totals, v75bFingerprint);
+        lastCompletedRefund = v75bTestPending.record;
+        document.getElementById("refund-complete-title").textContent = "返品完了";
+        document.getElementById("refund-complete-print-btn").textContent = "返品伝票を印刷する";
+        document.getElementById("refund-complete-summary").textContent =
+          `[テストモード] 返品合計: -¥${totals.grandTotal.toLocaleString()}`;
+        document.getElementById("refund-complete-modal").classList.remove("hidden");
+        clearCart();
+        return;
+      }
+      let v75bPending = null;
+      if (v75bPendingItemRefund && v75bPendingItemRefund.fingerprint === v75bFingerprint) {
+        v75bPending = v75bPendingItemRefund;
+      } else {
+        if (v75bPendingItemRefund) {
+          const v75bPrevResult = await v75bRunItemRefundSteps(v75bPendingItemRefund);
+          if (v75bPrevResult.pendingSteps.length) {
+            alert(`前回の返品処理が完了していません。${v75bPrevResult.warnings.join(" / ")}`);
+            return;
+          }
+          writeAuditLog("item_return",
+            `${v75bPendingItemRefund.record.transactionId} ${yen(v75bPendingItemRefund.grandTotal)}`);
+          v75bPendingItemRefund = null;
+        }
+        v75bPending = v75bBuildItemRefundPending(totals, v75bFingerprint);
+        v75bPendingItemRefund = v75bPending;
+      }
+      const v75bResult = await v75bRunItemRefundSteps(v75bPending);
+      if (v75bResult.pendingSteps.length) {
+        alert(`返品処理が途中で失敗しました。もう一度「選択した商品を返品確定」を押すと続きを再実行できます。${v75bResult.warnings.length ? `\n${v75bResult.warnings.join(" / ")}` : ""}`);
+        return;
+      }
+      v75bPendingItemRefund = null;
+      writeAuditLog("item_return",
+        `${v75bPending.record.transactionId} ${yen(totals.grandTotal)}`);
+      lastCompletedRefund = v75bPending.record;
+      document.getElementById("refund-complete-title").textContent = "返品完了";
+      document.getElementById("refund-complete-print-btn").textContent = "返品伝票を印刷する";
+      document.getElementById("refund-complete-summary").textContent =
+        `返品合計: -¥${totals.grandTotal.toLocaleString()}`;
+      document.getElementById("refund-complete-modal").classList.remove("hidden");
+      const v75bCartUnchanged = v75bItemRefundFingerprint(
+        cart,
+        (activeMember && memberQrAvailable()) ? activeMember.id : "",
+        calculateTotals().grandTotal) === v75bPending.fingerprint;
+      if (v75bCartUnchanged) clearCart();
+    } catch (v75bErr) {
+      console.error("[processSelectedRefund]", v75bErr);
+      alert(`返品処理に失敗しました。もう一度「選択した商品を返品確定」を押すと再実行できます。\n${v75bErr?.message || v75bErr}`);
+    } finally {
+      v75bItemRefundInFlight = false;
+      if (v75bActionBtn) v75bActionBtn.disabled = false;
+    }
+  };
+
+  window.v75bResumeItemRefund = async (v75bIdx) => {
+    if (v75bItemRefundInFlight) return;
+    const v75bSale = loadedSales[v75bIdx];
+    if (!v75bSale?.id) return;
+    const v75bGrandTotal = Math.abs(Math.round(Number(v75bSale.grandTotal || 0)));
+    if (!confirm(`¥${v75bGrandTotal.toLocaleString()} の返品処理の続きを実行しますか？`)) return;
+    v75bItemRefundInFlight = true;
+    try {
+      const v75bPending = {
+        saleDocId: v75bSale.id,
+        fingerprint: "",
+        record: v75bSale,
+        steps: { ...(v75bSale.v75bRefundSteps || {}) },
+        memberId: v75bSale.memberId || "",
+        balanceReturn: Math.max(0, Math.round(Number(v75bSale.balanceUsed || 0))),
+        earnedPoints: Math.max(0, Math.round(Number(v75bSale.earnedPoints || 0))),
+        stampDelta: Math.max(0, Math.round(Number(v75bSale.v75bStampDelta || 0))),
+        grandTotal: v75bGrandTotal
+      };
+      const v75bResult = await v75bRunItemRefundSteps(v75bPending);
+      if (v75bResult.pendingSteps.length) {
+        alert(`返品処理が途中で失敗しました。販売履歴からもう一度「返品」を押すと続きを再実行できます。${v75bResult.warnings.length ? `\n${v75bResult.warnings.join(" / ")}` : ""}`);
+        return;
+      }
+      if (v75bPendingItemRefund?.saleDocId === v75bSale.id) v75bPendingItemRefund = null;
+      writeAuditLog("item_return", `${v75bSale.transactionId || v75bSale.id} ${yen(v75bGrandTotal)}`);
+      lastCompletedRefund = v75bSale;
+      document.getElementById("refund-complete-title").textContent = "返品完了";
+      document.getElementById("refund-complete-print-btn").textContent = "返品伝票を印刷する";
+      document.getElementById("refund-complete-summary").textContent =
+        `返品合計: -¥${v75bGrandTotal.toLocaleString()}`;
+      document.getElementById("refund-complete-modal").classList.remove("hidden");
+      await renderAdminSales().catch(() => {});
+    } catch (v75bErr) {
+      console.error("[v75bResumeItemRefund]", v75bErr);
+      alert(`返品処理に失敗しました。販売履歴からもう一度「返品」を押すと再実行できます。\n${v75bErr?.message || v75bErr}`);
+    } finally {
+      v75bItemRefundInFlight = false;
+    }
   };
 
   window.printCompletedRefundSlip = () => {
@@ -4563,6 +5303,7 @@ tr.prod-drag-over {
 
   let checkoutInProgress = false;
   async function completeCheckoutOnce() {
+    v75cSyncPrepaidSplitPayments();
     if (splitBillSession) {
       window.confirmSplitBillShare();
       return;
@@ -4762,6 +5503,7 @@ tr.prod-drag-over {
       createdAt: new Date().toISOString()
     };
 
+    saleRecord.v75aSaleDocId = v75aNewSaleDocId(transactionId);
     lastCompletedSale = saleRecord;
 
     const pendingOrderIds = [...loadedOrderDocIds];
@@ -4836,9 +5578,8 @@ tr.prod-drag-over {
           });
           reservedSettlementDone = true;
         } else {
-          const salesCol = collection(db, "stores", storeId, "sales");
-          const docRef = await addDoc(salesCol, saleRecord);
-          saleRecord.id = docRef.id;
+          const v75aSaleResult = await v75aSaveSaleOnce(saleRecord);
+          saleRecord.id = v75aSaleResult.id;
           for (const entry of orderUpdates) {
             await updateDoc(doc(db, "stores", storeId, "orders", entry.orderId), entry.data);
           }
@@ -4990,6 +5731,14 @@ tr.prod-drag-over {
           enqueuePosOfflineTask({
             kind: "memberUpdate",
             memberId: settlementMember.id,
+            v75aIdempotencyKey: saleRecord.v75aSaleDocId || transactionId,
+            balanceDelta: -newBalanceUsed,
+            pointsDelta: earnedPointsNow - newPointsUsed,
+            balanceUsed: newBalanceUsed,
+            pointsUsed: newPointsUsed,
+            earnedPoints: earnedPointsNow,
+            stampDelta: stampDeltaNew,
+            couponCode: settlementCouponCode,
             nextBalance,
             nextPoints,
             logEntry: memberLogEntry
@@ -5004,7 +5753,8 @@ tr.prod-drag-over {
             earnedPoints: earnedPointsNow,
             stampDelta: stampDeltaNew,
             couponCode: settlementCouponCode,
-            logEntry: memberLogEntry
+            logEntry: memberLogEntry,
+            v75aIdempotencyKey: saleRecord.v75aSaleDocId || transactionId
           });
           upsertMember(settlementMember);
         }
@@ -5016,6 +5766,14 @@ tr.prod-drag-over {
         enqueuePosOfflineTask({
           kind: "memberUpdate",
           memberId: settlementMember.id,
+          v75aIdempotencyKey: saleRecord.v75aSaleDocId || transactionId,
+          balanceDelta: -newBalanceUsed,
+          pointsDelta: earnedPointsNow - newPointsUsed,
+          balanceUsed: newBalanceUsed,
+          pointsUsed: newPointsUsed,
+          earnedPoints: earnedPointsNow,
+          stampDelta: stampDeltaNew,
+          couponCode: settlementCouponCode,
           nextBalance,
           nextPoints,
           logEntry: memberLogEntry
@@ -5753,8 +6511,8 @@ tr.prod-drag-over {
             subtotal: Number(order.subtotal || 0),
             totalDiscount: Number(order.couponDiscount || 0),
             grandTotal: Number(order.totalAmount || 0),
-            tax: 0,
-            taxBreakdown: [],
+            tax: v75dOrderTaxBreakdown(order).reduce((s, t) => s + t.taxAmount, 0),
+            taxBreakdown: v75dOrderTaxBreakdown(order),
             paymentMethod: orderPaymentLabel(order),
             payments,
             memberId: order.memberId || managedMember.id,
@@ -6260,29 +7018,133 @@ tr.prod-drag-over {
   function lastRemoteCommandStorageKey() {
     return `rapireji_last_remote_command:${storeId || "unknown"}:${deviceId}`;
   }
+  function v75cSeenRemoteCommandStorageKey() {
+    return `rapireji_seen_remote_commands:${storeId || "unknown"}:${deviceId}`;
+  }
+  function v75cIsCheckoutCompleteVisible() {
+    const el = document.getElementById("checkout-complete-modal");
+    return Boolean(el && !el.classList.contains("hidden"));
+  }
+  function v75cLoadSeenRemoteCommandIds() {
+    try {
+      const v75cSaved = JSON.parse(localStorage.getItem(v75cSeenRemoteCommandStorageKey()) || "[]");
+      if (Array.isArray(v75cSaved)) {
+        v75cSaved.forEach(id => { if (id) v75cSeenRemoteCommandIds.add(String(id)); });
+      }
+    } catch (_) {}
+    if (lastRemoteCommandId) v75cSeenRemoteCommandIds.add(lastRemoteCommandId);
+  }
+  function v75cRememberSeenRemoteCommandId(id) {
+    if (!id) return;
+    v75cSeenRemoteCommandIds.add(id);
+    while (v75cSeenRemoteCommandIds.size > 200) {
+      v75cSeenRemoteCommandIds.delete(v75cSeenRemoteCommandIds.values().next().value);
+    }
+    try {
+      localStorage.setItem(v75cSeenRemoteCommandStorageKey(),
+        JSON.stringify([...v75cSeenRemoteCommandIds]));
+    } catch (_) {}
+  }
+  // 成功したコマンドだけを「最後に実行したコマンド」として記録する
   function rememberRemoteCommandId(id) {
     lastRemoteCommandId = id;
+    v75cLastSuccessfulRemoteCommandId = id;
     try { localStorage.setItem(lastRemoteCommandStorageKey(), id); } catch (_) {}
+    v75cRememberSeenRemoteCommandId(id);
+  }
+  function v75cRecordRemoteCommandAck(cmd, ok, reason) {
+    v75cRemoteCommandAcks = [
+      ...v75cRemoteCommandAcks.filter(ack => ack.id !== cmd.id),
+      { id: cmd.id, ok: Boolean(ok), reason: ok ? "" : String(reason || "not-executed"),
+        at: new Date().toISOString() }
+    ].slice(-30);
+    if (ok) rememberRemoteCommandId(cmd.id);
+    else v75cRememberSeenRemoteCommandId(cmd.id);
+  }
+  // 処理済みコマンドをキューから外す。管轄の追記と競合しないよう
+  // トランザクションで読み直してから、処理済みIDだけを取り除く。
+  function v75cScheduleRemoteCommandQueueTrim(id) {
+    if (!id) return;
+    v75cPendingRemoteCommandTrimIds.add(id);
+    if (v75cRemoteCommandTrimTimer) return;
+    v75cRemoteCommandTrimTimer = setTimeout(async () => {
+      v75cRemoteCommandTrimTimer = null;
+      const v75cIds = [...v75cPendingRemoteCommandTrimIds];
+      v75cPendingRemoteCommandTrimIds.clear();
+      if (!storeId || !v75cIds.length) return;
+      try {
+        await runTransaction(db, async (tx) => {
+          const v75cRef = getDeviceOpsDocRef(storeId);
+          const v75cSnap = await tx.get(v75cRef);
+          if (!v75cSnap.exists()) return;
+          const v75cQueue = Array.isArray(v75cSnap.data().remoteCommandQueue)
+            ? v75cSnap.data().remoteCommandQueue : [];
+          const v75cNextQueue = v75cQueue.filter(c => c && c.id && !v75cIds.includes(c.id));
+          if (v75cNextQueue.length !== v75cQueue.length) {
+            tx.update(v75cRef, { remoteCommandQueue: v75cNextQueue });
+          }
+        });
+      } catch (e) {
+        console.error("[remoteCommandQueue trim] error", e);
+      }
+    }, 800);
+  }
+  function v75cEnqueueRemoteCommand(cmd, isFirstSnapshot) {
+    if (!cmd || !cmd.id || v75cSeenRemoteCommandIds.has(cmd.id)) return;
+    // 受付時点で既読にし、同じコマンドを二重に積まない。永続化は
+    // ack記録時に行うので、実行前に落ちた場合は再起動後に
+    // 「実行されなかった」として失敗ackが返る。
+    v75cSeenRemoteCommandIds.add(cmd.id);
+    v75cRemoteCommandChain = v75cRemoteCommandChain.then(async () => {
+      let v75cResult;
+      try {
+        const v75cCreatedMs = Date.parse(cmd.createdAt || "");
+        if (isFirstSnapshot) {
+          // 再読み込み前からあったコマンドは再実行しない（v48の仕様維持）
+          v75cResult = { ok: false, reason: "before-reload" };
+        } else if (Number.isFinite(v75cCreatedMs) && Date.now() - v75cCreatedMs > 5 * 60 * 1000) {
+          v75cResult = { ok: false, reason: "expired" };
+        } else {
+          v75cResult = await executeRemoteCommand(cmd);
+        }
+      } catch (e) {
+        console.error("[remoteCommand] error", e);
+        v75cResult = { ok: false, reason: "error" };
+      }
+      v75cRecordRemoteCommandAck(cmd, v75cResult?.ok, v75cResult?.reason);
+      publishCurrentCustomerDisplay();
+      v75cScheduleRemoteCommandQueueTrim(cmd.id);
+    }).catch(() => {});
   }
   function startRemoteCommandListener() {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     if (remoteCommandUnsubscribe) return;
-    try { lastRemoteCommandId = localStorage.getItem(lastRemoteCommandStorageKey()) || ""; } catch (_) {}
+    try {
+      lastRemoteCommandId = localStorage.getItem(lastRemoteCommandStorageKey()) || "";
+      v75cLastSuccessfulRemoteCommandId = lastRemoteCommandId;
+    } catch (_) {}
+    v75cLoadSeenRemoteCommandIds();
     let firstSnapshot = true;
     remoteCommandUnsubscribe = onSnapshot(getDeviceOpsDocRef(storeId), (snap) => {
-      const cmd = snap.exists() ? snap.data().remoteCommand : null;
+      const v75cData = snap.exists() ? snap.data() : null;
       const isFirst = firstSnapshot;
       firstSnapshot = false;
-      if (!cmd || !cmd.id || cmd.id === lastRemoteCommandId) return;
-      rememberRemoteCommandId(cmd.id);
-      // The command already sitting in the device document when this page
-      // loaded was issued before the reload; executing it again would
-      // repeat its effect (charge, discount, quantity, ...).
-      if (isFirst) return;
-      const createdMs = Date.parse(cmd.createdAt || "");
-      if (Number.isFinite(createdMs) && Date.now() - createdMs > 5 * 60 * 1000) return;
-      executeRemoteCommand(cmd);
-      publishCurrentCustomerDisplay();
+      if (!v75cData) return;
+      const v75cQueue = Array.isArray(v75cData.remoteCommandQueue)
+        ? v75cData.remoteCommandQueue : [];
+      const v75cLegacy = v75cData.remoteCommand?.id ? v75cData.remoteCommand : null;
+      const v75cCommands = [...v75cQueue];
+      // 旧版管轄が書く単一スロット形式も読む（キューと重複する場合は除く）
+      if (v75cLegacy && !v75cCommands.some(c => c && c.id === v75cLegacy.id)) {
+        v75cCommands.push(v75cLegacy);
+      }
+      v75cCommands.forEach(cmd => {
+        if (cmd?.id && v75cSeenRemoteCommandIds.has(cmd.id)) {
+          if (isFirst) v75cScheduleRemoteCommandQueueTrim(cmd.id);
+        } else {
+          v75cEnqueueRemoteCommand(cmd, isFirst);
+        }
+      });
     }, () => {});
     setInterval(() => {
       updatePosOfflineQueueUI();
@@ -6291,7 +7153,7 @@ tr.prod-drag-over {
   }
   async function applyRemoteMember(memberCode) {
     const code = String(memberCode || "").trim().toUpperCase();
-    if (!code || !memberQrAvailable()) return;
+    if (!code || !memberQrAvailable()) return false;
     let member = null;
     try {
       member = await lookupMemberByCode(code);
@@ -6299,17 +7161,17 @@ tr.prod-drag-over {
       console.error("[applyRemoteMember] error", err);
       alert("会員情報を読み込めませんでした。通信状況を確認してください。");
       publishCurrentCustomerDisplay();
-      return;
+      return false;
     }
     if (!member) {
       alert(`会員番号「${code}」が見つかりません。`);
       publishCurrentCustomerDisplay();
-      return;
+      return false;
     }
     if (member.suspended || member.qrEnabled === false) {
       alert("この会員カードは利用できません。");
       publishCurrentCustomerDisplay();
-      return;
+      return false;
     }
     activeMember = member;
     syncFeatureUi();
@@ -6321,8 +7183,137 @@ tr.prod-drag-over {
     renderProducts();
     writeAuditLog("remote_member_qr", code);
     publishCurrentCustomerDisplay();
+    return true;
   }
-  function executeRemoteCommand(cmd) {
+  const v75cKnownRemoteCommandTypes = new Set([
+    "ackStaffCall", "globalDiscount", "itemDiscount", "clearDiscount",
+    "clearGlobalDiscount", "clearItemDiscount", "toggleAutoDiscount",
+    "applyMember", "chargeMember", "clearMember", "openMemberQrScanner",
+    "openBarcodeScanner", "openOrderLookup", "loadMobileOrder", "clearCart",
+    "exitSelfCheckout", "staffOperating", "addProduct", "changeQty", "setQty",
+    "toggleSplitPayment", "addSplitPayment", "removeSplitPayment",
+    "applySplitBill", "cancelSplitBill", "setSplitBillExactCash",
+    "setCashDeposit", "returnToSelfCheckout", "openCheckout", "closeCheckout",
+    "selectPayment", "cashExact", "completeCheckout", "nextCustomer"
+  ]);
+  // 完了画面中に許可するのは既存仕様で操作できるものだけ:
+  // 次の会計へ・操作終了／開始（staffOperating）・呼び出し対応済み。
+  // レシート／領収書印刷は管轄側ローカル処理のためコマンドではない。
+  const v75cCompletedAllowedRemoteCommandTypes = new Set([
+    "nextCustomer", "staffOperating", "ackStaffCall"
+  ]);
+  async function executeRemoteCommand(cmd) {
+    if (!cmd || !v75cKnownRemoteCommandTypes.has(cmd.type)) {
+      return { ok: false, reason: "unknown-type" };
+    }
+    const v75cCompleted = v75cIsCheckoutCompleteVisible();
+    if (v75cCompleted && !v75cCompletedAllowedRemoteCommandTypes.has(cmd.type)) {
+      return { ok: false, reason: "checkout-completed" };
+    }
+    if (cmd.type === "nextCustomer" && !v75cCompleted) {
+      return { ok: false, reason: "not-completed" };
+    }
+    if (["itemDiscount", "clearItemDiscount", "changeQty", "setQty"].includes(cmd.type)
+        && !cart[Number(cmd.index)]) {
+      return { ok: false, reason: "item-not-found" };
+    }
+    if (cmd.type === "addProduct"
+        && !(storeData.products || []).some(p => p.id === cmd.productId)) {
+      return { ok: false, reason: "product-not-found" };
+    }
+    if (cmd.type === "applySplitBill" && !selectedPayment) {
+      return { ok: false, reason: "payment-not-selected" };
+    }
+    if (cmd.type === "setSplitBillExactCash" && !splitBillSession) {
+      return { ok: false, reason: "split-bill-not-active" };
+    }
+    const v75cBefore = {
+      cartQty: cart.reduce((sum, item) => sum + Math.max(0, Number(item.qty || 0)), 0),
+      itemRef: cart[Number(cmd.index)] || null,
+      itemQty: cart[Number(cmd.index)] ? Number(cart[Number(cmd.index)].qty || 0) : null,
+      splitPaymentsLength: splitPayments.length,
+      splitBillIndex: splitBillSession ? splitBillSession.index : null
+    };
+    let v75cResult = null;
+    try {
+      v75cResult = await v75cExecuteRemoteCommandInner(cmd);
+    } catch (e) {
+      console.error("[executeRemoteCommand] error", e);
+      return { ok: false, reason: "error" };
+    }
+    // 会計確定など、完了処理が非同期に走る場合は終わるまで次を実行しない
+    const v75cWaitStartedAt = Date.now();
+    while (checkoutInProgress && Date.now() - v75cWaitStartedAt < 60000) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (checkoutInProgress) return { ok: false, reason: "checkout-in-progress" };
+    if (v75cResult && typeof v75cResult === "object" && "ok" in v75cResult) {
+      return v75cResult.ok
+        ? { ok: true }
+        : { ok: false, reason: v75cResult.reason || "not-executed" };
+    }
+    const v75cCheckoutVisible =
+      !document.getElementById("checkout-modal")?.classList.contains("hidden");
+    const v75cCompleteVisible = v75cIsCheckoutCompleteVisible();
+    if (cmd.type === "addProduct") {
+      const v75cAfterQty = cart.reduce(
+        (sum, item) => sum + Math.max(0, Number(item.qty || 0)), 0);
+      if (v75cAfterQty <= v75cBefore.cartQty) return { ok: false, reason: "not-added" };
+    } else if (cmd.type === "changeQty") {
+      if (Number(cmd.delta || 0) !== 0 && v75cBefore.itemRef
+          && cart.includes(v75cBefore.itemRef)
+          && Number(v75cBefore.itemRef.qty || 0) === v75cBefore.itemQty) {
+        return { ok: false, reason: "qty-not-changed" };
+      }
+    } else if (cmd.type === "setQty") {
+      const v75cRequestedQty = Math.floor(Number(cmd.qty));
+      if (!Number.isFinite(v75cRequestedQty)) return { ok: false, reason: "invalid-qty" };
+      if (v75cRequestedQty <= 0) {
+        if (v75cBefore.itemRef && cart.includes(v75cBefore.itemRef)) {
+          return { ok: false, reason: "qty-not-changed" };
+        }
+      } else if (!v75cBefore.itemRef || !cart.includes(v75cBefore.itemRef)
+          || Number(v75cBefore.itemRef.qty || 0) !== v75cRequestedQty) {
+        return { ok: false, reason: "qty-not-changed" };
+      }
+    } else if (cmd.type === "addSplitPayment") {
+      if (splitPayments.length <= v75cBefore.splitPaymentsLength && !v75cCompleteVisible) {
+        return { ok: false, reason: "split-payment-not-added" };
+      }
+    } else if (cmd.type === "removeSplitPayment") {
+      if (splitPayments.length >= v75cBefore.splitPaymentsLength) {
+        return { ok: false, reason: "split-payment-not-removed" };
+      }
+    } else if (cmd.type === "applySplitBill") {
+      if (!splitBillSession) return { ok: false, reason: "split-bill-not-started" };
+    } else if (cmd.type === "openCheckout") {
+      const v75cRefundCompleteVisible =
+        !document.getElementById("refund-complete-modal")?.classList.contains("hidden");
+      if (!v75cCheckoutVisible && !v75cCompleteVisible && !v75cRefundCompleteVisible) {
+        return { ok: false, reason: "checkout-not-opened" };
+      }
+    } else if (cmd.type === "completeCheckout") {
+      const v75cSharePaid = splitPayments.length > v75cBefore.splitPaymentsLength
+        || (splitBillSession && v75cBefore.splitBillIndex !== null
+          && splitBillSession.index > v75cBefore.splitBillIndex);
+      if (!v75cCompleteVisible && !v75cSharePaid) {
+        return { ok: false, reason: "checkout-not-completed" };
+      }
+    } else if (cmd.type === "nextCustomer") {
+      if (v75cCompleteVisible) return { ok: false, reason: "still-completed" };
+    } else if (cmd.type === "openMemberQrScanner" || cmd.type === "openBarcodeScanner") {
+      if (document.getElementById("barcode-scanner-modal")?.classList.contains("hidden")) {
+        return { ok: false, reason: "scanner-not-opened" };
+      }
+    } else if (cmd.type === "openOrderLookup") {
+      if (document.getElementById("order-lookup-modal")?.classList.contains("hidden")) {
+        return { ok: false, reason: "order-lookup-not-opened" };
+      }
+    }
+    publishCurrentCustomerDisplay();
+    return { ok: true };
+  }
+  async function v75cExecuteRemoteCommandInner(cmd) {
     if (cmd.type === "ackStaffCall") {
       staffCallActive = false;
       document.getElementById("staff-call-overlay")?.classList.add("hidden");
@@ -6362,11 +7353,13 @@ tr.prod-drag-over {
       updateCheckoutDisplay();
       writeAuditLog("remote_auto_discount", `${cmd.ruleId} ${cmd.disabled ? "OFF" : "ON"}`);
     } else if (cmd.type === "applyMember") {
-      void applyRemoteMember(cmd.memberCode);
+      return { ok: await applyRemoteMember(cmd.memberCode), reason: "member-not-applied" };
     } else if (cmd.type === "chargeMember") {
-      void (async () => {
+      return await (async () => {
         const chargeAmount = Math.floor(Number(cmd.amount || 0));
-        if (!cmd.memberCode || !Number.isFinite(chargeAmount) || chargeAmount <= 0) return;
+        if (!cmd.memberCode || !Number.isFinite(chargeAmount) || chargeAmount <= 0) {
+          return { ok: false, reason: "invalid-charge" };
+        }
         if (activeMember?.memberCode !== cmd.memberCode) {
           await applyRemoteMember(cmd.memberCode);
         }
@@ -6374,10 +7367,11 @@ tr.prod-drag-over {
         // intended member could not be applied (suspended, not found...).
         if (activeMember?.memberCode !== cmd.memberCode) {
           publishCurrentCustomerDisplay();
-          return;
+          return { ok: false, reason: "member-not-applied" };
         }
-        await performMemberCharge(chargeAmount);
+        const v75cCharged = await performMemberCharge(chargeAmount);
         publishCurrentCustomerDisplay();
+        return { ok: Boolean(v75cCharged), reason: "charge-failed" };
       })();
     } else if (cmd.type === "clearMember") {
       activeMember = null;
@@ -6390,27 +7384,32 @@ tr.prod-drag-over {
     } else if (cmd.type === "openMemberQrScanner") {
       if (memberQrAvailable()) {
         document.getElementById("staff-operating-overlay")?.classList.add("hidden");
-        void window.openBarcodeScannerModal("member");
+        await window.openBarcodeScannerModal("member");
       } else {
         alert("会員QR機能は現在OFFです。");
+        return { ok: false, reason: "member-qr-off" };
       }
     } else if (cmd.type === "openBarcodeScanner") {
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
-      void window.openBarcodeScannerModal("pos");
+      await window.openBarcodeScannerModal("pos");
     } else if (cmd.type === "openOrderLookup") {
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
-      void window.openOrderLookupModal();
+      await window.openOrderLookupModal();
     } else if (cmd.type === "loadMobileOrder") {
-      void (async () => {
+      return await (async () => {
         const orders = await fetchActiveOrders();
         const order = orders.find(o => o.id === cmd.orderId)
           || orders.find(o => String(o.orderCode) === String(cmd.orderCode || ""));
         if (!order) {
           alert("該当する未完了の注文番号が見つかりません");
-          return;
+          return { ok: false, reason: "order-not-found" };
         }
+        if (loadedOrderDocIds.includes(order.id)) return { ok: true };
         await loadOrderIntoCart(order.id, order, { skipPendingConfirm: true });
         publishCurrentCustomerDisplay();
+        return loadedOrderDocIds.includes(order.id)
+          ? { ok: true }
+          : { ok: false, reason: "order-not-loaded" };
       })();
     } else if (cmd.type === "clearCart") {
       clearCart();
@@ -6420,7 +7419,7 @@ tr.prod-drag-over {
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
       void window.closeBarcodeScannerModal();
       document.getElementById("order-lookup-modal")?.classList.add("hidden");
-      exitSelfCheckoutToStaffMode();
+      await exitSelfCheckoutToStaffMode();
     } else if (cmd.type === "staffOperating") {
       staffOperating = Boolean(cmd.on);
       document.getElementById("staff-operating-overlay")?.classList.toggle("hidden", !staffOperating);
@@ -6428,7 +7427,7 @@ tr.prod-drag-over {
         staffCallActive = false;
         document.getElementById("staff-call-overlay")?.classList.add("hidden");
       } else {
-        void window.closeBarcodeScannerModal();
+        await window.closeBarcodeScannerModal();
         document.getElementById("order-lookup-modal")?.classList.add("hidden");
       }
     } else if (cmd.type === "addProduct") {
@@ -6478,9 +7477,9 @@ tr.prod-drag-over {
     } else if (cmd.type === "returnToSelfCheckout") {
       staffOperating = false;
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
-      void window.enableSelfCheckout();
+      await window.enableSelfCheckout();
     } else if (cmd.type === "openCheckout") {
-      window.openCheckoutModal();
+      await window.openCheckoutModal();
     } else if (cmd.type === "closeCheckout") {
       closeModal("checkout-modal");
     } else if (cmd.type === "selectPayment") {
@@ -6497,10 +7496,9 @@ tr.prod-drag-over {
         updateCheckoutDisplay();
       }
     } else if (cmd.type === "completeCheckout") {
-      void window.completeCheckout();
+      await window.completeCheckout();
     } else if (cmd.type === "nextCustomer") {
-      closeModal("checkout-complete-modal");
-      clearCart();
+      window.goToNextCheckout();
     }
     publishCurrentCustomerDisplay();
   }
@@ -6542,18 +7540,23 @@ tr.prod-drag-over {
   const selfMonitorCommandWarningByDevice = {};
   window.sendRemoteCommand = async (registerId, type, extra = {}) => {
     const commandId = `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    selfMonitorPendingCommandByDevice[registerId] = { id: commandId, at: Date.now() };
+    const v75cCommand = {
+      id: commandId,
+      type, ...extra, createdAt: new Date().toISOString()
+    };
+    const v75cPending = selfMonitorPendingCommandByDevice[registerId]
+      || (selfMonitorPendingCommandByDevice[registerId] = {});
+    v75cPending[commandId] = Date.now();
     delete selfMonitorCommandWarningByDevice[registerId];
     try {
       await setDoc(doc(db, "stores", storeId, "devices", registerId), {
-        remoteCommand: {
-          id: commandId,
-          type, ...extra, createdAt: new Date().toISOString()
-        }
+        remoteCommand: v75cCommand,
+        remoteCommandQueue: arrayUnion(v75cCommand)
       }, { merge: true });
     } catch (err) {
       console.error("[sendRemoteCommand] error", err);
       showAuthExpiredNotice(err);
+      delete v75cPending[commandId];
       selfMonitorCommandWarningByDevice[registerId] = true;
       if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
     }
@@ -7133,13 +8136,25 @@ tr.prod-drag-over {
   }
   function selfMonitorWarningHtml(d) {
     const ack = d.selfCheckoutState?.selfCheckout?.lastRemoteCommandId || "";
-    const pendingCmd = selfMonitorPendingCommandByDevice[d.id];
-    if (pendingCmd && ack && ack === pendingCmd.id) {
+    const v75cAcks = Array.isArray(d.selfCheckoutState?.selfCheckout?.remoteCommandAcks)
+      ? d.selfCheckoutState.selfCheckout.remoteCommandAcks : [];
+    const v75cPending = selfMonitorPendingCommandByDevice[d.id] || {};
+    Object.keys(v75cPending).forEach(v75cCommandId => {
+      const v75cAck = v75cAcks.find(entry => entry && entry.id === v75cCommandId);
+      if (v75cAck?.ok || (ack && ack === v75cCommandId)) {
+        delete v75cPending[v75cCommandId];
+      } else if (v75cAck && !v75cAck.ok) {
+        delete v75cPending[v75cCommandId];
+        selfMonitorCommandWarningByDevice[d.id] = true;
+      }
+    });
+    if (!Object.keys(v75cPending).length) {
       delete selfMonitorPendingCommandByDevice[d.id];
-      delete selfMonitorCommandWarningByDevice[d.id];
     }
     const commandNotDelivered = Boolean(selfMonitorCommandWarningByDevice[d.id])
-      || Boolean(pendingCmd && Date.now() - pendingCmd.at > 20000);
+      || Object.values(v75cPending).some(at => Date.now() - at > 20000);
+    const v75cDeviceVersion = d.selfCheckoutState?.selfCheckout?.appVersion
+      || d.selfCheckoutState?.appVersion || d.appVersion || "";
     const ms = selfMonitorDeviceUpdatedMs(d);
     const timeText = ms ? new Date(ms).toLocaleTimeString("ja-JP") : "不明";
     const stale = selfMonitorDeviceStale(d);
@@ -7147,6 +8162,7 @@ tr.prod-drag-over {
     const lines = [
       `<div style="font-size:12px; color:${stale ? "var(--red)" : "var(--dark-gray)"}; margin:4px 0;">最終更新: ${escapeHtml(timeText)}</div>`
     ];
+    if (v75cDeviceVersion !== APP_VERSION) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">端末の版が違います（端末: ${escapeHtml(v75cDeviceVersion || "不明")} / 管轄: ${APP_VERSION}）</div>`);
     if (stale) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">通信が途絶えています</div>`);
     if (queueCount > 0) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">未送信のデータがあります（${queueCount}件）</div>`);
     if (commandNotDelivered) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">操作が端末に届いていない可能性があります</div>`);
@@ -7254,7 +8270,7 @@ tr.prod-drag-over {
         if (selfMonitorDevices.length !== before
             || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)
             || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).active && selfMonitorDeviceStale(d))
-            || Object.values(selfMonitorPendingCommandByDevice).some(p => Date.now() - p.at > 20000)) {
+            || Object.values(selfMonitorPendingCommandByDevice).some(p => Object.values(p || {}).some(at => Date.now() - at > 20000))) {
           renderSelfMonitorCards();
         }
       }, 10000);
@@ -7637,7 +8653,76 @@ tr.prod-drag-over {
     await loadOrderIntoCart(order.id, order);
   };
 
+  function v75cLoadedOrderCouponTotal() {
+    return Object.values(loadedOrdersMeta || {}).reduce(
+      (sum, order) => sum + Math.max(0, Math.round(Number(order.couponDiscount || 0))), 0);
+  }
+  // 読み込んだ注文のクーポンは上書きせず、全注文分を合計する。既に手動で
+  // 適用されていたクーポン（別コード）はその額を足して併用する。同一コード
+  // の場合は同じクーポンの二重計上になるため大きい方だけを残す。
+  function v75cSyncLoadedOrderCoupon(v75cManualCoupon) {
+    const v75cLoadedTotal = v75cLoadedOrderCouponTotal();
+    if (v75cLoadedTotal <= 0) return;
+    const v75cPrev = appliedCoupon?.v75cFromLoadedOrders ? appliedCoupon : null;
+    const v75cManualAmount = Math.max(0, Math.round(Number(
+      v75cPrev?.v75cManualCouponAmount ?? v75cManualCoupon?.amount ?? 0)));
+    const v75cManualCode = String(
+      v75cPrev?.v75cManualCouponCode ?? v75cManualCoupon?.code ?? "");
+    const v75cLoadedCodes = Object.values(loadedOrdersMeta || {})
+      .map(order => String(order.couponCode || "").toUpperCase()).filter(Boolean);
+    const v75cSameCode = Boolean(v75cManualCode)
+      && v75cLoadedCodes.includes(v75cManualCode.toUpperCase());
+    appliedCoupon = {
+      code: v75cManualCode
+        || Object.values(loadedOrdersMeta || {}).find(order => order.couponCode)?.couponCode
+        || "",
+      type: "yen",
+      discountAmount: v75cSameCode
+        ? Math.max(v75cLoadedTotal, v75cManualAmount)
+        : v75cLoadedTotal + v75cManualAmount,
+      v75cFromLoadedOrders: true,
+      v75cManualCouponAmount: v75cManualAmount,
+      v75cManualCouponCode: v75cManualCode
+    };
+  }
+  // 注文読み込み後に手動クーポンを適用した場合も、注文クーポンを消さずに足す。
+  function v75cApplyManualCoupon(coupon) {
+    if (!appliedCoupon?.v75cFromLoadedOrders || v75cLoadedOrderCouponTotal() <= 0) {
+      appliedCoupon = coupon;
+      return;
+    }
+    const v75cPrev = appliedCoupon;
+    appliedCoupon = coupon;
+    const v75cManualAmount = Math.max(0, Math.round(Number(
+      calculateTotals().couponDiscountAmount || 0)));
+    appliedCoupon = {
+      ...v75cPrev,
+      code: coupon.code || v75cPrev.code || "",
+      v75cManualCouponAmount: v75cManualAmount,
+      v75cManualCouponCode: coupon.code || ""
+    };
+    v75cSyncLoadedOrderCoupon(null);
+  }
+  // 事前支払いを支払い内訳へ反映する。既存の prepaid 明細は現在の
+  // 読み込み済み注文の合計で置き換えるため、会計画面が開いていても
+  // 閉じていても二重に入らない。手動の併用・割り勘明細は残す。
+  // 事前支払い額が変わった場合は、旧残額で組んだ割り勘を解除する
+  // （支払い済みの人の分は明細として残る）。
+  function v75cSyncPrepaidSplitPayments() {
+    const v75cPrepaid = loadedPrepaidSplitPayments();
+    const v75cExistingPrepaid = splitPayments.filter(p => p.prepaid);
+    const v75cKey = (list) => JSON.stringify(list.map(p => [p.method, Math.round(Number(p.amount || 0))]));
+    const v75cChanged = v75cKey(v75cPrepaid) !== v75cKey(v75cExistingPrepaid);
+    splitPayments = [...v75cPrepaid, ...splitPayments.filter(p => !p.prepaid)];
+    if (v75cPrepaid.length) isSplitPaymentOpen = true;
+    if (v75cChanged && splitBillSession) splitBillSession = null;
+    return v75cChanged;
+  }
+
   async function loadOrderIntoCart(docId, orderData, options = {}) {
+    if (checkoutInProgress || v75cIsCheckoutCompleteVisible()) {
+      return alert("会計処理中は読み込めません。会計完了画面を閉じてから読み込んでください。");
+    }
     if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid") {
       return alert(`注文番号「${orderData.orderCode}」は会計完了しています。`);
     }
@@ -7654,6 +8739,9 @@ tr.prod-drag-over {
     if (loadedOrderDocIds.includes(docId)) {
       return alert(`注文番号「${orderData.orderCode}」はすでにカートに追加されています。`);
     }
+    const v75cManualCouponBeforeLoad = appliedCoupon && !appliedCoupon.v75cFromLoadedOrders
+      ? { code: appliedCoupon.code || "", amount: calculateTotals().couponDiscountAmount || 0 }
+      : null;
     loadedOrderDocIds.push(docId);
     loadedOrdersMeta[docId] = { id: docId, ...orderData };
     (orderData.items || []).forEach(i => {
@@ -7679,20 +8767,27 @@ tr.prod-drag-over {
         });
       }
     });
-    if (orderData.couponDiscount > 0) {
-      appliedCoupon = { code: orderData.couponCode || "", type: "yen", discountAmount: Math.round(Number(orderData.couponDiscount || 0)) };
-    }
+    v75cSyncLoadedOrderCoupon(v75cManualCouponBeforeLoad);
     if (orderData.memberId) {
       try {
-        activeMember = await loadMergedMemberById(orderData.memberId);
+        activeMember = await loadMergedMemberById(orderData.memberId) || null;
       } catch (e) {
         console.error("[loadOrderIntoCart] member load error", e);
+        // 前のお客様の会員を残さない（ポイント・精算の誤付与防止）
+        activeMember = null;
+      }
+      if (!activeMember
+          && (selectedPayment === "カード残高利用" || selectedPayment === "ポイント利用")) {
+        selectedPayment = "現金";
       }
     }
+    v75cSyncPrepaidSplitPayments();
     renderCart();
     renderLoadedOrderNotice();
     closeModal("order-lookup-modal");
     updateMobileOrderSaveButtonState();
+    renderPaymentMethods();
+    updateCheckoutDisplay();
   }
 
   window.createMobileOrderFromPos = async () => {
@@ -8502,21 +9597,26 @@ tr.prod-drag-over {
 
   window.deleteAllMembersData = async () => {
     if (!confirm("会員をすべて削除しますか？残高・ポイント・利用履歴・QRも消えます。この操作は元に戻せません。")) return;
-    const members = await fetchMembersForBackup();
-    for (const member of members) {
-      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
-      for (const d of logsSnap.docs) {
-        await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+    try {
+      const members = await fetchMembersForBackup();
+      for (const member of members) {
+        const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+        for (const d of logsSnap.docs) {
+          await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+        }
+        await deleteMemberQrLookup(member).catch(() => {});
+        await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
+        await deleteDoc(doc(db, "stores", storeId, "members", member.id));
       }
-      await deleteMemberQrLookup(member).catch(() => {});
-      await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
-      await deleteDoc(doc(db, "stores", storeId, "members", member.id));
+      activeMember = null;
+      memberDirectory = [];
+      managedMember = null;
+      writeAuditLog("delete_all_members", `${members.length}件`);
+      alert(`会員（${members.length}件）を削除しました。`);
+    } catch (err) {
+      console.error("[deleteAllMembersData] error:", err);
+      alert("会員を削除できませんでした。通信状況を確認してください。");
     }
-    activeMember = null;
-    memberDirectory = [];
-    managedMember = null;
-    writeAuditLog("delete_all_members", `${members.length}件`);
-    alert(`会員（${members.length}件）を削除しました。`);
   };
 
   window.resetStoreSettingsOnly = async () => {
@@ -8573,34 +9673,20 @@ tr.prod-drag-over {
   }
 
   async function fetchCollectionForBackup(name) {
-    if (!storeId) return [];
-    try {
-      const snap = await getDocs(collection(db, "stores", storeId, name));
-      return snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
-    } catch (err) {
-      console.error(`[backup] ${name} error:`, err);
-      return [];
-    }
+    if (!storeId) throw new Error("店舗情報が取得できていません");
+    const snap = await getDocs(collection(db, "stores", storeId, name));
+    return snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
   }
 
   async function fetchMembersForBackup() {
-    if (!storeId) return [];
-    try {
-      const snap = await getDocs(collection(db, "stores", storeId, "members"));
-      const members = await mergeMemberProfiles(snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) })));
-      for (const member of members) {
-        try {
-          const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
-          member.logs = logsSnap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
-        } catch (_) {
-          member.logs = [];
-        }
-      }
-      return members;
-    } catch (err) {
-      console.error("[fetchMembersForBackup] error:", err);
-      return [];
+    if (!storeId) throw new Error("店舗情報が取得できていません");
+    const snap = await getDocs(collection(db, "stores", storeId, "members"));
+    const members = await mergeMemberProfiles(snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) })));
+    for (const member of members) {
+      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+      member.logs = logsSnap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
     }
+    return members;
   }
 
   window.downloadBackupFile = async () => {
@@ -8612,18 +9698,23 @@ tr.prod-drag-over {
       exportedAt: new Date().toISOString(),
       storeId: storeId || ""
     };
-    if (type === "all" || type === "products_only") {
-      payload.storeSettings = sanitizeStoreDataForBackup(storeData);
-      payload.products = Array.isArray(storeData.products) ? storeData.products : [];
-      payload.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
-    }
-    if (type === "all") {
-      payload.sales = await fetchCollectionForBackup("sales");
-      payload.orders = await fetchCollectionForBackup("orders");
-      payload.auditLogs = await fetchCollectionForBackup("auditLogs");
-    }
-    if (type === "all" || type === "members_only") {
-      payload.members = await fetchMembersForBackup();
+    try {
+      if (type === "all" || type === "products_only") {
+        payload.storeSettings = sanitizeStoreDataForBackup(storeData);
+        payload.products = Array.isArray(storeData.products) ? storeData.products : [];
+        payload.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
+      }
+      if (type === "all") {
+        payload.sales = await fetchCollectionForBackup("sales");
+        payload.orders = await fetchCollectionForBackup("orders");
+        payload.auditLogs = await fetchCollectionForBackup("auditLogs");
+      }
+      if (type === "all" || type === "members_only") {
+        payload.members = await fetchMembersForBackup();
+      }
+    } catch (err) {
+      console.error("[downloadBackupFile] error:", err);
+      return alert("バックアップを取得できませんでした。通信状況を確認してください。");
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -8776,36 +9867,41 @@ ${counts}
 
   window.resetAllStoreData = async () => {
     if (!confirm("全データを初期化しますか？設定・商品・販売履歴・注文・会員・操作履歴がすべて消えます。この操作は元に戻せません。")) return;
-    await deleteOrdersWhere(() => true);
-    await deleteAllSalesDocuments();
-    await deleteCollectionDocs("auditLogs");
-    const members = await fetchMembersForBackup();
-    for (const member of members) {
-      const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
-      for (const d of logsSnap.docs) {
-        await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+    try {
+      const members = await fetchMembersForBackup();
+      await deleteOrdersWhere(() => true);
+      await deleteAllSalesDocuments();
+      await deleteCollectionDocs("auditLogs");
+      for (const member of members) {
+        const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
+        for (const d of logsSnap.docs) {
+          await deleteDoc(doc(db, "stores", storeId, "members", member.id, "logs", d.id));
+        }
+        await deleteMemberQrLookup(member).catch(() => {});
+        await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
+        await deleteDoc(doc(db, "stores", storeId, "members", member.id));
       }
-      await deleteMemberQrLookup(member).catch(() => {});
-      await deleteDoc(doc(db, "stores", storeId, "memberProfiles", member.id)).catch(() => {});
-      await deleteDoc(doc(db, "stores", storeId, "members", member.id));
+      activeMember = null;
+      memberDirectory = [];
+      managedMember = null;
+      storeData = createDefaultStoreData();
+      setDeviceCurrentCashier("");
+      const { currentCashier, ...sharedStoreData } = storeData;
+      await setDoc(doc(db, "stores", storeId), sharedStoreData);
+      clearCart();
+      updateHeaderAndUI();
+      loadStoreSettingsToForm();
+      renderAdminProducts();
+      renderAdminInventory();
+      renderStaffTabUI();
+      renderAdminDiscounts();
+      renderAdminPayments();
+      await renderAdminSales().catch(() => {});
+      alert("全データを初期化しました。");
+    } catch (err) {
+      console.error("[resetAllStoreData] error:", err);
+      alert("全データを初期化できませんでした。通信状況を確認してください。");
     }
-    activeMember = null;
-    memberDirectory = [];
-    managedMember = null;
-    storeData = createDefaultStoreData();
-    setDeviceCurrentCashier("");
-    const { currentCashier, ...sharedStoreData } = storeData;
-    await setDoc(doc(db, "stores", storeId), sharedStoreData);
-    clearCart();
-    updateHeaderAndUI();
-    loadStoreSettingsToForm();
-    renderAdminProducts();
-    renderAdminInventory();
-    renderStaffTabUI();
-    renderAdminDiscounts();
-    renderAdminPayments();
-    await renderAdminSales();
-    alert("全データを初期化しました。");
   };
 
   // 担当者タブ操作（モーダルを開かず管理画面内で完結）
@@ -9439,20 +10535,18 @@ ${counts}
     const member = memberDirectory.find(m =>
       (order.memberId && m.id === order.memberId)
       || (order.memberCode && m.memberCode === order.memberCode));
-    const tax = (order.items || []).reduce((sum, item) => {
-      const amount = Math.round(Number(item.price || 0)) * Math.round(Number(item.qty || 0));
-      return sum + calcIncludedTaxInt(amount, taxRateTenths(item.taxRate));
-    }, 0);
+    const v75dTaxBreakdown = v75dOrderTaxBreakdown(order);
+    const tax = v75dTaxBreakdown.reduce((sum, entry) => sum + entry.taxAmount, 0);
     return {
       id: `order-${order.id}`,
       transactionId: order.saleTransactionId || `予約 ${order.orderCode || ""}`.trim(),
       items: order.items || [],
       subtotal: Number(order.subtotal || 0),
-      totalDiscount: Number(order.autoDiscountAmount || 0) + Number(order.couponDiscount || 0),
+      totalDiscount: Number(order.autoDiscountAmount || 0) + Number(order.globalDiscountAmount || 0) + Number(order.couponDiscount || 0),
       autoDiscountAmount: Number(order.autoDiscountAmount || 0),
       grandTotal: Number(order.totalAmount || 0),
       tax,
-      taxBreakdown: [],
+      taxBreakdown: v75dTaxBreakdown,
       paymentMethod: order.paymentStatus === "partial"
         ? orderPaymentLabel(order)
         : "事前支払い（予約）",
@@ -9480,11 +10574,27 @@ ${counts}
     };
   }
 
+  let v75dOrdersFetchFailed = false;
+  async function v75dRefreshSalesForOutput() {
+    await renderAdminSales();
+    if (v75dOrdersFetchFailed) throw new Error("予約注文を取得できませんでした");
+    const v75dHasFilter = Boolean(
+      document.getElementById("sales-filter-start")?.value
+      || document.getElementById("sales-filter-end")?.value
+      || document.getElementById("sales-filter-txid")?.value
+      || document.getElementById("sales-filter-member")?.value);
+    if (v75dHasFilter && typeof window.applySalesFilter === "function") {
+      window.applySalesFilter();
+    }
+  }
+
   async function renderAdminSales() {
+    v75dOrdersFetchFailed = false;
     const [salesSnap, ordersSnap] = await Promise.all([
       getDocs(query(collection(db, "stores", storeId, "sales"), orderBy("createdAt", "desc"))),
       getDocs(collection(db, "stores", storeId, "orders")).catch(e => {
         console.error("[renderAdminSales orders]", e);
+        v75dOrdersFetchFailed = true;
         return { docs: [] };
       })
     ]);
@@ -9564,6 +10674,7 @@ ${counts}
         ? `
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="openSaleDetailModal(${originalIdx})">詳細</button>
           <button type="button" style="padding:4px 6px; font-size:12px;" onclick="reprintRefundSlipFromHistory(${originalIdx})">${s.isItemRefund ? "返品伝票" : s.cancelled ? "キャンセル伝票" : "払い戻し伝票"}</button>
+          ${v75bHasPendingRefundSteps(s) ? `<button type="button" class="danger" style="padding:4px 6px; font-size:12px;" onclick="${s.isItemRefund ? `v75bResumeItemRefund(${originalIdx})` : `refundSale(${originalIdx})`}">${s.isItemRefund ? "返品" : s.cancelled ? "キャンセル" : "払い戻し"}</button>` : ""}
         `
         : s.isReservationSale
           ? `
@@ -9863,6 +10974,12 @@ ${counts}
       || document.getElementById("sales-filter-end").value
       || document.getElementById("sales-filter-txid")?.value
       || document.getElementById("sales-filter-member")?.value);
+    try {
+      await v75dRefreshSalesForOutput();
+    } catch (err) {
+      console.error("[exportSalesToExcel] sales fetch error:", err);
+      return alert("販売履歴を取得できませんでした。通信状況を確認してください。");
+    }
     const sourceRows = hasSalesFilter ? filteredSales : loadedSales;
     const targetRows = sourceRows.filter(s => !s.isReservationSale);
     if (targetRows.length === 0) return alert("出力する完了売上データがありません");
@@ -9903,7 +11020,13 @@ ${counts}
       return row;
     });
 
-    const demographicMembers = await fetchMembersForBackup().catch(() => []);
+    let demographicMembers;
+    try {
+      demographicMembers = await fetchMembersForBackup();
+    } catch (err) {
+      console.error("[exportSalesToExcel] members fetch error:", err);
+      return alert("会員情報を取得できませんでした。通信状況を確認してください。");
+    }
     const memberById = new Map(demographicMembers.map(m => [m.id, m]));
     const memberByCode = new Map(demographicMembers.map(m => [String(m.memberCode || ""), m]));
     const demographicMap = new Map();
@@ -10040,125 +11163,238 @@ ${counts}
   async function performSaleRefund(sale, options = {}) {
     if (!sale?.id) throw new Error("販売履歴が見つかりません");
     const saleRef = doc(db, "stores", storeId, "sales", sale.id);
-    const refundTransactionId = generateTransactionId();
-    let memberRefundSummary = "";
-    let memberWarning = "";
-    const claimedSale = await runTransaction(db, async (tx) => {
-      const snap = await tx.get(saleRef);
-      if (!snap.exists()) throw new Error("販売履歴が見つかりません");
-      const fresh = { id: snap.id, ...snap.data() };
-      if (fresh.refunded) throw new Error(fresh.cancelled
-        ? "この会計はすでにキャンセル済みです"
-        : "この会計はすでに払い戻し済みです");
-      tx.update(saleRef, {
+    const v75bWarnings = [];
+    const v75bClaim = await runTransaction(db, async (v75bTx) => {
+      const v75bSnap = await v75bTx.get(saleRef);
+      if (!v75bSnap.exists()) throw new Error("販売履歴が見つかりません");
+      const v75bFresh = { id: v75bSnap.id, ...v75bSnap.data() };
+      const v75bExistingSteps = v75bFresh.v75bRefundSteps
+        && typeof v75bFresh.v75bRefundSteps === "object"
+        ? v75bFresh.v75bRefundSteps : null;
+      const v75bPending = v75bExistingSteps
+        ? Object.keys(v75bExistingSteps)
+          .filter(v75bKey => v75bExistingSteps[v75bKey] === "pending")
+        : [];
+      if (v75bFresh.refunded) {
+        if (!v75bPending.length) {
+          throw new Error(v75bFresh.cancelled
+            ? "この会計はすでにキャンセル済みです"
+            : "この会計はすでに払い戻し済みです");
+        }
+        return {
+          sale: v75bFresh,
+          refundTransactionId: v75bFresh.refundTransactionId || generateTransactionId(),
+          steps: { ...v75bExistingSteps },
+          resume: v75bFresh.v75bRefundResume || null
+        };
+      }
+      const v75bRefundTransactionId = generateTransactionId();
+      const v75bReservedOrder = options.reservedOrder
+        && isReservedMemberPayment(options.reservedOrder)
+        && options.reservedOrder.memberId
+        ? {
+            id: options.reservedOrder.id || "",
+            memberId: options.reservedOrder.memberId,
+            couponCode: options.reservedOrder.couponCode || ""
+          }
+        : null;
+      const v75bSteps = {
+        orders: "pending",
+        stock: (options.restoreStock !== false && storeData.stockEnabled)
+          ? "pending" : "skip",
+        member: (v75bReservedOrder || v75bFresh.memberId || v75bFresh.memberCode)
+          ? "pending" : "skip"
+      };
+      const v75bResume = {
+        restoreStock: v75bSteps.stock === "pending",
+        reservedOrder: v75bReservedOrder,
+        isCancellation: Boolean(options.isCancellation)
+      };
+      v75bTx.update(saleRef, {
         refunded: true,
         cancelled: Boolean(options.isCancellation),
         cancelledAt: options.isCancellation ? new Date().toISOString() : "",
         refundedAt: new Date().toISOString(),
-        refundTransactionId,
+        refundTransactionId: v75bRefundTransactionId,
         refundedBy: getActiveCashierName(),
-        refundSource: options.source || "sales_history"
+        refundSource: options.source || "sales_history",
+        v75bRefundSteps: v75bSteps,
+        v75bRefundResume: v75bResume
       });
-      return fresh;
+      return {
+        sale: v75bFresh,
+        refundTransactionId: v75bRefundTransactionId,
+        steps: v75bSteps,
+        resume: v75bResume
+      };
     });
+    const claimedSale = v75bClaim.sale;
+    const refundTransactionId = v75bClaim.refundTransactionId;
+    const v75bSteps = { ...v75bClaim.steps };
+    const v75bResume = v75bClaim.resume || {
+      restoreStock: options.restoreStock !== false && storeData.stockEnabled,
+      reservedOrder: options.reservedOrder
+        && isReservedMemberPayment(options.reservedOrder)
+        && options.reservedOrder.memberId
+        ? {
+            id: options.reservedOrder.id || "",
+            memberId: options.reservedOrder.memberId,
+            couponCode: options.reservedOrder.couponCode || ""
+          }
+        : null,
+      isCancellation: Boolean(options.isCancellation)
+    };
+    let memberRefundSummary = claimedSale.memberRefundSummary || "";
 
-    // Cancel linked mobile orders.
-    try {
-      const orderIds = Array.isArray(claimedSale.orderIds) ? claimedSale.orderIds.filter(Boolean) : [];
-      let linkedOrders = [];
-      if (orderIds.length) {
-        for (const orderId of orderIds) {
-          const snap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
-          if (snap.exists()) linkedOrders.push({ id: snap.id, ...snap.data() });
+    if (v75bSteps.orders === "pending") {
+      try {
+        const orderIds = Array.isArray(claimedSale.orderIds)
+          ? claimedSale.orderIds.filter(Boolean) : [];
+        let linkedOrders = [];
+        if (orderIds.length) {
+          for (const orderId of orderIds) {
+            const snap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
+            if (snap.exists()) linkedOrders.push({ id: snap.id, ...snap.data() });
+          }
+        } else if (claimedSale.transactionId) {
+          const snap = await getDocs(collection(db, "stores", storeId, "orders"));
+          snap.forEach(d => {
+            const order = { id: d.id, ...d.data() };
+            if (order.saleTransactionId === claimedSale.transactionId) linkedOrders.push(order);
+          });
         }
-      } else if (claimedSale.transactionId) {
-        const snap = await getDocs(collection(db, "stores", storeId, "orders"));
-        snap.forEach(d => {
-          const order = { id: d.id, ...d.data() };
-          if (order.saleTransactionId === claimedSale.transactionId) linkedOrders.push(order);
-        });
+        for (const order of linkedOrders) {
+          if (order.status === "cancelled") continue;
+          await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
+            status: "cancelled",
+            paymentStatus: ["paid", "partial"].includes(order.paymentStatus) || order.checkoutCompletedAt
+              ? "refunded" : order.paymentStatus,
+            memberPaymentSettlementStatus: isReservedMemberPayment(order)
+              ? "cancelled" : (order.memberPaymentSettlementStatus || ""),
+            cancelledAt: new Date().toISOString(),
+            refundTransactionId,
+            updatedAt: new Date().toISOString()
+          });
+        }
+        await updateDoc(saleRef, { "v75bRefundSteps.orders": "done" });
+        v75bSteps.orders = "done";
+      } catch (v75bErr) {
+        console.error("[performSaleRefund] linked order cancel error", v75bErr);
+        v75bWarnings.push(`注文番号のキャンセルに失敗しました: ${v75bErr?.message || v75bErr}`);
       }
-      for (const order of linkedOrders) {
-        if (order.status === "cancelled") continue;
-        await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
-          status: "cancelled",
-          paymentStatus: ["paid", "partial"].includes(order.paymentStatus) || order.checkoutCompletedAt
-            ? "refunded" : order.paymentStatus,
-          memberPaymentSettlementStatus: isReservedMemberPayment(order)
-            ? "cancelled" : (order.memberPaymentSettlementStatus || ""),
-          cancelledAt: new Date().toISOString(),
-          refundTransactionId,
-          updatedAt: new Date().toISOString()
-        });
-      }
-    } catch (e) {
-      console.error("[performSaleRefund] linked order cancel error", e);
-      memberWarning = `注文番号のキャンセルに失敗しました: ${e?.message || e}`;
     }
 
-    if (options.restoreStock !== false && storeData.stockEnabled) {
-      (claimedSale.items || []).forEach(item => {
-        const prod = storeData.products.find(p => p.id === item.productId);
-        if (prod) prod.stock += Number(item.qty || 0);
-      });
-      await saveStoreData();
+    if (v75bSteps.stock === "pending") {
+      try {
+        const v75bDeltas = {};
+        (claimedSale.items || []).forEach(v75bItem => {
+          if (v75bItem.productId) {
+            v75bDeltas[v75bItem.productId] =
+              (v75bDeltas[v75bItem.productId] || 0) + Number(v75bItem.qty || 0);
+          }
+        });
+        await v75bApplyStockDeltaStep(saleRef, "stock", v75bDeltas);
+        v75bSteps.stock = "done";
+      } catch (v75bErr) {
+        console.error("[performSaleRefund] stock restore error", v75bErr);
+        v75bWarnings.push(`在庫の戻しに失敗しました: ${v75bErr?.message || v75bErr}`);
+      }
     }
 
     const balanceReturn = Math.max(0, Math.round(Number(claimedSale.balanceUsed || 0)));
     const pointsReturn = Math.max(0, Math.round(Number(claimedSale.pointsUsed || 0)));
     const earnedClawBack = Math.max(0, Math.round(Number(claimedSale.earnedPoints || 0)));
-    if (options.reservedOrder && isReservedMemberPayment(options.reservedOrder) && options.reservedOrder.memberId) {
-      try {
-        const order = options.reservedOrder;
-        await runTransaction(db, async (tx) => {
-          const memberRef = doc(db, "stores", storeId, "members", order.memberId);
-          const snap = await tx.get(memberRef);
-          if (!snap.exists()) throw new Error("会員が見つかりません");
-          const member = { id: snap.id, ...snap.data() };
-          const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
-          if (order.couponCode) {
-            const idx = memberCoupons.findIndex(c =>
-              String(c.code || "").toUpperCase() === String(order.couponCode).toUpperCase()
-              && c.reservedOrderId === order.id);
-            if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "" };
-          }
-          tx.update(memberRef, {
-            reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0)) - balanceReturn),
-            reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0)) - pointsReturn),
-            memberCoupons
+    if (v75bSteps.member === "pending") {
+      if (v75bResume.reservedOrder?.memberId) {
+        try {
+          const order = v75bResume.reservedOrder;
+          await runTransaction(db, async (v75bTx) => {
+            const v75bSaleSnap = await v75bTx.get(saleRef);
+            const v75bCurrentSteps = v75bSaleSnap.data()?.v75bRefundSteps || {};
+            if (v75bCurrentSteps.member === "done"
+              || v75bCurrentSteps.member === "skip") return;
+            const memberRef = doc(db, "stores", storeId, "members", order.memberId);
+            const snap = await v75bTx.get(memberRef);
+            if (!snap.exists()) throw new Error("会員が見つかりません");
+            const member = { id: snap.id, ...snap.data() };
+            const memberCoupons = Array.isArray(member.memberCoupons)
+              ? [...member.memberCoupons] : [];
+            if (order.couponCode) {
+              const idx = memberCoupons.findIndex(c =>
+                String(c.code || "").toUpperCase() === String(order.couponCode).toUpperCase()
+                && c.reservedOrderId === order.id);
+              if (idx >= 0) {
+                memberCoupons[idx] = {
+                  ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: ""
+                };
+              }
+            }
+            v75bTx.update(memberRef, {
+              reservedBalance: Math.max(0,
+                Math.round(Number(member.reservedBalance || 0)) - balanceReturn),
+              reservedPoints: Math.max(0,
+                Math.round(Number(member.reservedPoints || 0)) - pointsReturn),
+              memberCoupons
+            });
+            v75bTx.update(saleRef, { "v75bRefundSteps.member": "done" });
           });
-        });
-        memberRefundSummary = "残高・ポイントの予約を解除しました（まだ引かれていません）";
-      } catch (e) {
-        console.error("[performSaleRefund] reservation release error", e);
-        memberWarning = `予約の解除に失敗しました: ${e?.message || e}`;
-      }
-    } else if (claimedSale.memberId || claimedSale.memberCode) {
-      try {
-        const member = await applyMemberRefundAdjustment({
-          memberId: claimedSale.memberId || "",
-          memberCode: claimedSale.memberCode || "",
-          balanceReturn,
-          pointsReturn,
-          earnedPointsToClawBack: earnedClawBack,
-          stampDelta: Math.max(0, Math.round(Number(claimedSale.stampDelta || 0))),
-          couponCode: claimedSale.couponCode || "",
-          detail: `販売履歴払い戻し (${claimedSale.transactionId || claimedSale.id})`
-        });
-        memberRefundSummary = `残高 +¥${balanceReturn.toLocaleString()} / ポイント ${pointsReturn - earnedClawBack >= 0 ? "+" : ""}${(pointsReturn - earnedClawBack).toLocaleString()} pt（現在残高 ¥${Number(member.balance || 0).toLocaleString()} / ${Number(member.points || 0).toLocaleString()} pt）`;
-        upsertMember(member);
-      } catch (e) {
-        console.error("[performSaleRefund] member adjustment error", e);
-        memberWarning = `会員残高・ポイントの戻しに失敗しました: ${e?.message || e}`;
+          v75bSteps.member = "done";
+          memberRefundSummary = "残高・ポイントの予約を解除しました（まだ引かれていません）";
+        } catch (v75bErr) {
+          console.error("[performSaleRefund] reservation release error", v75bErr);
+          v75bWarnings.push(`予約の解除に失敗しました: ${v75bErr?.message || v75bErr}`);
+        }
+      } else if (claimedSale.memberId || claimedSale.memberCode) {
+        try {
+          const member = await applyMemberRefundAdjustment({
+            memberId: claimedSale.memberId || "",
+            memberCode: claimedSale.memberCode || "",
+            balanceReturn,
+            pointsReturn,
+            earnedPointsToClawBack: earnedClawBack,
+            stampDelta: Math.max(0, Math.round(Number(claimedSale.stampDelta || 0))),
+            couponCode: claimedSale.couponCode || "",
+            detail: `販売履歴払い戻し (${claimedSale.transactionId || claimedSale.id})`,
+            v75bSaleStepRef: saleRef,
+            v75bSaleStepKey: "member"
+          });
+          v75bSteps.member = "done";
+          if (!member.v75bAlreadyDone) {
+            memberRefundSummary = `残高 +¥${balanceReturn.toLocaleString()} / ポイント ${pointsReturn - earnedClawBack >= 0 ? "+" : ""}${(pointsReturn - earnedClawBack).toLocaleString()} pt（現在残高 ¥${Number(member.balance || 0).toLocaleString()} / ${Number(member.points || 0).toLocaleString()} pt）`;
+          }
+          const v75bMemberForDirectory = { ...member };
+          delete v75bMemberForDirectory.v75bAlreadyDone;
+          upsertMember(v75bMemberForDirectory);
+        } catch (v75bErr) {
+          console.error("[performSaleRefund] member adjustment error", v75bErr);
+          v75bWarnings.push(`会員残高・ポイントの戻しに失敗しました: ${v75bErr?.message || v75bErr}`);
+        }
+      } else {
+        v75bSteps.member = "skip";
       }
     }
 
-    if (memberRefundSummary || memberWarning) {
-      await updateDoc(saleRef, { memberRefundSummary, memberRefundWarning: memberWarning }).catch(() => {});
+    const v75bPendingSteps = Object.keys(v75bSteps)
+      .filter(v75bKey => v75bSteps[v75bKey] === "pending");
+    if (v75bPendingSteps.length) {
+      v75bWarnings.push("販売履歴からもう一度払い戻しを押すと、残りの処理を再実行できます");
     }
-    writeAuditLog(options.isCancellation ? "sale_cancel" : "sale_refund",
-      `${claimedSale.transactionId || claimedSale.id} ${yen(claimedSale.grandTotal)} ${memberRefundSummary}`);
-    return { claimedSale, refundTransactionId, memberRefundSummary, memberWarning };
+    const memberWarning = v75bWarnings.join(" / ");
+    await updateDoc(saleRef, { memberRefundSummary, memberRefundWarning: memberWarning })
+      .catch(() => {});
+    if (!v75bPendingSteps.length) {
+      writeAuditLog(
+        (v75bResume.isCancellation || claimedSale.cancelled)
+          ? "sale_cancel" : "sale_refund",
+        `${claimedSale.transactionId || claimedSale.id} ${yen(claimedSale.grandTotal)} ${memberRefundSummary}`);
+    }
+    return {
+      claimedSale,
+      refundTransactionId,
+      memberRefundSummary,
+      memberWarning,
+      v75bPendingSteps
+    };
   }
 
   window.refundSale = async (idx) => {
@@ -12548,6 +13784,61 @@ ${counts}
     if (summaryEl) summaryEl.textContent = summaryText;
   }
 
+  const v75eOrderInFlight = new Set();
+
+  // 注文の状態遷移をトランザクションで claim する。在庫引きが必要な場合は
+  // 店舗ドキュメントの products 更新も同じトランザクションに入れるので、
+  // 途中で失敗・再試行・他端末と同時操作でも在庫が二重に引かれない。
+  async function v75eClaimOrder(orderId, v75eOptions) {
+    let v75eProducts = null;
+    const v75eResult = await runTransaction(db, async (tx) => {
+      const v75eOrderRef = doc(db, "stores", storeId, "orders", orderId);
+      const v75eSnap = await tx.get(v75eOrderRef);
+      if (!v75eSnap.exists()) throw new Error("注文が見つかりません");
+      const v75eFresh = { id: v75eSnap.id, ...v75eSnap.data() };
+      if (!v75eOptions.fromStatuses.includes(v75eFresh.status)) {
+        return { claimed: false, fresh: v75eFresh };
+      }
+      if (v75eOptions.requireUnsettled && v75eFresh.saleTransactionId) {
+        return { claimed: false, fresh: v75eFresh };
+      }
+      if (v75eOptions.requireSettled && !v75eFresh.saleTransactionId) {
+        return { claimed: false, fresh: v75eFresh };
+      }
+      const v75ePatch = { ...v75eOptions.patch, updatedAt: new Date().toISOString() };
+      if (v75eOptions.deductStock && storeData.stockEnabled && !v75eFresh.stockDeducted) {
+        const v75eStoreRef = doc(db, "stores", storeId);
+        const v75eStoreSnap = await tx.get(v75eStoreRef);
+        const v75eNextProducts = JSON.parse(JSON.stringify(
+          v75eStoreSnap.exists() && Array.isArray(v75eStoreSnap.data().products)
+            ? v75eStoreSnap.data().products
+            : (storeData.products || [])));
+        (v75eFresh.items || []).forEach(item => {
+          const v75eProduct = v75eNextProducts.find(p => p.id === item.productId);
+          if (v75eProduct) {
+            v75eProduct.stock = Math.max(0, Number(v75eProduct.stock || 0) - Number(item.qty || 0));
+          }
+        });
+        tx.set(v75eStoreRef, { products: v75eNextProducts }, { merge: true });
+        v75eProducts = v75eNextProducts;
+        v75ePatch.stockDeducted = true;
+      } else if (v75eOptions.deductStock) {
+        v75ePatch.stockDeducted = Boolean(v75eFresh.stockDeducted);
+      }
+      tx.update(v75eOrderRef, v75ePatch);
+      return { claimed: true, fresh: { ...v75eFresh, ...v75ePatch } };
+    });
+    if (v75eResult.claimed && v75eProducts) {
+      storeData.products = v75eProducts;
+      if (typeof v75bBaseline !== "undefined" && v75bBaseline) {
+        v75bBaseline.products = JSON.parse(JSON.stringify(v75eProducts));
+      }
+      renderProducts();
+      syncPublicStoreData().catch(e => console.error("[v75e stock sync]", e));
+    }
+    return v75eResult;
+  }
+
   async function deductOrderStock(order) {
     if (!storeData.stockEnabled || order.stockDeducted) return false;
     (order.items || []).forEach(item => {
@@ -12576,112 +13867,186 @@ ${counts}
   }
 
   async function prepareOrder(order) {
-    const stockDeductedNow = await deductOrderStock(order);
-    const now = new Date().toISOString();
-    const patch = {
-      status: "preparing",
-      stockDeducted: Boolean(order.stockDeducted || stockDeductedNow),
-      preparingAt: now,
-      updatedAt: now
-    };
-    if (order.paymentStatus === "paid" && !order.saleTransactionId) {
-      const transactionId = generateTransactionId();
-      let member = null;
-      if (order.memberId) {
-        member = await loadMergedMemberById(order.memberId);
-      }
-      const memberAfter = member && isReservedMemberPayment(order)
-        ? {
-            ...member,
-            balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(order.balanceUsed || 0))),
-            points: Math.round(Number(member.points || 0)) - Math.round(Number(order.pointsUsed || 0))
-              + Math.round(Number(order.earnedPoints || 0))
-          }
-        : member;
-      const saleRecord = buildPrepaidOrderSaleRecord(order, transactionId, memberAfter);
-      const result = await settleReservedOrdersAndSaveSale({
-        saleRecord,
-        orderUpdates: [{
-          orderId: order.id,
-          data: {
-            ...patch,
-            paymentStatus: "paid",
-            paidAmount: Math.round(Number(order.totalAmount || 0)),
-            amountDue: 0,
-            saleTransactionId: transactionId,
-            saleId: "",
-            checkoutCompletedAt: now,
-            expiresAt: ""
-          }
-        }],
-        orders: [order]
+    if (v75eOrderInFlight.has(order.id)) return;
+    v75eOrderInFlight.add(order.id);
+    try {
+      const now = new Date().toISOString();
+      // 受付（pending）からの遷移だけを claim する。すでに準備中・呼び出し中・
+      // 完了・キャンセルの注文では在庫・精算を再実行しない。
+      const v75eClaim = await v75eClaimOrder(order.id, {
+        fromStatuses: ["pending"],
+        patch: { status: "preparing", preparingAt: now },
+        deductStock: true
       });
-      await updateOrderStatus(order.id, { saleId: result.saleId });
-    } else {
-      await updateOrderStatus(order.id, patch);
+      if (!v75eClaim.claimed) {
+        await refreshOrderBoard();
+        return;
+      }
+      const v75eFresh = v75eClaim.fresh;
+      if (v75eFresh.paymentStatus === "paid" && !v75eFresh.saleTransactionId) {
+        const transactionId = generateTransactionId();
+        let member = null;
+        if (v75eFresh.memberId) {
+          member = await loadMergedMemberById(v75eFresh.memberId);
+        }
+        const memberAfter = member && isReservedMemberPayment(v75eFresh)
+          ? {
+              ...member,
+              balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(v75eFresh.balanceUsed || 0))),
+              points: Math.round(Number(member.points || 0)) - Math.round(Number(v75eFresh.pointsUsed || 0))
+                + Math.round(Number(v75eFresh.earnedPoints || 0))
+            }
+          : member;
+        const saleRecord = buildPrepaidOrderSaleRecord(v75eFresh, transactionId, memberAfter);
+        let v75eResult;
+        try {
+          v75eResult = await settleReservedOrdersAndSaveSale({
+            saleRecord,
+            orderUpdates: [{
+              orderId: v75eFresh.id,
+              data: {
+                status: "preparing",
+                stockDeducted: Boolean(v75eFresh.stockDeducted),
+                paymentStatus: "paid",
+                paidAmount: Math.round(Number(v75eFresh.totalAmount || 0)),
+                amountDue: 0,
+                saleTransactionId: transactionId,
+                saleId: "",
+                checkoutCompletedAt: now,
+                expiresAt: "",
+                updatedAt: now
+              }
+            }],
+            orders: [v75eFresh]
+          });
+        } catch (e) {
+          // 他端末が先に精算済みなら二重に売上を作らず表示だけ更新する。
+          // 精算自体が失敗した場合は準備中のまま残り、受け取り完了時に精算される。
+          if (e?.v75eAlreadySettled) {
+            await refreshOrderBoard();
+            return;
+          }
+          throw e;
+        }
+        if (!v75eResult.v75eAlreadySettled && v75eResult.saleId) {
+          await updateDoc(doc(db, "stores", storeId, "orders", v75eFresh.id), {
+            saleId: v75eResult.saleId,
+            updatedAt: new Date().toISOString()
+          }).catch(() => {});
+        }
+      }
+      await refreshOrderBoard();
+      writeAuditLog("order_prepare", `${v75eFresh.orderCode}`);
+    } finally {
+      v75eOrderInFlight.delete(order.id);
     }
-    writeAuditLog("order_prepare", `${order.orderCode}`);
   }
 
   async function handoverOrder(order) {
-    if (order.paymentStatus !== "paid") {
-      if (!confirm("この注文は未払い／一部支払いです。レジに読み込んで会計しますか？")) return;
-      window.closeOrderBoardToPos();
-      await loadOrderIntoCart(order.id, order);
-      return;
-    }
-    if (!confirm(`注文番号 ${order.orderCode} を受け取り完了にしますか？`)) return;
-    const stockDeductedNow = await deductOrderStock(order);
-    if (!order.saleTransactionId) {
-      const transactionId = generateTransactionId();
-      let member = null;
-      if (order.memberId) {
-        member = await loadMergedMemberById(order.memberId);
+    if (v75eOrderInFlight.has(order.id)) return;
+    v75eOrderInFlight.add(order.id);
+    try {
+      let v75eFresh = order;
+      try {
+        const v75eSnap = await getDoc(doc(db, "stores", storeId, "orders", order.id));
+        if (v75eSnap.exists()) v75eFresh = { id: v75eSnap.id, ...v75eSnap.data() };
+      } catch (_) {}
+      if (["completed", "cancelled", "expired"].includes(v75eFresh.status)) {
+        await refreshOrderBoard();
+        return;
       }
-      const memberAfter = member && isReservedMemberPayment(order)
-        ? {
-            ...member,
-            balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(order.balanceUsed || 0))),
-            points: Math.round(Number(member.points || 0)) - Math.round(Number(order.pointsUsed || 0))
-              + Math.round(Number(order.earnedPoints || 0))
-          }
-        : member;
-      const saleRecord = buildPrepaidOrderSaleRecord(order, transactionId, memberAfter);
+      if (v75eFresh.paymentStatus !== "paid") {
+        if (!confirm("この注文は未払い／一部支払いです。レジに読み込んで会計しますか？")) return;
+        window.closeOrderBoardToPos();
+        await loadOrderIntoCart(v75eFresh.id, v75eFresh);
+        return;
+      }
+      if (!confirm(`注文番号 ${v75eFresh.orderCode} を受け取り完了にしますか？`)) return;
       const now = new Date().toISOString();
-      const result = await settleReservedOrdersAndSaveSale({
-        saleRecord,
-        orderUpdates: [{
-          orderId: order.id,
-          data: {
+      if (v75eFresh.saleTransactionId) {
+        // 精算済み: 完了への遷移と在庫引き（未実施の場合のみ）を一度だけ行う。
+        const v75eClaim = await v75eClaimOrder(v75eFresh.id, {
+          fromStatuses: ["pending", "preparing", "ready"],
+          patch: {
             status: "completed",
-            stockDeducted: Boolean(order.stockDeducted || stockDeductedNow),
-            saleTransactionId: transactionId,
-            saleId: "",
-            checkoutCompletedAt: order.checkoutCompletedAt || now,
             handedAt: now,
             completedAt: now,
-            completionType: "handover",
-            updatedAt: now
-          }
-        }],
-        orders: [order]
+            completionType: "handover"
+          },
+          deductStock: true,
+          requireSettled: true
+        });
+        if (v75eClaim.claimed) {
+          writeAuditLog("order_handover", `${v75eClaim.fresh.orderCode}`);
+        }
+        await refreshOrderBoard();
+        return;
+      }
+      // 未精算（準備開始時の精算が失敗した場合など）: 先に在庫だけを
+      // claim してから精算する。途中で失敗しても再試行で在庫は引かれない。
+      const v75eClaim = await v75eClaimOrder(v75eFresh.id, {
+        fromStatuses: ["pending", "preparing", "ready"],
+        patch: {},
+        deductStock: true,
+        requireUnsettled: true
       });
-      order.saleTransactionId = transactionId;
-      order.saleId = result.saleId;
-      await updateOrderStatus(order.id, { saleId: result.saleId });
-      writeAuditLog("order_handover", `${order.orderCode}`);
-      return;
+      if (!v75eClaim.claimed) {
+        await refreshOrderBoard();
+        return;
+      }
+      v75eFresh = v75eClaim.fresh;
+      const transactionId = generateTransactionId();
+      let member = null;
+      if (v75eFresh.memberId) {
+        member = await loadMergedMemberById(v75eFresh.memberId);
+      }
+      const memberAfter = member && isReservedMemberPayment(v75eFresh)
+        ? {
+            ...member,
+            balance: Math.max(0, Math.round(Number(member.balance || 0)) - Math.round(Number(v75eFresh.balanceUsed || 0))),
+            points: Math.round(Number(member.points || 0)) - Math.round(Number(v75eFresh.pointsUsed || 0))
+              + Math.round(Number(v75eFresh.earnedPoints || 0))
+          }
+        : member;
+      const saleRecord = buildPrepaidOrderSaleRecord(v75eFresh, transactionId, memberAfter);
+      let v75eResult;
+      try {
+        v75eResult = await settleReservedOrdersAndSaveSale({
+          saleRecord,
+          orderUpdates: [{
+            orderId: v75eFresh.id,
+            data: {
+              status: "completed",
+              stockDeducted: Boolean(v75eFresh.stockDeducted),
+              saleTransactionId: transactionId,
+              saleId: "",
+              checkoutCompletedAt: v75eFresh.checkoutCompletedAt || now,
+              handedAt: now,
+              completedAt: now,
+              completionType: "handover",
+              updatedAt: now
+            }
+          }],
+          orders: [v75eFresh]
+        });
+      } catch (e) {
+        if (e?.v75eAlreadySettled) {
+          await refreshOrderBoard();
+          return;
+        }
+        throw e;
+      }
+      if (!v75eResult.v75eAlreadySettled && v75eResult.saleId) {
+        await updateDoc(doc(db, "stores", storeId, "orders", v75eFresh.id), {
+          saleId: v75eResult.saleId,
+          updatedAt: new Date().toISOString()
+        }).catch(() => {});
+      }
+      await refreshOrderBoard();
+      writeAuditLog("order_handover", `${v75eFresh.orderCode}`);
+    } finally {
+      v75eOrderInFlight.delete(order.id);
     }
-    await updateOrderStatus(order.id, {
-      status: "completed",
-      stockDeducted: Boolean(order.stockDeducted || stockDeductedNow),
-      saleTransactionId: order.saleTransactionId || "",
-      saleId: order.saleId || "",
-      handedAt: new Date().toISOString(),
-      completedAt: new Date().toISOString(),
-      completionType: "handover"
-    });
-    writeAuditLog("order_handover", `${order.orderCode}`);
   }
 
   async function cancelOrderById(orderId) {
@@ -12718,10 +14083,10 @@ ${counts}
             member = await loadMergedMemberById(order.memberId);
           }
           const saleRecord = buildPrepaidOrderSaleRecord(order, generateTransactionId(), member);
-          const saleRef = await addDoc(collection(db, "stores", storeId, "sales"), saleRecord);
-          sale = { id: saleRef.id, ...saleRecord };
+          const v75aSaleResult = await v75aSaveSaleOnce(saleRecord);
+          sale = { id: v75aSaleResult.id, ...saleRecord };
         }
-        if (sale.refunded) {
+        if (sale.refunded && !v75bHasPendingRefundSteps(sale)) {
           // Already refunded in sales history: just make sure the order is cancelled.
           await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
             status: "cancelled",
@@ -12960,12 +14325,21 @@ ${counts}
     showDisplayControlsTemporarily();
   };
 
-  async function applyCheckoutMemberUpdate({ member, balanceUsed, pointsUsed, earnedPoints, stampDelta, couponCode, logEntry }) {
+  async function applyCheckoutMemberUpdate({ member, balanceUsed, pointsUsed, earnedPoints, stampDelta, couponCode, logEntry, v75aIdempotencyKey = "" }) {
     return runTransaction(db, async (tx) => {
       const ref = doc(db, "stores", storeId, "members", member.id);
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("会員が見つかりません");
       const data = snap.data();
+      const v75aLogRef = v75aIdempotencyKey
+        ? doc(db, "stores", storeId, "members", member.id, "logs", v75aMemberLogDocId(v75aIdempotencyKey))
+        : null;
+      if (v75aLogRef) {
+        const v75aLogSnap = await tx.get(v75aLogRef);
+        if (v75aLogSnap.exists() || v75aAppliedTaskIds(data).includes(v75aIdempotencyKey)) {
+          return { ...member, ...data, id: member.id };
+        }
+      }
       const expiredState = expireBalanceLots(data);
       const balance = expiredState.balance;
       const points = Math.round(Number(data.points || 0));
@@ -12995,24 +14369,29 @@ ${counts}
         visitCount: Math.max(0, Number(data.visitCount || 0)) + 1,
         lastVisitAt: new Date().toISOString()
       };
+      if (v75aIdempotencyKey) {
+        patch.appliedOfflineTaskIds = v75aWithAppliedTaskId(data, v75aIdempotencyKey);
+      }
       if (earnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
         patch.pointExpiresAt = new Date(Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
       }
       tx.update(ref, patch);
       if (expiredState.expired > 0) {
-        tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
+        tx.set(v75aIdempotencyKey
+          ? doc(db, "stores", storeId, "members", member.id, "logs", v75aMemberLogDocId(v75aIdempotencyKey, "expiry"))
+          : doc(collection(db, "stores", storeId, "members", member.id, "logs")), {
           type: "残高失効", location: storeData.name,
           detail: "チャージから6か月経過のため失効",
           balanceDelta: -expiredState.expired, pointsDelta: 0,
           createdAt: new Date().toISOString()
         });
       }
-      tx.set(doc(collection(db, "stores", storeId, "members", member.id, "logs")), logEntry);
+      tx.set(v75aLogRef || doc(collection(db, "stores", storeId, "members", member.id, "logs")), logEntry);
       return { ...member, ...data, ...patch, id: member.id };
     });
   }
 
-  async function applyMemberRefundAdjustment({ memberId, memberCode, balanceReturn, pointsReturn, earnedPointsToClawBack, stampDelta = 0, couponCode = "", detail }) {
+  async function applyMemberRefundAdjustment({ memberId, memberCode, balanceReturn, pointsReturn, earnedPointsToClawBack, stampDelta = 0, couponCode = "", detail, v75bSaleStepRef = null, v75bSaleStepKey = "member" }) {
     let resolvedId = memberId;
     if (!resolvedId && memberCode) {
       const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", memberCode)));
@@ -13027,6 +14406,15 @@ ${counts}
       const snap = await tx.get(ref);
       if (!snap.exists()) throw new Error("会員が見つかりません");
       const data = snap.data();
+      if (v75bSaleStepRef) {
+        const v75bSaleSnap = await tx.get(v75bSaleStepRef);
+        if (!v75bSaleSnap.exists()) throw new Error("販売履歴が見つかりません");
+        const v75bCurrentSteps = v75bSaleSnap.data()?.v75bRefundSteps || {};
+        if (v75bCurrentSteps[v75bSaleStepKey] === "done"
+          || v75bCurrentSteps[v75bSaleStepKey] === "skip") {
+          return { ...profile, ...data, id: resolvedId, v75bAlreadyDone: true };
+        }
+      }
       const pointsDelta = Math.round(Number(pointsReturn || 0)) - Math.round(Number(earnedPointsToClawBack || 0));
       const memberCoupons = Array.isArray(data.memberCoupons) ? [...data.memberCoupons] : [];
       if (couponCode) {
@@ -13044,6 +14432,9 @@ ${counts}
         memberCoupons
       };
       tx.update(ref, patch);
+      if (v75bSaleStepRef) {
+        tx.update(v75bSaleStepRef, { [`v75bRefundSteps.${v75bSaleStepKey}`]: "done" });
+      }
       if (expiredState.expired > 0) {
         tx.set(doc(collection(db, "stores", storeId, "members", resolvedId, "logs")), {
           type: "残高失効", location: storeData.name,
@@ -13069,30 +14460,66 @@ ${counts}
     return order?.memberPaymentSettlementStatus === "reserved";
   }
 
+  function v75dOrderTaxBreakdown(order) {
+    const items = Array.isArray(order?.items) ? order.items : [];
+    const total = Math.max(0, Math.round(Number(order?.totalAmount || 0)));
+    const lineDetails = items.map(item => {
+      const priceInt = Math.round(Number(item.price || 0));
+      const qtyInt = Math.max(0, Math.floor(Number(item.qty || 0)));
+      const lineTotal = priceInt * qtyInt;
+      let lineDisc = 0;
+      if (item.discount) {
+        const dVal = Math.round(Number(item.discount.value || 0));
+        lineDisc = item.discount.type === "yen"
+          ? Math.min(lineTotal, dVal * qtyInt)
+          : Math.floor((lineTotal * dVal) / 100);
+      }
+      return {
+        netAfterItemDisc: Math.max(0, lineTotal - lineDisc),
+        rate: normalizeTaxRate(item.taxRate),
+        tenths: taxRateTenths(item.taxRate)
+      };
+    });
+    const baseSumForDist = lineDetails.reduce((acc, d) => acc + d.netAfterItemDisc, 0);
+    const extraDiscToDistribute = Math.min(baseSumForDist, Math.max(0, baseSumForDist - total));
+    const taxByRateMap = new Map();
+    let distributedExtra = 0;
+    lineDetails.forEach((d, idx) => {
+      let extraShare = 0;
+      if (extraDiscToDistribute > 0 && baseSumForDist > 0) {
+        if (idx === lineDetails.length - 1) {
+          extraShare = Math.min(d.netAfterItemDisc, Math.max(0, extraDiscToDistribute - distributedExtra));
+        } else {
+          extraShare = Math.min(d.netAfterItemDisc, Math.floor((extraDiscToDistribute * d.netAfterItemDisc) / baseSumForDist));
+          distributedExtra += extraShare;
+        }
+      }
+      const finalLineAmount = Math.max(0, d.netAfterItemDisc - extraShare);
+      const prev = taxByRateMap.get(d.rate) || { rate: d.rate, taxableAmount: 0, taxAmount: 0 };
+      prev.taxableAmount += finalLineAmount;
+      prev.taxAmount += calcIncludedTaxInt(finalLineAmount, d.tenths);
+      taxByRateMap.set(d.rate, prev);
+    });
+    return Array.from(taxByRateMap.values()).sort((a, b) => a.rate - b.rate);
+  }
+
   function buildPrepaidOrderSaleRecord(order, transactionId, memberAfter = null) {
     const items = JSON.parse(JSON.stringify(order.items || []));
     const subtotal = Math.round(Number(order.subtotal || items.reduce((s, i) => s + i.price * i.qty, 0)));
     const total = Math.round(Number(order.totalAmount || 0));
-    const taxBreakdownMap = new Map();
-    items.forEach(i => {
-      const rate = normalizeTaxRate(i.taxRate);
-      const amount = Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0));
-      const prev = taxBreakdownMap.get(rate) || { rate, taxableAmount: 0, taxAmount: 0 };
-      prev.taxableAmount += amount;
-      prev.taxAmount += calcIncludedTaxInt(amount, taxRateTenths(rate));
-      taxBreakdownMap.set(rate, prev);
-    });
+    const v75dTaxBreakdown = v75dOrderTaxBreakdown(order);
     const payments = [];
     if (order.balanceUsed) payments.push({ method: "カード残高利用", amount: order.balanceUsed, tendered: order.balanceUsed, change: 0, prepaid: true });
     if (order.pointsUsed) payments.push({ method: "ポイント利用", amount: order.pointsUsed, tendered: order.pointsUsed, change: 0, prepaid: true });
     return {
       transactionId,
+      v75aSaleDocId: order.id ? `v75a_sale_order_${v75aSanitizeDocId(order.id)}` : "",
       items,
       subtotal,
       totalDiscount: Math.max(0, subtotal - total),
       grandTotal: total,
-      tax: [...taxBreakdownMap.values()].reduce((s, t) => s + t.taxAmount, 0),
-      taxBreakdown: [...taxBreakdownMap.values()],
+      tax: v75dTaxBreakdown.reduce((s, t) => s + t.taxAmount, 0),
+      taxBreakdown: v75dTaxBreakdown,
       paymentMethod: payments.length > 1
         ? payments.map(p => `${p.method}(¥${Number(p.amount).toLocaleString()})`).join(" + ")
         : (payments[0]?.method || "会員カード払い"),
@@ -13106,6 +14533,8 @@ ${counts}
       orderCodes: [order.orderCode],
       couponCode: order.couponCode || "",
       couponDiscount: order.couponDiscount || 0,
+      globalDiscount: order.globalDiscount || null,
+      globalDiscountAmount: Math.round(Number(order.globalDiscountAmount || 0)),
       autoDiscountAmount: order.autoDiscountAmount || 0,
       autoDiscountEntries: Array.isArray(order.autoDiscountEntries) ? order.autoDiscountEntries : [],
       pointCardEnabled: Boolean(storeData.pointCardEnabled),
@@ -13128,32 +14557,83 @@ ${counts}
   }
 
   async function settleReservedOrdersAndSaveSale({ saleRecord, orderUpdates, orders, activeMemberSettlement = null }) {
-    const saleRef = doc(collection(db, "stores", storeId, "sales"));
+    const v75aSaleId = v75aSaleDocIdFor(saleRecord);
+    const v75aLegacySaleId = await v75aFindLegacySaleId(saleRecord);
+    const v75aEffectiveSaleId = v75aLegacySaleId || v75aSaleId;
+    const saleRef = doc(db, "stores", storeId, "sales", v75aSaleId);
     const orderList = (orders || []).filter(Boolean);
     const memberIds = [...new Set([
       ...orderList.filter(isReservedMemberPayment).map(o => o.memberId).filter(Boolean),
       activeMemberSettlement?.memberId
     ].filter(Boolean))];
     const result = await runTransaction(db, async (tx) => {
+      const v75aSaleSnap = v75aLegacySaleId ? null : await tx.get(saleRef);
+      const v75aSaleAlreadySaved = Boolean(v75aLegacySaleId) || Boolean(v75aSaleSnap?.exists());
       const freshOrders = [];
       for (const order of orderList) {
         const snap = await tx.get(doc(db, "stores", storeId, "orders", order.id));
-        if (!snap.exists()) throw new Error(`注文番号 ${order.orderCode || ""} が見つかりません`);
+        if (!snap.exists()) {
+          // Already settled once: a missing order must not block the
+          // resend from completing. Before the first save it is an error.
+          if (v75aSaleAlreadySaved) continue;
+          throw new Error(`注文番号 ${order.orderCode || ""} が見つかりません`);
+        }
         freshOrders.push({ id: snap.id, ...snap.data() });
       }
       const members = new Map();
       for (const memberId of memberIds) {
         const snap = await tx.get(doc(db, "stores", storeId, "members", memberId));
-        if (!snap.exists()) throw new Error("会員が見つかりません");
+        if (!snap.exists()) {
+          if (v75aSaleAlreadySaved) continue;
+          throw new Error("会員が見つかりません");
+        }
         members.set(memberId, { id: snap.id, ...snap.data() });
       }
       const now = new Date().toISOString();
+      const updatesById = new Map((orderUpdates || []).map(entry => [entry.orderId, entry.data]));
+      const applyOrderUpdates = () => {
+        for (const order of freshOrders) {
+          const patch = { ...(updatesById.get(order.id) || {}) };
+          if ("saleId" in patch && !patch.saleId) patch.saleId = v75aEffectiveSaleId;
+          if (isReservedMemberPayment(order)) {
+            patch.memberPaymentSettlementStatus = "settled";
+            patch.memberPaymentSettledAt = now;
+          }
+          if (Object.keys(patch).length) {
+            tx.update(doc(db, "stores", storeId, "orders", order.id), patch);
+          }
+        }
+      };
+      if (v75aSaleAlreadySaved) {
+        // Sale and member settlement were committed together last time;
+        // only re-apply the (idempotent) order updates.
+        applyOrderUpdates();
+        return {
+          saleId: v75aEffectiveSaleId,
+          members: [...members.values()],
+          alreadyApplied: true,
+          v75eAlreadySettled: true
+        };
+      }
+      for (const v75fOrder of freshOrders) {
+        if (v75fOrder.saleTransactionId
+          && v75fOrder.saleTransactionId !== saleRecord.transactionId
+          && (v75fOrder.memberPaymentSettlementStatus === "settled"
+            || ["completed", "cancelled", "expired"].includes(v75fOrder.status))) {
+          const v75fErr = new Error("この注文はすでに会計済みです");
+          v75fErr.v75eAlreadySettled = true;
+          throw v75fErr;
+        }
+      }
       const memberPatches = new Map();
       const memberLogs = new Map();
+      const v75aAlreadyAppliedByMember = new Map();
       const patchFor = (memberId) => {
         if (!memberPatches.has(memberId)) {
           const member = members.get(memberId);
           const expiredState = expireBalanceLots(member);
+          v75aAlreadyAppliedByMember.set(memberId,
+            v75aAppliedTaskIds(member).includes(v75aEffectiveSaleId));
           memberPatches.set(memberId, {
             balance: expiredState.balance,
             balanceLots: expiredState.lots,
@@ -13164,7 +14644,8 @@ ${counts}
             stamps: Math.max(0, Math.round(Number(member.stamps || 0))),
             memberCoupons: Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [],
             visitCount: Math.max(0, Number(member.visitCount || 0)),
-            lastVisitAt: member.lastVisitAt || ""
+            lastVisitAt: member.lastVisitAt || "",
+            appliedOfflineTaskIds: v75aWithAppliedTaskId(member, v75aEffectiveSaleId)
           });
           memberLogs.set(memberId, { balanceDelta: 0, pointsDelta: 0, orderId: "", orderCode: "" });
         }
@@ -13190,6 +14671,7 @@ ${counts}
         if (!isReservedMemberPayment(order)) continue;
         if (!order.memberId || !members.has(order.memberId)) throw new Error("会員が見つかりません");
         const patch = patchFor(order.memberId);
+        if (v75aAlreadyAppliedByMember.get(order.memberId)) continue;
         const balanceUsed = Math.max(0, Math.round(Number(order.balanceUsed || 0)));
         const pointsUsed = Math.max(0, Math.round(Number(order.pointsUsed || 0)));
         const earnedPoints = Math.max(0, Math.round(Number(order.earnedPoints || 0)));
@@ -13214,31 +14696,38 @@ ${counts}
 
       if (activeMemberSettlement?.memberId && members.has(activeMemberSettlement.memberId)) {
         const patch = patchFor(activeMemberSettlement.memberId);
-        const balanceUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newBalanceUsed || 0)));
-        const pointsUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newPointsUsed || 0)));
-        const earnedPoints = Math.max(0, Math.round(Number(activeMemberSettlement.earnedPointsNow || 0)));
-        if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
-        patch.balance -= balanceUsed;
-        patch.balanceLots = consumeBalanceLots(patch.balanceLots, balanceUsed);
-        patch.points = patch.points - pointsUsed + earnedPoints;
-        if (activeMemberSettlement.stampDelta) awardStamp(patch);
-        if (activeMemberSettlement.couponCode) {
-          const idx = patch.memberCoupons.findIndex(c =>
-            String(c.code || "").toUpperCase() === String(activeMemberSettlement.couponCode).toUpperCase() && !c.used);
-          if (idx >= 0) patch.memberCoupons[idx] = { ...patch.memberCoupons[idx], used: true, usedAt: now };
+        if (!v75aAlreadyAppliedByMember.get(activeMemberSettlement.memberId)) {
+          const balanceUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newBalanceUsed || 0)));
+          const pointsUsed = Math.max(0, Math.round(Number(activeMemberSettlement.newPointsUsed || 0)));
+          const earnedPoints = Math.max(0, Math.round(Number(activeMemberSettlement.earnedPointsNow || 0)));
+          if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
+          patch.balance -= balanceUsed;
+          patch.balanceLots = consumeBalanceLots(patch.balanceLots, balanceUsed);
+          patch.points = patch.points - pointsUsed + earnedPoints;
+          if (activeMemberSettlement.stampDelta) awardStamp(patch);
+          if (activeMemberSettlement.couponCode) {
+            const idx = patch.memberCoupons.findIndex(c =>
+              String(c.code || "").toUpperCase() === String(activeMemberSettlement.couponCode).toUpperCase() && !c.used);
+            if (idx >= 0) patch.memberCoupons[idx] = { ...patch.memberCoupons[idx], used: true, usedAt: now };
+          }
+          const log = memberLogs.get(activeMemberSettlement.memberId);
+          log.balanceDelta -= balanceUsed;
+          log.pointsDelta += earnedPoints - pointsUsed;
         }
-        const log = memberLogs.get(activeMemberSettlement.memberId);
-        log.balanceDelta -= balanceUsed;
-        log.pointsDelta += earnedPoints - pointsUsed;
       }
 
-      tx.set(saleRef, saleRecord);
+      const { id: v75aIgnoredSaleId, ...v75aSaleRecord } = saleRecord;
+      tx.set(saleRef, {
+        ...v75aSaleRecord,
+        v75aSaleDocId: saleRecord.v75aSaleDocId || v75aEffectiveSaleId
+      });
       for (const [memberId, patch] of memberPatches.entries()) {
         const expiredBalance = Math.max(0, Math.round(Number(patch.expiredBalance || 0)));
         delete patch.expiredBalance;
         tx.update(doc(db, "stores", storeId, "members", memberId), patch);
         if (expiredBalance > 0) {
-          tx.set(doc(collection(db, "stores", storeId, "members", memberId, "logs")), {
+          tx.set(doc(db, "stores", storeId, "members", memberId, "logs",
+            v75aMemberLogDocId(v75aEffectiveSaleId, `${memberId}_expiry`)), {
             type: "残高失効",
             location: storeData.name,
             detail: "チャージから6か月経過のため失効",
@@ -13249,7 +14738,8 @@ ${counts}
         }
         const log = memberLogs.get(memberId);
         if (log.balanceDelta || log.pointsDelta) {
-          tx.set(doc(collection(db, "stores", storeId, "members", memberId, "logs")), {
+          tx.set(doc(db, "stores", storeId, "members", memberId, "logs",
+            v75aMemberLogDocId(v75aEffectiveSaleId, memberId)), {
             type: "商品会計",
             location: storeData.name,
             detail: `会計 (${saleRecord.transactionId})`,
@@ -13262,19 +14752,9 @@ ${counts}
           });
         }
       }
-      const updatesById = new Map((orderUpdates || []).map(entry => [entry.orderId, entry.data]));
-      for (const order of freshOrders) {
-        const patch = { ...(updatesById.get(order.id) || {}) };
-        if (isReservedMemberPayment(order)) {
-          patch.memberPaymentSettlementStatus = "settled";
-          patch.memberPaymentSettledAt = now;
-        }
-        if (Object.keys(patch).length) {
-          tx.update(doc(db, "stores", storeId, "orders", order.id), patch);
-        }
-      }
+      applyOrderUpdates();
       return {
-        saleId: saleRef.id,
+        saleId: v75aEffectiveSaleId,
         members: [...memberPatches.entries()].map(([memberId, patch]) => ({ ...members.get(memberId), ...patch }))
       };
     });
@@ -13349,7 +14829,7 @@ ${counts}
     try {
       const subtotal = calculateTotals().subtotal;
       const coupon = findCoupon(storeData, activeMember, code, subtotal);
-      appliedCoupon = coupon;
+      v75cApplyManualCoupon(coupon);
       renderCart();
       updateCheckoutDisplay();
       alert(`クーポンを適用しました（-${yen(calculateTotals().couponDiscountAmount || 0)}）`);
@@ -13597,13 +15077,72 @@ ${counts}
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   }
 
+  // 対象日の現金チャージ（入金）と現金残高払い戻し（出金）を会員ログから集計する。
+  // collectionGroup は使わず（ルール変更を避けるため）、会員ごとに
+  // createdAt 範囲でログを読む。取得に失敗した会員があれば unknown を返す。
+  async function v75eFetchMemberCashForDate(v75eTargetDate) {
+    const v75eResult = { charge: 0, refund: 0, unknown: false };
+    if (!currentUser || !storeId) {
+      v75eResult.unknown = true;
+      return v75eResult;
+    }
+    const v75eStart = new Date(`${v75eTargetDate}T00:00:00`);
+    if (Number.isNaN(v75eStart.getTime())) {
+      v75eResult.unknown = true;
+      return v75eResult;
+    }
+    const v75eEnd = new Date(v75eStart.getTime() + 86400000);
+    let v75eMemberIds;
+    try {
+      const v75eMembersSnap = await getDocs(collection(db, "stores", storeId, "members"));
+      v75eMemberIds = v75eMembersSnap.docs.map(d => d.id);
+    } catch (e) {
+      console.error("[v75e report member cash]", e);
+      v75eResult.unknown = true;
+      return v75eResult;
+    }
+    for (let v75eIdx = 0; v75eIdx < v75eMemberIds.length; v75eIdx += 20) {
+      const v75eChunk = v75eMemberIds.slice(v75eIdx, v75eIdx + 20);
+      const v75eSettled = await Promise.allSettled(v75eChunk.map(v75eMemberId =>
+        getDocs(query(
+          memberLogsRef(v75eMemberId),
+          where("createdAt", ">=", v75eStart.toISOString()),
+          where("createdAt", "<", v75eEnd.toISOString())
+        ))));
+      v75eSettled.forEach(v75eEntry => {
+        if (v75eEntry.status !== "fulfilled") {
+          v75eResult.unknown = true;
+          return;
+        }
+        v75eEntry.value.forEach(v75eDoc => {
+          const v75eLog = v75eDoc.data();
+          const v75eDelta = Math.round(Number(v75eLog.balanceDelta || 0));
+          if (v75eLog.type === "残高チャージ" && v75eDelta > 0) {
+            v75eResult.charge += v75eDelta;
+          } else if (v75eLog.type === "残高払い戻し" && v75eDelta < 0) {
+            v75eResult.refund += Math.abs(v75eDelta);
+          }
+        });
+      });
+    }
+    return v75eResult;
+  }
+
   async function renderReportTab() {
     const body = byId("report-body");
     if (!body) return;
     const dateInput = byId("report-date");
     if (dateInput && !dateInput.value) dateInput.value = localDateKey(new Date());
-    if (!loadedSales.length) {
-      try { await renderAdminSales(); } catch (_) {}
+    try {
+      await v75dRefreshSalesForOutput();
+    } catch (err) {
+      console.error("[renderReportTab] sales fetch error:", err);
+      body.innerHTML = '<p class="feature-muted">販売履歴を取得できませんでした。通信状況を確認してください。</p>';
+      body.dataset.reportDate = "";
+      body.dataset.reportNet = "";
+      body.dataset.reportCashExpected = "";
+      body.dataset.reportCounted = "";
+      return;
     }
     const targetDate = dateInput?.value || localDateKey(new Date());
     const sales = loadedSales.filter(s =>
@@ -13624,17 +15163,35 @@ ${counts}
     const discounts = netSalesRows.reduce((sum, s) => sum + Math.round(Number(s.totalDiscount || 0)), 0);
     const paymentTotals = {};
     let cashExpected = 0;
+    const v75eSalePayments = (sale) => Array.isArray(sale.payments) && sale.payments.length
+      ? sale.payments
+      : [{ method: sale.paymentMethod || "不明", amount: Math.abs(Number(sale.grandTotal || 0)) }];
     sales.forEach(sale => {
-      const sign = Number(sale.grandTotal || 0) < 0 ? -1 : sale.refunded ? 0 : 1;
-      const payments = Array.isArray(sale.payments) && sale.payments.length
-        ? sale.payments
-        : [{ method: sale.paymentMethod || "不明", amount: Math.abs(Number(sale.grandTotal || 0)) }];
-      payments.forEach(p => {
+      // 返品（マイナス伝票）は現金戻しをここで引く。払い戻し・キャンセルは
+      // 同日なら入金と相殺して 0、翌日以降なら売上日は入金として数え、
+      // 出金は下の refundedAt 側で数える。refundedAt がない旧データは同日扱い。
+      const v75eNegative = Number(sale.grandTotal || 0) < 0;
+      const v75eRefundedSameDay = sale.refunded && !v75eNegative
+        && (!sale.refundedAt || localDateKey(new Date(sale.refundedAt)) === targetDate);
+      const sign = v75eNegative ? -1 : v75eRefundedSameDay ? 0 : 1;
+      v75eSalePayments(sale).forEach(p => {
         const amount = sign * Math.round(Number(p.amount || 0));
         paymentTotals[p.method] = (paymentTotals[p.method] || 0) + amount;
         if (p.method === "現金") cashExpected += amount;
       });
     });
+    loadedSales.forEach(sale => {
+      if (!sale.refunded || sale.isReservationSale || Number(sale.grandTotal || 0) < 0) return;
+      if (!sale.refundedAt || localDateKey(new Date(sale.refundedAt)) !== targetDate) return;
+      if (sale.createdAt && localDateKey(new Date(sale.createdAt)) === targetDate) return;
+      v75eSalePayments(sale).forEach(p => {
+        const amount = -Math.abs(Math.round(Number(p.amount || 0)));
+        paymentTotals[p.method] = (paymentTotals[p.method] || 0) + amount;
+        if (p.method === "現金") cashExpected += amount;
+      });
+    });
+    const v75eMemberCash = await v75eFetchMemberCashForDate(targetDate);
+    cashExpected += v75eMemberCash.charge - v75eMemberCash.refund;
     const countedRaw = byId("report-cash-counted")?.value;
     const counted = countedRaw === "" || countedRaw == null ? null : Math.round(Number(countedRaw || 0));
     const hourly = Array.from({ length: 24 }, () => 0);
@@ -13674,6 +15231,9 @@ ${counts}
         <section class="feature-panel">
           <h3>支払い方法別</h3>
           ${Object.entries(paymentTotals).sort((a, b) => b[1] - a[1]).map(([method, amount]) => `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(method)}</span><strong>${yen(amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
+          ${v75eMemberCash.charge ? `<div style="display:flex; justify-content:space-between;"><span>残高チャージ（現金）</span><strong>${yen(v75eMemberCash.charge)}</strong></div>` : ""}
+          ${v75eMemberCash.refund ? `<div style="display:flex; justify-content:space-between;"><span>残高払い戻し（現金）</span><strong>-${yen(v75eMemberCash.refund)}</strong></div>` : ""}
+          ${v75eMemberCash.unknown ? '<p class="feature-muted">チャージ・残高払い戻しの現金分を取得できませんでした（現金あるべき額に含まれていません）</p>' : ""}
           <hr style="margin:10px 0;">
           <div>会員残高利用 ${yen(balanceUsed)} / ポイント利用 ${pointsUsed.toLocaleString()} pt / 付与 ${earnedPoints.toLocaleString()} pt</div>
         </section>
@@ -13693,6 +15253,9 @@ ${counts}
     body.dataset.reportDate = targetDate;
     body.dataset.reportNet = String(netSales);
     body.dataset.reportCashExpected = String(cashExpected);
+    body.dataset.reportChargeCash = String(v75eMemberCash.charge);
+    body.dataset.reportBalanceRefundCash = String(v75eMemberCash.refund);
+    body.dataset.reportMemberCashUnknown = v75eMemberCash.unknown ? "1" : "";
     body.dataset.reportCounted = counted == null ? "" : String(counted);
   }
   window.renderReportTab = renderReportTab;
@@ -13700,6 +15263,7 @@ ${counts}
   window.printDailyReport = async () => {
     await renderReportTab();
     const body = byId("report-body");
+    if (!body.dataset.reportDate) return;
     byId("print-area").innerHTML = `
       <div class="receipt-center receipt-bold" style="font-size:16px;">日次締めレポート</div>
       <div class="receipt-center">${escapeHtml(storeData.name)}</div>
@@ -13707,6 +15271,9 @@ ${counts}
       <div class="receipt-row"><span>対象日</span><span>${escapeHtml(body.dataset.reportDate || "")}</span></div>
       <div class="receipt-row receipt-bold"><span>純売上</span><span>${yen(Number(body.dataset.reportNet || 0))}</span></div>
       <div class="receipt-row"><span>現金あるべき額</span><span>${yen(Number(body.dataset.reportCashExpected || 0))}</span></div>
+      ${Number(body.dataset.reportChargeCash || 0) ? `<div class="receipt-row"><span>残高チャージ（現金）</span><span>${yen(Number(body.dataset.reportChargeCash))}</span></div>` : ""}
+      ${Number(body.dataset.reportBalanceRefundCash || 0) ? `<div class="receipt-row"><span>残高払い戻し（現金）</span><span>-${yen(Number(body.dataset.reportBalanceRefundCash))}</span></div>` : ""}
+      ${body.dataset.reportMemberCashUnknown ? '<div>チャージ・残高払い戻しの現金分を取得できませんでした（現金あるべき額に含まれていません）</div>' : ""}
       <div class="receipt-row"><span>数えた現金</span><span>${body.dataset.reportCounted ? yen(Number(body.dataset.reportCounted)) : "-"}</span></div>
       <div class="receipt-row"><span>現金過不足</span><span>${body.dataset.reportCounted ? yen(Number(body.dataset.reportCounted) - Number(body.dataset.reportCashExpected || 0)) : "-"}</span></div>
       <div class="receipt-line"></div>
@@ -13744,9 +15311,19 @@ ${counts}
     return data;
   }
 
+  let v75dPublicSyncAlerted = false;
   async function syncPublicStoreData() {
     if (!currentUser || !storeId) return;
-    await setDoc(doc(db, "publicStores", storeId), await publicStoreData());
+    try {
+      await setDoc(doc(db, "publicStores", storeId), await publicStoreData());
+      v75dPublicSyncAlerted = false;
+    } catch (err) {
+      if (!v75dPublicSyncAlerted) {
+        v75dPublicSyncAlerted = true;
+        alert("モバイル側への反映に失敗しました。通信状況を確認してください。");
+      }
+      throw err;
+    }
   }
 
   async function memberQrLookupId(memberCode, token) {
