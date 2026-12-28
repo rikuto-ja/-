@@ -4653,7 +4653,7 @@ tr.prod-drag-over {
           if (!freshSnap.exists()) return alert("会員情報が見つかりません");
           const fresh = await ensureMemberProfile({ id: freshSnap.id, ...freshSnap.data() });
           if (fresh.suspended || fresh.qrEnabled === false) return alert("この会員カードは現在利用できません");
-          if (newBalanceUsed > Math.max(0, Math.round(Number(fresh.balance || 0)) - Math.round(Number(fresh.reservedBalance || 0)))) {
+          if (newBalanceUsed > Math.max(0, expireBalanceLots(fresh).balance - Math.round(Number(fresh.reservedBalance || 0)))) {
             activeMember = fresh;
             renderMemberCheckoutStatus();
             return alert("カード残高が不足しています。最新の残高で再確認してください。");
@@ -4671,7 +4671,7 @@ tr.prod-drag-over {
       }
     }
 
-    const prevBalance = activeMember ? Math.round(Number(activeMember.balance || 0)) : 0;
+    const prevBalance = activeMember ? expireBalanceLots(activeMember).balance : 0;
     const prevPoints = activeMember ? Math.round(Number(activeMember.points || 0)) : 0;
     const nextBalance = activeMember ? (prevBalance - newBalanceUsed - prepaid.reservedBalance) : 0;
     const nextPoints = activeMember
@@ -5843,8 +5843,10 @@ tr.prod-drag-over {
       const prevBalance = expiredState.balance;
       const points = Math.max(0, Math.round(Number(data.points) || 0));
       if (!isRefund && data.suspended) throw new Error("一時停止中の会員はチャージできません。");
-      if (isRefund && amount > prevBalance) {
-        throw new Error(`払い戻し金額が残高（${yen(prevBalance)}）を超えています。`);
+      const refundableBalance = Math.max(0,
+        prevBalance - Math.max(0, Math.round(Number(data.reservedBalance || 0))));
+      if (isRefund && amount > refundableBalance) {
+        throw new Error(`払い戻し金額が払い戻し可能な残高（${yen(refundableBalance)}）を超えています。`);
       }
       const nextBalance = isRefund ? prevBalance - amount : prevBalance + amount;
       const nextLots = isRefund
@@ -10124,20 +10126,35 @@ ${counts}
       .map(lot => ({ amount: Math.max(0, Math.round(Number(lot.amount || 0))), expiresAt: String(lot.expiresAt || "") }))
       .filter(lot => lot.amount > 0);
   }
-  function expireBalanceLots(data) {
+  function expireBalanceLots(data, store = storeData) {
     const balance = Math.max(0, Math.round(Number(data?.balance || 0)));
-    if (!storeData.balanceExpiryEnabled) return { balance, lots: normalizeBalanceLots(data), expired: 0 };
+    if (!store?.balanceExpiryEnabled) return { balance, lots: normalizeBalanceLots(data), expired: 0 };
     const now = Date.now();
-    let lots = normalizeBalanceLots(data);
+    let lots = normalizeBalanceLots(data)
+      .sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)));
     const lotTotal = lots.reduce((sum, lot) => sum + lot.amount, 0);
     if (lotTotal < balance) {
-      lots = [{ amount: balance - lotTotal, expiresAt: balanceExpiryDate(storeData.balanceExpiryEnabledAt || new Date()) }, ...lots];
+      lots = [{ amount: balance - lotTotal, expiresAt: balanceExpiryDate(store.balanceExpiryEnabledAt || new Date()) }, ...lots]
+        .sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)));
+    } else if (lotTotal > balance) {
+      // Lots left behind by a settlement that did not consume them:
+      // the spent amount came from the earliest lots (FIFO).
+      lots = consumeBalanceLots(lots, lotTotal - balance);
     }
+    // Money already reserved for a prepaid order was committed before
+    // expiry; only the unreserved part can expire now. If that order
+    // is cancelled, the next sweep expires the remainder.
+    // Reserved money is allocated to the earliest lots first (FIFO),
+    // so that part of an expired lot is protected; the rest expires.
+    let protect = Math.max(0, Math.round(Number(data?.reservedBalance || 0)));
     let expired = 0;
-    lots = lots.filter(lot => {
-      if (lot.expiresAt && new Date(lot.expiresAt).getTime() <= now) { expired += lot.amount; return false; }
-      return true;
-    });
+    lots = lots.map(lot => {
+      const protectedPart = Math.min(lot.amount, protect);
+      protect -= protectedPart;
+      if (!lot.expiresAt || new Date(lot.expiresAt).getTime() > now) return lot;
+      expired += lot.amount - protectedPart;
+      return { amount: protectedPart, expiresAt: lot.expiresAt };
+    }).filter(lot => lot.amount > 0);
     return { balance: Math.max(0, balance - expired), lots, expired };
   }
   function consumeBalanceLots(lots, amount) {
@@ -10150,8 +10167,8 @@ ${counts}
     });
     return next;
   }
-  function addBalanceLot(lots, amount) {
-    if (!storeData.balanceExpiryEnabled || amount <= 0) return lots;
+  function addBalanceLot(lots, amount, store = storeData) {
+    if (!store?.balanceExpiryEnabled || amount <= 0) return lots;
     return [...lots, { amount: Math.round(amount), expiresAt: balanceExpiryDate() }];
   }
   function unusedBalanceTotal() {
@@ -11403,8 +11420,8 @@ ${counts}
     }
     const couponDiscount = Math.min(couponBase, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
     const totalAmount = Math.max(0, subtotal - autoDiscountAmount - couponDiscount);
-    const balance = Math.max(0, Math.round(Number(member?.balance || 0)));
     const reservedBalance = Math.max(0, Math.round(Number(member?.reservedBalance || 0)));
+    const balance = expireBalanceLots(member, store).balance;
     const availableBalance = Math.max(0, balance - reservedBalance);
     const points = Math.max(0, Math.round(Number(member?.points || 0)));
     const reservedPoints = Math.max(0, Math.round(Number(member?.reservedPoints || 0)));
@@ -12890,6 +12907,14 @@ ${counts}
         memberCoupons
       };
       tx.update(ref, patch);
+      if (expiredState.expired > 0) {
+        tx.set(doc(collection(db, "stores", storeId, "members", resolvedId, "logs")), {
+          type: "残高失効", location: storeData.name,
+          detail: "チャージから6か月経過のため失効",
+          balanceDelta: -expiredState.expired, pointsDelta: 0,
+          createdAt: new Date().toISOString()
+        });
+      }
       tx.set(doc(collection(db, "stores", storeId, "members", resolvedId, "logs")), {
         type: String(detail || "").includes("返品") ? "返品"
           : String(detail || "").includes("キャンセル") ? "キャンセル" : "払い戻し",
@@ -12991,8 +13016,11 @@ ${counts}
       const patchFor = (memberId) => {
         if (!memberPatches.has(memberId)) {
           const member = members.get(memberId);
+          const expiredState = expireBalanceLots(member);
           memberPatches.set(memberId, {
-            balance: Math.max(0, Math.round(Number(member.balance || 0))),
+            balance: expiredState.balance,
+            balanceLots: expiredState.lots,
+            expiredBalance: expiredState.expired,
             points: Math.round(Number(member.points || 0)),
             reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0))),
             reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))),
@@ -13030,6 +13058,7 @@ ${counts}
         const earnedPoints = Math.max(0, Math.round(Number(order.earnedPoints || 0)));
         if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
         patch.balance -= balanceUsed;
+        patch.balanceLots = consumeBalanceLots(patch.balanceLots, balanceUsed);
         patch.points = patch.points - pointsUsed + earnedPoints;
         patch.reservedBalance = Math.max(0, patch.reservedBalance - balanceUsed);
         patch.reservedPoints = Math.max(0, patch.reservedPoints - pointsUsed);
@@ -13053,6 +13082,7 @@ ${counts}
         const earnedPoints = Math.max(0, Math.round(Number(activeMemberSettlement.earnedPointsNow || 0)));
         if (patch.balance < balanceUsed) throw new Error("カード残高が不足しています");
         patch.balance -= balanceUsed;
+        patch.balanceLots = consumeBalanceLots(patch.balanceLots, balanceUsed);
         patch.points = patch.points - pointsUsed + earnedPoints;
         if (activeMemberSettlement.stampDelta) awardStamp(patch);
         if (activeMemberSettlement.couponCode) {
@@ -13067,7 +13097,19 @@ ${counts}
 
       tx.set(saleRef, saleRecord);
       for (const [memberId, patch] of memberPatches.entries()) {
+        const expiredBalance = Math.max(0, Math.round(Number(patch.expiredBalance || 0)));
+        delete patch.expiredBalance;
         tx.update(doc(db, "stores", storeId, "members", memberId), patch);
+        if (expiredBalance > 0) {
+          tx.set(doc(collection(db, "stores", storeId, "members", memberId, "logs")), {
+            type: "残高失効",
+            location: storeData.name,
+            detail: "チャージから6か月経過のため失効",
+            balanceDelta: -expiredBalance,
+            pointsDelta: 0,
+            createdAt: now
+          });
+        }
         const log = memberLogs.get(memberId);
         if (log.balanceDelta || log.pointsDelta) {
           tx.set(doc(collection(db, "stores", storeId, "members", memberId, "logs")), {
@@ -13549,6 +13591,7 @@ ${counts}
       "mobileMemberPaymentEnabled", "orderCallDisplayEnabled", "orderBoardEnabled",
       "productOptionsEnabled", "pickupTimeEnabled",
       "couponsEnabled", "stampsEnabled", "mobileOrderAccepting",
+      "balanceExpiryEnabled", "balanceExpiryEnabledAt",
       "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
       "coupons", "stampRequired", "stampRewardYen",
       "orderNoteExamples", "productNoteExamples"
