@@ -972,7 +972,7 @@ tr.prod-drag-over {
     </div>
     <div style="display: flex; gap: 8px; margin-top: 8px;">
       <button type="button" style="flex: 1;" onclick="returnToSelfFromPassBox()">セルフレジに戻る</button>
-      <button type="button" style="flex: 1;" onclick="openBarcodeFromPassBox()">バーコード読み取り</button>
+      <button type="button" style="flex: 1;" onclick="openBarcodeFromPassBox()">担当者QR読み取り</button>
     </div>
   </div>
 </div>
@@ -1983,7 +1983,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v78";
+  const APP_VERSION = "v79";
   // v75c: リモートコマンドの実行結果ack（成功・失敗とも理由付きで保持し
   // publish する）。lastRemoteCommandId は「最後に成功したコマンド」だけを指す。
   let v75cRemoteCommandAcks = [];
@@ -4949,6 +4949,7 @@ tr.prod-drag-over {
     syncPosActionStatesForMode();
     renderHeaderStoreName();
     renderCart();
+    publishCurrentCustomerDisplay();
     saveDeviceOpsSettings();
     await saveStoreData();
   }
@@ -12788,39 +12789,15 @@ ${counts}
       }
 
       setDeviceCurrentCashier(String(matchedStaff));
-      if (typeof isSelfCheckout !== "undefined") {
-        if (isSelfCheckout) selfCheckoutExitedAt = new Date().toISOString();
-        isSelfCheckout = false;
-      }
-      if (storeData && typeof storeData === "object") {
-        storeData.isSelfCheckout = false;
-      }
-      const staffControls = document.getElementById("staff-header-controls");
-      const selfControls = document.getElementById("self-header-controls");
-      const barcodeBtn = document.getElementById("toggle-left-camera-btn");
-      if (barcodeBtn) {
-        const origParent = barcodeBtn.dataset.origParentId
-          ? document.getElementById(barcodeBtn.dataset.origParentId)
-          : staffControls;
-        if (origParent && barcodeBtn.parentElement !== origParent) {
-          origParent.prepend(barcodeBtn);
+      void (async () => {
+        await exitSelfCheckoutToStaffMode();
+        if (typeof renderStaffTabUI === "function") renderStaffTabUI();
+        if (typeof window.openAdminModal === "function") {
+          await window.openAdminModal();
+        } else {
+          document.getElementById("admin-modal")?.classList.remove("hidden");
         }
-        barcodeBtn.classList.remove("hidden");
-        barcodeBtn.disabled = false;
-      }
-      staffControls?.classList.remove("hidden");
-      selfControls?.classList.add("hidden");
-      renderHeaderStoreName();
-
-      if (typeof syncPosActionStatesForMode === "function") syncPosActionStatesForMode();
-      if (typeof renderCart === "function") renderCart();
-      if (typeof saveDeviceOpsSettings === "function") saveDeviceOpsSettings();
-      if (typeof renderStaffTabUI === "function") renderStaffTabUI();
-      if (typeof window.openAdminModal === "function") {
-        window.openAdminModal();
-      } else {
-        document.getElementById("admin-modal")?.classList.remove("hidden");
-      }
+      })();
       return;
     }
 
