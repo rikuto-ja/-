@@ -1983,7 +1983,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v77";
+  const APP_VERSION = "v78";
   // v75c: リモートコマンドの実行結果ack（成功・失敗とも理由付きで保持し
   // publish する）。lastRemoteCommandId は「最後に成功したコマンド」だけを指す。
   let v75cRemoteCommandAcks = [];
@@ -2673,6 +2673,9 @@ tr.prod-drag-over {
       saleRecord.id = v75aLegacyId;
       return { id: v75aLegacyId, alreadyExisted: true };
     }
+    saleRecord.stampDelta = 0;
+    (Array.isArray(saleRecord.memberAllocations)
+      ? saleRecord.memberAllocations : []).forEach(a => { a.stampDelta = 0; });
     const v75aSaleRef = doc(db, "stores", storeId, "sales", v75aSaleId);
     const v75aResult = await runTransaction(db, async (tx) => {
       const v75aSnap = await tx.get(v75aSaleRef);
@@ -2931,6 +2934,7 @@ tr.prod-drag-over {
   let customerBalanceUse = 0;
   let customerPointsUse = 0;
   let customerCouponCode = "";
+  let customerPreservedCoupon = null;
   let customerPickupChoice = "asap";
   let customerOrderNote = "";
   let customerCommentEditorOpen = false;
@@ -3327,6 +3331,7 @@ tr.prod-drag-over {
       const v75bPrevStaffPass = storeData.staffPass;
       const v75bPrevOrderBoardEnabled = Boolean(storeData.orderBoardEnabled);
       const v75bPrevStaffMembers = v75bClone(storeData.staffMembers || []);
+      const v78PrevAutoDiscounts = JSON.stringify(storeData.autoDiscounts || []);
       const v75bResult = v75bApplyRemoteStoreData(data);
       if (v75bResult.ignored) return;
       if (typeof data.staffPass === "string" && data.staffPass !== v75bPrevStaffPass) {
@@ -3349,6 +3354,13 @@ tr.prod-drag-over {
           document.body.style.overflow = "";
         }
         startOrderBoardListener();
+      }
+      if (JSON.stringify(storeData.autoDiscounts || []) !== v78PrevAutoDiscounts) {
+        renderCart();
+        updateCheckoutDisplay();
+        if (!byId("admin-modal")?.classList.contains("hidden")) {
+          renderAdminDiscounts();
+        }
       }
       if (v75bResult.productsChanged) {
         renderCategories();
@@ -5420,6 +5432,27 @@ tr.prod-drag-over {
       window.confirmSplitBillShare();
       return;
     }
+    if (!isTestMode && navigator.onLine && loadedOrderDocIds.length) {
+      for (const v78OrderId of [...loadedOrderDocIds]) {
+        let v78Fresh = null;
+        try {
+          const v78Snap = await getDoc(
+            doc(db, "stores", storeId, "orders", v78OrderId));
+          v78Fresh = v78Snap.exists() ? v78Snap.data() : null;
+        } catch (v78Err) {
+          // A failed read is not proof the order is stale; the queued
+          // offline path still applies. Only a definitive state aborts.
+          console.error("[completeCheckout] loaded order recheck error", v78Err);
+          continue;
+        }
+        if (v78LoadedOrderStale(loadedOrdersMeta[v78OrderId] || {}, v78Fresh)) {
+          const v78Code = loadedOrdersMeta[v78OrderId]?.orderCode || "";
+          clearCart();
+          closeModal("checkout-modal");
+          return alert(`注文番号 ${v78Code} はキャンセル・会計完了・支払い済みなど状態が変わっているため、このカートでは会計できません。注文を読み込み直してください。`);
+        }
+      }
+    }
     const totals = calculateTotals();
     const isSplitActive = Boolean(isSplitPaymentOpen || (Array.isArray(splitPayments) && splitPayments.length > 0));
     if (isSplitActive) {
@@ -5527,7 +5560,7 @@ tr.prod-drag-over {
     const earnedPointsNow = Math.max(0, earnedPoints - prepaid.earnedPoints);
     const earnedPointsTotal = prepaid.earnedPoints + earnedPointsNow;
     const stampDeltaNew = 0;
-    const stampDelta = prepaid.stampCount + stampDeltaNew;
+    const stampDelta = 0;
 
     if (!isTestMode && activeMember) {
       if (newBalanceUsed > Math.round(Number(activeMember.balance || 0))) {
@@ -5596,22 +5629,18 @@ tr.prod-drag-over {
       v76Alloc.balanceUsed += Math.max(0, Math.round(Number(v76Order.balanceUsed || 0)));
       v76Alloc.pointsUsed += Math.max(0, Math.round(Number(v76Order.pointsUsed || 0)));
       v76Alloc.earnedPoints += Math.max(0, Math.round(Number(v76Order.earnedPoints || 0)));
-      v76Alloc.stampDelta += v76Order.stampAwarded ? 1 : 0;
       if (v76Order.couponCode && !v76Alloc.couponCodes.includes(v76Order.couponCode)) {
         v76Alloc.couponCodes.push(v76Order.couponCode);
       }
     });
     if (activeMember && (newBalanceUsed > 0 || newPointsUsed > 0
-        || earnedPointsNow > 0 || stampDeltaNew > 0 || appliedCoupon?.code)) {
+        || earnedPointsNow > 0 || stampDeltaNew > 0)) {
       const v76Alloc = v76AllocFor(activeMember.id, activeMember.memberCode, activeMember.name);
       if (v76Alloc) {
         v76Alloc.balanceUsed += newBalanceUsed;
         v76Alloc.pointsUsed += newPointsUsed;
         v76Alloc.earnedPoints += earnedPointsNow;
         v76Alloc.stampDelta += stampDeltaNew;
-        if (appliedCoupon?.code && !v76Alloc.couponCodes.includes(appliedCoupon.code)) {
-          v76Alloc.couponCodes.push(appliedCoupon.code);
-        }
       }
     }
     const v76MemberAllocations = [...v76AllocMap.values()];
@@ -8801,7 +8830,10 @@ tr.prod-drag-over {
       list.appendChild(div);
     });
     const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
-    const discount = autoDiscount;
+    const discount = autoDiscount + (customerPreservedCoupon
+      ? Math.min(Math.max(0, subtotal - autoDiscount),
+          Math.max(0, Math.round(Number(customerPreservedCoupon.discountAmount || 0))))
+      : 0);
     document.getElementById("cust-subtotal-amount").textContent = `¥${subtotal.toLocaleString()}`;
     document.getElementById("cust-discount-amount").textContent = `-¥${discount.toLocaleString()}`;
     document.getElementById("cust-discount-row").classList.toggle("hidden", discount <= 0);
@@ -8953,6 +8985,22 @@ tr.prod-drag-over {
     }
     await loadOrderIntoCart(order.id, order);
   };
+
+  // A loaded order that was cancelled, completed, deleted or paid on
+  // another terminal (or by the customer) after it was loaded must not
+  // be sold from the stale cart: that would honor its coupon and items
+  // a second time, or charge cash on top of a member payment.
+  function v78LoadedOrderStale(meta, fresh) {
+    if (!fresh) return true;
+    if (["cancelled", "expired", "completed"].includes(fresh.status)) return true;
+    if (fresh.checkoutCompletedAt || fresh.saleTransactionId) return true;
+    if (fresh.paymentStatus === "refunded") return true;
+    if (["paid", "partial"].includes(fresh.paymentStatus)
+      && !["paid", "partial"].includes(meta?.paymentStatus)) return true;
+    if (meta?.memberPaymentSettlementStatus === "reserved"
+      && fresh.memberPaymentSettlementStatus !== "reserved") return true;
+    return false;
+  }
 
   function v75cLoadedOrderCouponTotal() {
     return Object.values(loadedOrdersMeta || {}).reduce(
@@ -9122,7 +9170,13 @@ tr.prod-drag-over {
   window.createMobileOrderFromPos = async () => {
     if (isSelfCheckout) return;
     if (cart.length === 0) return alert("先に商品をカートに入れてください");
+    // A coupon carried by a loaded pre-abolition order belongs to that
+    // order only; issuing a new number must not mint a new coupon order
+    // (the original order stays open and could be loaded again).
+    const v78CouponBeforeIssue = appliedCoupon;
+    appliedCoupon = null;
     const totals = calculateTotals();
+    appliedCoupon = v78CouponBeforeIssue;
     const itemsCopy = cart.map(i => ({
       productId: i.productId,
       name: i.name,
@@ -9141,8 +9195,8 @@ tr.prod-drag-over {
       paymentStatus: "unpaid",
       paymentMethodChoice: "local",
       subtotal: totals.subtotal,
-      couponCode: appliedCoupon?.code || "",
-      couponDiscount: calculateTotals().couponDiscountAmount || 0,
+      couponCode: "",
+      couponDiscount: 0,
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       globalDiscountAmount: totals.globalDiscountAmount || 0,
       autoDiscountAmount: totals.autoDiscountTotal || 0,
@@ -9174,6 +9228,23 @@ tr.prod-drag-over {
     }
     if (Object.values(loadedOrdersMeta).some(o => o.paymentStatus === "paid" || o.paymentStatus === "partial")) {
       return alert("支払い済み／一部支払い済みの注文は金額が確定しているため、ここでは編集できません。注文ボードからキャンセルして再注文してください。");
+    }
+    if (cart.length === 0) {
+      return alert("商品が入っていないため保存できません");
+    }
+    if (navigator.onLine) {
+      try {
+        const v78Snap = await getDoc(
+          doc(db, "stores", storeId, "orders", loadedOrderDocIds[0]));
+        const v78Fresh = v78Snap.exists() ? v78Snap.data() : null;
+        if (v78LoadedOrderStale(loadedOrdersMeta[loadedOrderDocIds[0]] || {}, v78Fresh)
+          || ["paid", "partial"].includes(v78Fresh?.paymentStatus)) {
+          clearCart();
+          return alert("注文の状態が変わっているため編集を保存できません。注文を読み込み直してください。");
+        }
+      } catch (v78Err) {
+        console.error("[saveLoadedMobileOrders] order recheck error", v78Err);
+      }
     }
     const totals = calculateTotals();
     const itemsCopy = cart.map(i => ({
@@ -9399,7 +9470,13 @@ tr.prod-drag-over {
         opt.textContent = cat;
         autoCatSel.appendChild(opt);
       });
-      if (prevAutoCat && categories.includes(prevAutoCat)) {
+      if (prevAutoCat) {
+        if (!categories.includes(prevAutoCat)) {
+          const v78CatOpt = document.createElement("option");
+          v78CatOpt.value = prevAutoCat;
+          v78CatOpt.textContent = prevAutoCat;
+          autoCatSel.appendChild(v78CatOpt);
+        }
         autoCatSel.value = prevAutoCat;
       }
     }
@@ -9923,16 +10000,22 @@ tr.prod-drag-over {
   async function deleteOrdersWhere(predicate) {
     const snap = await getDocs(collection(db, "stores", storeId, "orders"));
     let count = 0;
+    const v78DeletedIds = [];
     for (const d of snap.docs) {
       const order = { id: d.id, ...(d.data() || {}) };
       if (!predicate(order)) continue;
       await releaseOrderReservation(order);
       await deleteDoc(doc(db, "stores", storeId, "orders", d.id));
+      v78DeletedIds.push(d.id);
       count++;
     }
-    loadedOrderDocIds = [];
-    loadedOrdersMeta = {};
-    updateMobileOrderSaveButtonState();
+    if (loadedOrderDocIds.some(id => v78DeletedIds.includes(id))) {
+      // The loaded order (and its coupon / prepaid split) is gone;
+      // leaving the cart behind would sell it without the order.
+      clearCart();
+    } else {
+      updateMobileOrderSaveButtonState();
+    }
     return count;
   }
 
@@ -10002,6 +10085,7 @@ tr.prod-drag-over {
       orderBoardEnabled: storeData.orderBoardEnabled
     };
     storeData = { ...createDefaultStoreData(), ...keep, currentCashier: deviceCurrentCashier };
+    resetAutoDiscountForm();
     await saveStoreData();
     updateHeaderAndUI();
     loadStoreSettingsToForm();
@@ -10015,8 +10099,8 @@ tr.prod-drag-over {
     if (!confirm("登録されているすべての商品を削除しますか？")) return;
     storeData.products = [];
     storeData.autoDiscounts = [];
-    cart = [];
-    disabledAutoDiscountIds.clear();
+    resetAutoDiscountForm();
+    clearCart();
     await saveStoreData();
     renderAdminProducts();
     renderAdminInventory();
@@ -10240,7 +10324,11 @@ ${counts}
       }
     }
 
+    resetAutoDiscountForm();
     await saveStoreData();
+    renderAdminDiscounts();
+    renderCart();
+    updateCheckoutDisplay();
     if (typeof renderProducts === "function") renderProducts();
     if (typeof renderCategoryTabs === "function") renderCategoryTabs();
     if (typeof renderAdminProducts === "function") renderAdminProducts();
@@ -10292,6 +10380,7 @@ ${counts}
       await syncPublicStoreData().catch(e =>
         console.error("[resetAllStoreData] public sync", e));
       clearCart();
+      resetAutoDiscountForm();
       updateHeaderAndUI();
       loadStoreSettingsToForm();
       renderAdminProducts();
@@ -10636,6 +10725,8 @@ ${counts}
 
     const sel = document.getElementById("auto-disc-prod");
     const comboSel = document.getElementById("auto-disc-combo-prod");
+    const v78PrevProd = sel?.value || "";
+    const v78PrevComboProd = comboSel?.value || "";
     sel.innerHTML = "";
     if (comboSel) comboSel.innerHTML = "";
     storeData.products.forEach(p => {
@@ -10651,6 +10742,20 @@ ${counts}
         comboSel.appendChild(comboOpt);
       }
     });
+
+    const v78RestoreProdSelect = (v78Sel, v78Prev) => {
+      if (!v78Sel) return;
+      if (v78Prev && [...v78Sel.options].some(opt => opt.value === v78Prev)) {
+        v78Sel.value = v78Prev;
+      } else if (v78Prev || editingAutoDiscountId) {
+        // The edited rule's product is gone (or was already blank):
+        // leave it blank so saving asks instead of silently switching
+        // to the first product.
+        v78Sel.value = "";
+      }
+    };
+    v78RestoreProdSelect(sel, v78PrevProd);
+    v78RestoreProdSelect(comboSel, v78PrevComboProd);
 
     const kindLabelMap = {
       product_qty: "商品個数条件",
@@ -10753,9 +10858,11 @@ ${counts}
   };
 
   let editingAutoDiscountId = "";
+  let editingAutoDiscountIndex = -1;
 
   function resetAutoDiscountForm() {
     editingAutoDiscountId = "";
+    editingAutoDiscountIndex = -1;
     const setVal = (id, value) => {
       const el = document.getElementById(id);
       if (el) el.value = value;
@@ -10768,6 +10875,10 @@ ${counts}
     setVal("auto-disc-val-type", "yen");
     setVal("auto-disc-val", "");
     setVal("auto-disc-cat", "");
+    const v78ProdSel = document.getElementById("auto-disc-prod");
+    if (v78ProdSel) v78ProdSel.value = v78ProdSel.options[0]?.value || "";
+    const v78ComboSel = document.getElementById("auto-disc-combo-prod");
+    if (v78ComboSel) v78ComboSel.value = v78ComboSel.options[0]?.value || "";
     const submit = document.getElementById("auto-disc-submit");
     if (submit) submit.textContent = "ルール追加";
     document.getElementById("auto-disc-cancel-edit")?.classList.add("hidden");
@@ -10782,7 +10893,13 @@ ${counts}
     const rule = (storeData.autoDiscounts || [])[idx];
     if (!rule) return;
     renderAdminDiscounts();
-    editingAutoDiscountId = rule.id || "";
+    // Legacy / imported rules may have no id; without one, saving the
+    // edit would push a duplicate instead of replacing the rule.
+    if (!rule.id) {
+      rule.id = "auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+    }
+    editingAutoDiscountId = rule.id;
+    editingAutoDiscountIndex = idx;
     const setVal = (id, value) => {
       const el = document.getElementById(id);
       if (el) el.value = value ?? "";
@@ -10827,7 +10944,7 @@ ${counts}
     }
 
     const rule = {
-      id: "auto_" + Date.now(),
+      id: "auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
       enabled: true,
       name: (document.getElementById("auto-disc-name")?.value || "").trim(),
       kind,
@@ -10873,16 +10990,23 @@ ${counts}
     }
 
     if (editingAutoDiscountId) {
-      const editIdx = (storeData.autoDiscounts || [])
-        .findIndex(r => r.id === editingAutoDiscountId);
-      if (editIdx >= 0) {
-        // Keep the same id (remote OFF state is keyed by it) and ON/OFF.
-        rule.id = editingAutoDiscountId;
-        rule.enabled = storeData.autoDiscounts[editIdx].enabled !== false;
-        storeData.autoDiscounts[editIdx] = rule;
-      } else {
-        storeData.autoDiscounts.push(rule);
+      let editIdx = editingAutoDiscountIndex;
+      if (!(editIdx >= 0
+        && storeData.autoDiscounts?.[editIdx]?.id === editingAutoDiscountId)) {
+        editIdx = (storeData.autoDiscounts || [])
+          .findIndex(r => r.id === editingAutoDiscountId);
       }
+      if (editIdx < 0) {
+        // Deleted on another terminal (or wiped by a reset / import)
+        // while the form was open: saving must not resurrect it.
+        resetAutoDiscountForm();
+        renderAdminDiscounts();
+        return alert("編集中の自動割引ルールが削除されているため保存できませんでした");
+      }
+      // Keep the same id (remote OFF state is keyed by it) and ON/OFF.
+      rule.id = editingAutoDiscountId;
+      rule.enabled = storeData.autoDiscounts[editIdx].enabled !== false;
+      storeData.autoDiscounts[editIdx] = rule;
     } else {
       storeData.autoDiscounts.push(rule);
     }
@@ -10890,6 +11014,7 @@ ${counts}
     await saveStoreData();
     renderAdminDiscounts();
     renderCart();
+    updateCheckoutDisplay();
   };
 
   window.deleteAutoDiscount = async (idx) => {
@@ -10900,6 +11025,8 @@ ${counts}
     storeData.autoDiscounts.splice(idx, 1);
     await saveStoreData();
     renderAdminDiscounts();
+    renderCart();
+    updateCheckoutDisplay();
   };
 
   window.toggleAutoDiscountEnabled = async (idx) => {
@@ -10909,6 +11036,7 @@ ${counts}
     await saveStoreData();
     renderAdminDiscounts();
     renderCart();
+    updateCheckoutDisplay();
   };
 
   function isPaymentAllowedInSelfCheckout(methodName) {
@@ -13230,7 +13358,11 @@ ${counts}
   function customerOrderTotal() {
     const subtotal = customerCartSubtotal();
     const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
-    return Math.max(0, subtotal - autoDiscount);
+    const preservedCouponDiscount = customerPreservedCoupon
+      ? Math.min(Math.max(0, subtotal - autoDiscount),
+          Math.max(0, Math.round(Number(customerPreservedCoupon.discountAmount || 0))))
+      : 0;
+    return Math.max(0, subtotal - autoDiscount - preservedCouponDiscount);
   }
 
 
@@ -13315,7 +13447,14 @@ ${counts}
     const autoDiscountAmount = autoDiscount.autoDiscountTotal;
     const couponBase = Math.max(0, subtotal - autoDiscountAmount);
     const coupon = order.couponCode
-      ? { code: order.couponCode, discountAmount: Math.max(0, Math.round(Number(order.couponDiscount || 0))) }
+      ? { code: order.couponCode,
+          discountAmount: Math.max(0, Math.round(Number(order.couponDiscount || 0))),
+          // A member-issued coupon on a pre-abolition order must still
+          // be reserved at member payment so cancel/refund can restore
+          // exactly that coupon.
+          issued: (Array.isArray(member?.memberCoupons) ? member.memberCoupons : [])
+            .some(c => String(c.code || "").toUpperCase()
+              === String(order.couponCode).toUpperCase() && !c.used) }
       : null;
     const couponError = "";
     const couponDiscount = Math.min(couponBase, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
@@ -13913,9 +14052,15 @@ ${counts}
             const validated = validateOrderItems(freshStore, custCart, null);
             const autoDiscount = calculateAutoDiscountForItems(validated.items, freshStore);
             const autoDiscountAmount = autoDiscount.autoDiscountTotal;
-            const coupon = null;
+            const coupon = isEdit && existing?.couponCode
+              ? { code: existing.couponCode,
+                  discountAmount: Math.max(0, Math.round(Number(existing.couponDiscount || 0))) }
+              : null;
             const couponPending = false;
-            const couponDiscount = 0;
+            const couponDiscount = coupon
+              ? Math.min(Math.max(0, validated.subtotal - autoDiscountAmount),
+                  coupon.discountAmount)
+              : 0;
             const totalAmount = Math.max(0, validated.subtotal - autoDiscountAmount - couponDiscount);
             const now = new Date().toISOString();
             const orderData = {
@@ -13975,6 +14120,7 @@ ${counts}
       customerBalanceUse = 0;
       customerPointsUse = 0;
       customerCouponCode = "";
+      customerPreservedCoupon = null;
       customerOrderNote = String(result.note || "");
       customerCommentDraft = customerOrderNote;
       customerCommentEditorOpen = false;
@@ -14106,6 +14252,12 @@ ${counts}
     }
     custCart = JSON.parse(JSON.stringify(submittedOrderItems || []));
     customerCouponCode = "";
+    // Editing a pre-abolition order keeps its coupon (same order);
+    // only brand-new orders have no coupon.
+    customerPreservedCoupon = order.couponCode
+      ? { code: order.couponCode,
+          discountAmount: Math.max(0, Math.round(Number(order.couponDiscount || 0))) }
+      : null;
     customerOrderNote = order.note || "";
     customerCommentDraft = customerOrderNote;
     customerCommentEditorOpen = false;
@@ -14151,6 +14303,7 @@ ${counts}
     customerBalanceUse = 0;
     customerPointsUse = 0;
     customerCouponCode = "";
+    customerPreservedCoupon = null;
     customerOrderNote = "";
     customerCommentDraft = "";
     customerCommentEditorOpen = false;
@@ -14631,6 +14784,7 @@ ${counts}
             reservedOrder: isReservedMemberPayment(order) ? order : null
           });
         }
+        if (loadedOrderDocIds.includes(order.id)) clearCart();
         writeAuditLog("order_cancel", `${order.orderCode} 販売履歴${isCancellation ? "キャンセル" : "払い戻し"}`);
         await refreshOrderBoard();
         closeModal("order-lookup-modal");
@@ -14681,6 +14835,7 @@ ${counts}
       return cancelOrderById(orderId);
     }
     if (!claimed) return;
+    if (loadedOrderDocIds.includes(orderId)) clearCart();
     await restoreOrderStock(claimed);
     writeAuditLog("order_cancel", `${claimed.orderCode} ${orderPaymentLabel(claimed)}`);
     await refreshOrderBoard();
@@ -15115,7 +15270,7 @@ ${counts}
         balanceUsed: Math.max(0, Math.round(Number(order.balanceUsed || 0))),
         pointsUsed: Math.max(0, Math.round(Number(order.pointsUsed || 0))),
         earnedPoints: Math.max(0, Math.round(Number(order.earnedPoints || 0))),
-        stampDelta: order.stampAwarded ? 1 : 0,
+        stampDelta: 0,
         couponCodes: order.couponCode ? [order.couponCode] : []
       }] : [],
       stockDeductedItems: order.stockDeducted
@@ -15136,7 +15291,7 @@ ${counts}
       totalBalanceAfter: Math.round(Number(memberAfter?.balance || 0)),
       prepaidBalanceUsed: Math.round(Number(order.balanceUsed || 0)),
       prepaidPointsUsed: Math.round(Number(order.pointsUsed || 0)),
-      stampDelta: order.stampAwarded ? 1 : 0,
+      stampDelta: 0,
       cashier: getActiveCashierName(),
       isTest: false,
       addressee: "上様",
@@ -15147,6 +15302,9 @@ ${counts}
   }
 
   async function settleReservedOrdersAndSaveSale({ saleRecord, orderUpdates, orders, activeMemberSettlement = null }) {
+    saleRecord.stampDelta = 0;
+    (Array.isArray(saleRecord.memberAllocations)
+      ? saleRecord.memberAllocations : []).forEach(a => { a.stampDelta = 0; });
     const v75aSaleId = v75aSaleDocIdFor(saleRecord);
     const v75aLegacySaleId = await v75aFindLegacySaleId(saleRecord);
     const v75aEffectiveSaleId = v75aLegacySaleId || v75aSaleId;
