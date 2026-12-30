@@ -154,6 +154,32 @@
     padding: 12px;
     overflow-y: auto;
   }
+  /* v90: カメラは商品一覧エリアの中に収め、下のリストを押し下げない */
+  #pos-left-camera-section {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  #pos-left-camera-section > div:first-child { flex-shrink: 0; }
+  #pos-left-camera-box {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+  }
+  #pos-left-camera-status { flex-shrink: 0; }
+  #pos-left-camera-box video, #barcode-reader-box video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover;
+  }
+  #barcode-reader-box {
+    height: min(320px, 50dvh);
+    overflow: hidden;
+    position: relative;
+  }
   .category-tabs {
     display: flex;
     gap: 8px;
@@ -848,10 +874,13 @@ tr.prod-drag-over {
     <div class="product-area">
       <div id="pos-left-camera-section" class="hidden">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-          <h3 style="font-size:16px;">バーコードカメラ読取</h3>
-          <button type="button" onclick="restartPosLeftCamera()">カメラ再起動</button>
+          <h3 style="font-size:16px;">バーコードカメラ</h3>
+          <span style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" onclick="switchPosLeftCamera()">切替</button>
+            <button type="button" onclick="restartPosLeftCamera()">カメラ再起動</button>
+          </span>
         </div>
-        <div id="pos-left-camera-box" style="width:100%; min-height:280px; border:2px solid var(--border); border-radius:6px; background:var(--gray);"></div>
+        <div id="pos-left-camera-box" style="width:100%; border:2px solid var(--border); border-radius:6px; background:var(--gray);"></div>
         <p id="pos-left-camera-status" style="margin-top:8px; color:var(--red); font-weight:bold;"></p>
       </div>
       <div class="category-tabs" id="category-tabs"></div>
@@ -1976,9 +2005,12 @@ tr.prod-drag-over {
   <div class="modal-content" style="max-width: 440px;">
     <div class="modal-header">
       <h2 id="barcode-scanner-title">バーコード読み取り</h2>
-      <button type="button" onclick="closeBarcodeScannerModal()">閉じる</button>
+      <span style="display:flex; gap:8px;">
+        <button type="button" onclick="switchBarcodeScannerCamera()">切替</button>
+        <button type="button" onclick="closeBarcodeScannerModal()">閉じる</button>
+      </span>
     </div>
-    <div id="barcode-reader-box" style="width: 100%; min-height: 240px; border: 2px solid var(--border); margin-bottom: 12px;"></div>
+    <div id="barcode-reader-box" style="width: 100%; border: 2px solid var(--border); margin-bottom: 12px;"></div>
     <p id="barcode-scanner-status" class="feature-muted" style="margin-bottom:12px;"></p>
     <div id="barcode-manual-input-area">
       <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">カメラで読み取れない場合は手入力またはスキャナ入力してください。</p>
@@ -2004,7 +2036,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v89";
+  const APP_VERSION = "v90";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -4376,11 +4408,21 @@ tr.prod-drag-over {
     }
     const barcodeBtn = document.getElementById("toggle-left-camera-btn");
     if (barcodeBtn) {
+      // v90: セルフレジでもPOSと同じ左カメラ切替ボタンを使う。
+      // 隠れたheaderを表示するのではなく、現在のheaderへ移す。
+      const staffCtrl = document.getElementById("staff-header-controls");
+      const selfCtrl = document.getElementById("self-header-controls");
+      const targetCtrl = isSelfCheckout ? selfCtrl : staffCtrl;
+      if (targetCtrl && barcodeBtn.parentElement !== targetCtrl) {
+        if (!barcodeBtn.dataset.origParentId && barcodeBtn.parentElement?.id) {
+          barcodeBtn.dataset.origParentId = barcodeBtn.parentElement.id;
+        }
+        targetCtrl.prepend(barcodeBtn);
+      }
+      staffCtrl?.classList.toggle("hidden", isSelfCheckout);
+      selfCtrl?.classList.toggle("hidden", !isSelfCheckout);
       barcodeBtn.classList.remove("hidden");
       barcodeBtn.disabled = false;
-      if (barcodeBtn.parentElement && barcodeBtn.parentElement.classList.contains("hidden")) {
-        barcodeBtn.parentElement.classList.remove("hidden");
-      }
     }
   }
 
@@ -5980,6 +6022,12 @@ tr.prod-drag-over {
   };
 
   window.triggerStaffCall = () => {
+    // v90: 呼び出し画面の裏で左カメラが読み取り続けないように止める。
+    if (typeof isPosLeftCameraActive !== "undefined" && isPosLeftCameraActive) {
+      isPosLeftCameraActive = false;
+      syncPosLeftViewMode();
+      void stopPosLeftCamera();
+    }
     staffCallActive = true;
     staffCallAt = new Date().toISOString();
     publishCurrentCustomerDisplay();
@@ -9814,8 +9862,13 @@ tr.prod-drag-over {
       }
     } else if (cmd.type === "nextCustomer") {
       if (v75cCompleteVisible) return { ok: false, reason: "still-completed" };
-    } else if (cmd.type === "openMemberQrScanner" || cmd.type === "openBarcodeScanner") {
+    } else if (cmd.type === "openMemberQrScanner") {
       if (document.getElementById("barcode-scanner-modal")?.classList.contains("hidden")) {
+        return { ok: false, reason: "scanner-not-opened" };
+      }
+    } else if (cmd.type === "openBarcodeScanner") {
+      // v90: モーダルではなく商品一覧部分のカメラが開いていること。
+      if (document.getElementById("pos-left-camera-section")?.classList.contains("hidden")) {
         return { ok: false, reason: "scanner-not-opened" };
       }
     } else if (cmd.type === "openOrderLookup") {
@@ -9909,8 +9962,11 @@ tr.prod-drag-over {
         return { ok: false, reason: "member-qr-off" };
       }
     } else if (cmd.type === "openBarcodeScanner") {
+      // v90: セルフレジ側でもPOSと同じく商品一覧部分がカメラになる。
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
-      await window.openBarcodeScannerModal("pos");
+      if (!isPosLeftCameraActive) {
+        await window.togglePosLeftCameraMode();
+      }
     } else if (cmd.type === "openOrderLookup") {
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
       await window.openOrderLookupModal();
@@ -9943,6 +9999,11 @@ tr.prod-drag-over {
     } else if (cmd.type === "exitSelfCheckout") {
       staffOperating = false;
       document.getElementById("staff-operating-overlay")?.classList.add("hidden");
+      if (isPosLeftCameraActive) {
+        isPosLeftCameraActive = false;
+        syncPosLeftViewMode();
+        await stopPosLeftCamera();
+      }
       void window.closeBarcodeScannerModal();
       document.getElementById("order-lookup-modal")?.classList.add("hidden");
       await exitSelfCheckoutToStaffMode();
@@ -9955,6 +10016,11 @@ tr.prod-drag-over {
       } else {
         await window.closeBarcodeScannerModal();
         document.getElementById("order-lookup-modal")?.classList.add("hidden");
+        if (isPosLeftCameraActive) {
+          isPosLeftCameraActive = false;
+          syncPosLeftViewMode();
+          await stopPosLeftCamera();
+        }
       }
     } else if (cmd.type === "addProduct") {
       const product = (storeData.products || []).find(p => p.id === cmd.productId);
@@ -15413,6 +15479,125 @@ ${counts}
     if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
   };
 
+  // v90: カメラ切替。選択したカメラはこの端末に保持し、次回起動時も使う。
+  const v90CameraStorageKey = "rapireji_camera_id";
+  function v90PreferredCameraId() {
+    try { return localStorage.getItem(v90CameraStorageKey) || ""; }
+    catch (e) { return ""; }
+  }
+  function v90SavePreferredCameraId(id) {
+    try { localStorage.setItem(v90CameraStorageKey, String(id || "")); }
+    catch (e) { /* 保持できなくても切り替え自体は続ける */ }
+  }
+  async function v90ListCameras() {
+    try {
+      if (window.Html5Qrcode && typeof Html5Qrcode.getCameras === "function") {
+        const cams = await Html5Qrcode.getCameras();
+        if (Array.isArray(cams) && cams.length) {
+          return cams
+            .map(c => ({ id: String(c.id || ""), label: String(c.label || "") }))
+            .filter(c => c.id);
+        }
+      }
+    } catch (e) {
+      console.log("カメラ列挙スキップ:", e);
+    }
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        return devices
+          .filter(d => d.kind === "videoinput" && d.deviceId)
+          .map(d => ({ id: d.deviceId, label: d.label || "" }));
+      }
+    } catch (e) {
+      console.log("カメラ列挙スキップ:", e);
+    }
+    return [];
+  }
+  // 読み取り枠（白枠）が表示エリアからはみ出さない大きさにする。
+  function v90Qrbox(maxWidth, maxHeight) {
+    return (viewfinderWidth, viewfinderHeight) => ({
+      width: Math.max(80, Math.min(maxWidth, Math.floor(viewfinderWidth * 0.85))),
+      height: Math.max(60, Math.min(maxHeight, Math.floor(viewfinderHeight * 0.7)))
+    });
+  }
+  async function v90StartCamera(instance, config, onScan) {
+    const preferred = v90PreferredCameraId();
+    if (preferred) {
+      try {
+        await instance.start(preferred, config, onScan, () => {});
+        return;
+      } catch (e) {
+        console.log("選択カメラ起動スキップ:", e);
+        if (instance.isScanning) await instance.stop().catch(() => {});
+      }
+    }
+    await instance.start({ facingMode: "environment" }, config, onScan, () => {});
+  }
+  async function v90SwitchCamera(restart) {
+    const cameras = await v90ListCameras();
+    if (cameras.length < 2) {
+      alert("切り替えできるカメラがありません。");
+      return false;
+    }
+    let index = cameras.findIndex(c => c.id === v90PreferredCameraId());
+    if (index < 0) {
+      // まだ選択が無い場合は背面カメラを使っているものとして次へ進む。
+      index = cameras.findIndex(c => /back|rear|environment|背面|後面/i.test(c.label));
+      if (index < 0) index = 0;
+    }
+    const next = cameras[(index + 1) % cameras.length];
+    v90SavePreferredCameraId(next.id);
+    await restart();
+    return true;
+  }
+  window.switchBarcodeScannerCamera = async () => {
+    await v90SwitchCamera(async () => { await startBarcodeScannerCamera(); });
+  };
+  window.switchPosLeftCamera = async () => {
+    if (isPosLeftCameraActive) {
+      await v90SwitchCamera(async () => { await startPosLeftCamera(); });
+    }
+  };
+
+  async function startBarcodeScannerCamera() {
+    const target = barcodeScanTarget;
+    if (window.Html5Qrcode) {
+      try {
+        if (!html5QrCodeInstance) {
+          html5QrCodeInstance = new Html5Qrcode("barcode-reader-box");
+        }
+        if (html5QrCodeInstance.isScanning) {
+          await html5QrCodeInstance.stop().catch(() => {});
+        }
+        await v90StartCamera(
+          html5QrCodeInstance,
+          { fps: 10, qrbox: v90Qrbox(240, 140) },
+          (decodedText) => {
+            applyScannedBarcode(decodedText);
+          }
+        );
+      } catch (err) {
+        console.log("カメラ起動スキップ:", err);
+        const scannerStatus = document.getElementById("barcode-scanner-status");
+        if (scannerStatus) {
+          scannerStatus.style.color = "var(--red)";
+          scannerStatus.style.fontWeight = "bold";
+          scannerStatus.textContent = target === "customer-member"
+            ? "カメラを起動できません。カメラの許可を確認するか、現地払いを選んでください。"
+            : "カメラを起動できません。カメラの許可を確認してください。";
+        }
+      }
+    } else {
+      const scannerStatus = document.getElementById("barcode-scanner-status");
+      if (scannerStatus) {
+        scannerStatus.style.color = "var(--red)";
+        scannerStatus.style.fontWeight = "bold";
+        scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
+      }
+    }
+  }
+
   window.openBarcodeScannerModal = async (target) => {
     if (target === "member" && !memberQrAvailable()) {
       return alert("会員QR機能は現在OFFです。");
@@ -15464,41 +15649,7 @@ ${counts}
     }
     document.getElementById("barcode-scanner-modal").classList.remove("hidden");
 
-    if (window.Html5Qrcode) {
-      try {
-        if (!html5QrCodeInstance) {
-          html5QrCodeInstance = new Html5Qrcode("barcode-reader-box");
-        }
-        if (html5QrCodeInstance.isScanning) {
-          await html5QrCodeInstance.stop().catch(() => {});
-        }
-        await html5QrCodeInstance.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 240, height: 140 } },
-          (decodedText) => {
-            applyScannedBarcode(decodedText);
-          },
-          () => {}
-        );
-      } catch (err) {
-        console.log("カメラ起動スキップ:", err);
-        const scannerStatus = document.getElementById("barcode-scanner-status");
-        if (scannerStatus) {
-          scannerStatus.style.color = "var(--red)";
-          scannerStatus.style.fontWeight = "bold";
-          scannerStatus.textContent = target === "customer-member"
-            ? "カメラを起動できません。カメラの許可を確認するか、現地払いを選んでください。"
-            : "カメラを起動できません。カメラの許可を確認してください。";
-        }
-      }
-    } else {
-      const scannerStatus = document.getElementById("barcode-scanner-status");
-      if (scannerStatus) {
-        scannerStatus.style.color = "var(--red)";
-        scannerStatus.style.fontWeight = "bold";
-        scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
-      }
-    }
+    await startBarcodeScannerCamera();
   };
 
   async function stopBarcodeCamera() {
@@ -15723,7 +15874,7 @@ ${counts}
     prodGrid?.classList.toggle("hidden", isPosLeftCameraActive);
 
     if (toggleBtn) {
-      toggleBtn.textContent = isPosLeftCameraActive ? "商品一覧" : "バーコード読取";
+      toggleBtn.textContent = isPosLeftCameraActive ? "商品一覧" : "バーコード";
     }
   }
 
@@ -15753,16 +15904,15 @@ ${counts}
       if (posLeftQrInstance.isScanning) {
         await posLeftQrInstance.stop();
       }
-      await posLeftQrInstance.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 220, height: 140 } },
+      await v90StartCamera(
+        posLeftQrInstance,
+        { fps: 10, qrbox: v90Qrbox(220, 140) },
         (decodedText) => {
           const now = Date.now();
           if (now - lastPosScanTime < 1200) return;
           lastPosScanTime = now;
           handlePosBarcodeScan(decodedText);
-        },
-        () => {}
+        }
       );
     } catch (e) {
       console.log("POS左カメラ起動スキップ:", e);
@@ -15779,6 +15929,9 @@ ${counts}
       isPosLeftCameraActive = false;
       syncPosLeftViewMode();
       await stopPosLeftCamera();
+      if (staffOperating) {
+        document.getElementById("staff-operating-overlay")?.classList.remove("hidden");
+      }
     }
   };
 
