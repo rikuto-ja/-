@@ -904,7 +904,7 @@ tr.prod-drag-over {
 <div id="customer-order-screen" class="hidden">
   <header>
     <div class="header-title" id="cust-store-name">モバイル注文</div>
-    <div style="font-size: 14px;">商品を選んで番号を発行してください</div>
+    <button type="button" id="cust-barcode-btn" onclick="openBarcodeScannerModal('customer-product')">バーコード読取</button>
   </header>
 
   <div id="cust-main-pos">
@@ -1570,6 +1570,7 @@ tr.prod-drag-over {
           <div id="admin-mobile-qr-token-text" style="font-size:12px; color:var(--dark-gray);"></div>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" class="primary" onclick="printQrModal()">印刷</button>
+            <button type="button" onclick="openMobileOrder()">この端末で開く</button>
             <button type="button" onclick="renewMobileOrderQr()">QRを更新（旧QR無効化）</button>
           </div>
         </section>
@@ -2003,7 +2004,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v87";
+  const APP_VERSION = "v89";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2337,7 +2338,11 @@ tr.prod-drag-over {
             tendered: Math.round(Number(p.tendered ?? p.amount ?? 0)),
             change: Math.round(Number(p.change || 0)),
             memberName: p.memberName || "",
-            memberCode: p.memberCode || ""
+            memberCode: p.memberCode || "",
+            memberSettled: Boolean(p.memberSettled),
+            memberSettlementQueued: Boolean(p.memberSettlementQueued
+              && (!p.settlementKey || loadPosOfflineQueue()
+                .some(task => task?.v75aIdempotencyKey === p.settlementKey)))
           })),
           splitBill: splitBillSession ? {
             people: Math.round(Number(splitBillSession.indexOffset || 0))
@@ -2560,23 +2565,48 @@ tr.prod-drag-over {
       (sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
   }
   // v87: 確定前の併用内訳も「受け取った支払い」として扱うための変換。
-  // 会員精算はまだなので memberSettled は false のままにする
-  // （リセット払い戻しで残高・ポイントを戻さないため）。
+  // v88: 会員精算が済んだ内訳は memberSettled を保持し、リセット
+  // 払い戻しでその会員へ残高・ポイントを戻す。未精算の内訳は
+  // 従来どおり会員へ戻さない（まだ引かれていないため）。
   function v87PersonPaidPayments() {
     if (!splitBillSession) return [];
     const v87Offset = Math.round(Number(splitBillSession.indexOffset || 0));
     return (splitBillPersonPayments || [])
       .filter(p => p && Math.round(Number(p.amount || 0)) > 0)
       .map(p => {
-        const { memberSnapshot, ...rest } = p;
+        const { memberSnapshot, v88PersonPaymentIndex, ...rest } = p;
         return {
           ...rest,
           splitBill: true,
           splitBillCount: v87Offset + splitBillSession.people,
           splitBillIndex: v87Offset + splitBillSession.index + 1,
-          memberSettled: false
+          memberSettled: Boolean(p.memberSettled)
         };
       });
+  }
+  // v88: 会員精算済みの併用内訳があるか。ある間は、割り勘中止や
+  // 内訳削除で記録なく消すことはできない（確定かリセット払い戻し）。
+  function v88HasSettledPersonPayments() {
+    return (splitBillPersonPayments || []).some(p => p && p.memberSettled);
+  }
+  function v88BlockSettledPersonPaymentDiscard(action) {
+    if (!v88HasSettledPersonPayments()) return false;
+    alert(`会員精算済みの併用内訳があります。${action}前に、会計を確定するか「リセット」で払い戻しとして記録してください。`);
+    return true;
+  }
+  // v88: 精算済みでもオフラインキューに残っている分は、まだ残高から
+  // 引かれていないので利用可能額の計算で差し引く。同期済みなら
+  // 残高自体が減っているので二重に差し引かない。
+  function v88EntryCountsAgainstMember(p) {
+    if (!p || !p.memberSettled) return true;
+    if (!p.memberSettlementQueued) return false;
+    if (!p.settlementKey) return true;
+    try {
+      return loadPosOfflineQueue()
+        .some(task => task?.v75aIdempotencyKey === p.settlementKey);
+    } catch (_) {
+      return true;
+    }
   }
   // v87: 内訳が複数件ある人の分担額を、人ごとに合計する。
   function v87GroupedSplitShares(payments) {
@@ -2816,12 +2846,21 @@ tr.prod-drag-over {
       updateCheckoutDisplay();
       publishCurrentCustomerDisplay();
       if (!options.skipConfirm) {
-        alert(`過払い分 ¥${total.toLocaleString()} を払い戻してください。`);
+        // v88: 確定前の併用内訳が残っている場合は自動完了しないので、
+        // 内訳の扱い（削除かリセット払い戻し）を伝える。
+        const v88PersonNote = (getRemainingTotal() <= 0
+          && splitBillPersonPaymentsTotal() > 0)
+          ? `\n確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`
+          : "";
+        alert(`過払い分 ¥${total.toLocaleString()} を払い戻してください。${v88PersonNote}`);
       }
       // v85: 払い戻した結果、払う額が0円になったらお会計モーダルを
       // 開かず、そのまま会計を完了してレシート（完了モーダル）を出す。
       // 割り勘でまだ払う人がいて残額がある場合はここでは完了しない。
+      // v88: 確定前の併用内訳（受け取った現金等）が残っている間も
+      // 完了しない。完了すると内訳が記録なく消えてしまうため。
       if (getRemainingTotal() <= 0 && v81OverpaidAmount() <= 0
+        && splitBillPersonPaymentsTotal() <= 0
         && (cart.length > 0 || splitPayments.length > 0)) {
         splitBillSession = null;
         splitBillAwaitingNextPerson = false;
@@ -4579,7 +4618,9 @@ tr.prod-drag-over {
     } catch (_) {}
     return splitPayments.filter(p => p.method === method && !p.prepaid
       && (!p.memberId || p.memberId === memberId)
-      && (!p.memberSettled || p.memberSettlementQueued
+      && (!p.memberSettled
+        || (p.memberSettlementQueued
+          && (!p.settlementKey || queuedKeys.has(p.settlementKey)))
         || (p.settlementKey && queuedKeys.has(p.settlementKey))))
       .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
   }
@@ -4813,6 +4854,13 @@ tr.prod-drag-over {
     }
     v82ResetRefundInProgress = true;
     try {
+      // v88: オフラインで精算済み（キュー待ち）の会員分がある場合、
+      // 先に同期して控除を確定させてから払い戻しで戻す。同期できなく
+      // ても、キューは控除→返却の順に適用されるので最終的には合う。
+      if (!isTestMode && navigator.onLine
+        && typeof window.syncPosOfflineQueue === "function") {
+        await window.syncPosOfflineQueue(true);
+      }
       await v84ResumeOverpaymentRefunds();
       const record = v82BuildResetRefundRecord(paidPayments);
       let summaryNote = "";
@@ -6113,7 +6161,9 @@ tr.prod-drag-over {
     }
     v80PersistPendingCheckout();
     updateCheckoutDisplay();
-    if (getRemainingTotal() === 0 && splitPayments.length > 0) {
+    // v88: 確定前の併用内訳が残っている間は自動完了しない。
+    if (getRemainingTotal() === 0 && splitPayments.length > 0
+      && splitBillPersonPaymentsTotal() <= 0) {
       const payModal = document.getElementById("payment-modal");
       if (payModal) {
         payModal.classList.add("hidden");
@@ -6174,7 +6224,8 @@ tr.prod-drag-over {
       if (!activeMember || !storeData.balanceCardEnabled) return alert("残高カードが利用できません");
       const alreadyBal = v83UnsettledMemberAmount("カード残高利用", activeMember.id)
         + splitBillPersonPayments
-          .filter(p => p.method === "カード残高利用" && p.memberId === activeMember.id)
+          .filter(p => p.method === "カード残高利用" && p.memberId === activeMember.id
+            && v88EntryCountsAgainstMember(p))
           .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
       const availBal = Math.max(0, expireBalanceLots(activeMember).balance
         - Math.round(Number(activeMember.reservedBalance || 0)) - alreadyBal);
@@ -6190,7 +6241,8 @@ tr.prod-drag-over {
       if (!activeMember || !storeData.pointCardEnabled) return alert("ポイントカードが利用できません");
       const alreadyPt = v83UnsettledMemberAmount("ポイント利用", activeMember.id)
         + splitBillPersonPayments
-          .filter(p => p.method === "ポイント利用" && p.memberId === activeMember.id)
+          .filter(p => p.method === "ポイント利用" && p.memberId === activeMember.id
+            && v88EntryCountsAgainstMember(p))
           .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
       const availPt = Math.max(0, Math.round(Number(activeMember.points || 0))
         - Math.round(Number(activeMember.reservedPoints || 0)) - alreadyPt);
@@ -6229,6 +6281,10 @@ tr.prod-drag-over {
     if (v84BlockSelfRefundOperation()) return;
     if (v83BlockIfMoneyBusy()) return;
     if (!splitBillPersonPayments[idx]) return;
+    // v88: 会員精算済みの内訳は、削除すると控除だけが残る。
+    if (splitBillPersonPayments[idx].memberSettled) {
+      return alert("会員精算済みの併用内訳は削除できません。会計を確定するか、「リセット」で払い戻しとして記録してください。");
+    }
     splitBillPersonPayments.splice(idx, 1);
     v80PersistPendingCheckout();
     updateCheckoutDisplay();
@@ -6333,6 +6389,8 @@ tr.prod-drag-over {
   window.cancelSplitBill = () => {
     if (v83BlockIfMoneyBusy()) return;
     if (!splitBillSession) return;
+    // v88: 会員精算済みの内訳がある間は割り勘をやめられない。
+    if (v88BlockSettledPersonPaymentDiscard("割り勘をやめる")) return;
     if (!confirm(splitBillPersonPayments.length
       ? "割り勘をやめますか？支払い済みの人の分はそのまま残ります。確定前の併用内訳は取り消されます。"
       : "割り勘をやめますか？支払い済みの人の分はそのまま残ります。")) return;
@@ -6556,11 +6614,15 @@ tr.prod-drag-over {
     const settlementKey = `${session.id || "split-bill"}_${personIndex}`;
     // v86: 併用払いの内訳があれば、残額を最後に選んだ支払い方法で払い、
     // 内訳ごとに支払い記録を残す。会員精算は会員ごとにまとめて行う。
-    const v86Entries = splitBillPersonPayments.map(p => ({ ...p }));
+    const v86Entries = splitBillPersonPayments.map(
+      (p, idx) => ({ ...p, v88PersonPaymentIndex: idx }));
     const v86PersonPaid = v86Entries.reduce(
       (s, p) => s + Math.round(Number(p.amount || 0)), 0);
     if (v86PersonPaid > share) {
-      alert(`併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。内訳を削除して調整してください。`);
+      // v88: 精算済み内訳は削除できないので、リセットへ誘導する。
+      alert(v88HasSettledPersonPayments()
+        ? `併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。会員精算済みの内訳があるため、「リセット」で払い戻しとして記録してください。`
+        : `併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。内訳を削除して調整してください。`);
       updateCheckoutDisplay();
       return true;
     }
@@ -6583,7 +6645,8 @@ tr.prod-drag-over {
         }
         const already = v83UnsettledMemberAmount("カード残高利用", member.id)
           + v86Entries
-            .filter(p => p.method === "カード残高利用" && p.memberId === member.id)
+            .filter(p => p.method === "カード残高利用" && p.memberId === member.id
+              && v88EntryCountsAgainstMember(p))
             .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
         if (v86FinalAmount > Math.max(0, expireBalanceLots(member).balance
           - Math.round(Number(member.reservedBalance || 0)) - already)) {
@@ -6597,7 +6660,8 @@ tr.prod-drag-over {
         }
         const already = v83UnsettledMemberAmount("ポイント利用", member.id)
           + v86Entries
-            .filter(p => p.method === "ポイント利用" && p.memberId === member.id)
+            .filter(p => p.method === "ポイント利用" && p.memberId === member.id
+              && v88EntryCountsAgainstMember(p))
             .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
         if (v86FinalAmount > Math.max(0, Math.round(Number(member.points || 0))
           - Math.round(Number(member.reservedPoints || 0)) - already)) {
@@ -6647,9 +6711,21 @@ tr.prod-drag-over {
     try {
       let v86GroupIndex = 0;
       for (const [v86MemberId, v86GroupEntries] of v86Groups) {
+        // v88: 前回の確定で精算済みの内訳は二重に精算しない。
+        // 未精算分だけを精算し、後続会員が失敗しても先行会員の
+        // 精算済み記録が途中状態に残る。
+        const v88UnsettledEntries = v86GroupEntries
+          .filter(entry => !entry.memberSettled);
+        const v88SettledCount = v86GroupEntries.length
+          - v88UnsettledEntries.length;
+        if (!v88UnsettledEntries.length) {
+          v86GroupIndex += 1;
+          continue;
+        }
         let v86Member = (member && member.id === v86MemberId)
           ? member
           : memberDirectory.find(m => m.id === v86MemberId)
+            || v88UnsettledEntries.find(p => p.memberSnapshot)?.memberSnapshot
             || v86GroupEntries.find(p => p.memberSnapshot)?.memberSnapshot
             || null;
         if (!v86Member && !isTestMode && navigator.onLine) {
@@ -6664,14 +6740,19 @@ tr.prod-drag-over {
           alert("会員情報が見つかりません");
           return true;
         }
-        const balanceUsed = v86GroupEntries.reduce(
+        const balanceUsed = v88UnsettledEntries.reduce(
           (s, p) => s + Math.round(Number(p.balanceUsed || 0)), 0);
-        const pointsUsed = v86GroupEntries.reduce(
+        const pointsUsed = v88UnsettledEntries.reduce(
           (s, p) => s + Math.round(Number(p.pointsUsed || 0)), 0);
-        const earnedPoints = v86GroupEntries.reduce(
+        const earnedPoints = v88UnsettledEntries.reduce(
           (s, p) => s + Math.round(Number(p.earnedPoints || 0)), 0);
-        const v86GroupKey = v86GroupIndex === 0
-          ? settlementKey : `${settlementKey}_${v86MemberId}`;
+        // v88: 精算済み分がある会員へ追加で精算する場合は、前の
+        // 精算と区別できる冪等キーにする（同じキーだと冪等化で
+        // 追加分が適用されず、違うキーで再試行すると二重に引く）。
+        const v86GroupKey = v88SettledCount > 0
+          ? `${settlementKey}_${v86MemberId}_v88_${v88SettledCount}`
+          : v86GroupIndex === 0
+            ? settlementKey : `${settlementKey}_${v86MemberId}`;
         v86GroupIndex += 1;
         let settlementAlreadyApplied = false;
         if (!isTestMode && navigator.onLine
@@ -6777,12 +6858,35 @@ tr.prod-drag-over {
             session.memberVisitCounted.push(v86Member.id);
           }
         }
-        v86GroupEntries.forEach(entry => {
+        v88UnsettledEntries.forEach(entry => {
+          entry.memberSettled = true;
           entry.settlementKey = v86GroupKey;
           entry.memberSettlementQueued = v86Queued;
           entry.totalBalanceAfter = totalBalanceAfter;
           entry.totalPointsAfter = totalPointsAfter;
+          // v88: 精算済みであることを内訳エントリ自体へ記録して
+          // 途中状態として保存する。最後の支払い方法で払った分
+          // （内訳に積んでいなかった分）も内訳へ加えて残す。
+          const v88Idx = entry.v88PersonPaymentIndex;
+          if (Number.isInteger(v88Idx) && splitBillPersonPayments[v88Idx]
+            && splitBillPersonPayments[v88Idx].memberId === entry.memberId
+            && splitBillPersonPayments[v88Idx].method === entry.method
+            && Math.round(Number(splitBillPersonPayments[v88Idx].amount || 0))
+              === Math.round(Number(entry.amount || 0))) {
+            Object.assign(splitBillPersonPayments[v88Idx], {
+              memberSettled: true,
+              settlementKey: v86GroupKey,
+              memberSettlementQueued: v86Queued,
+              totalBalanceAfter,
+              totalPointsAfter
+            });
+          } else if (!Number.isInteger(v88Idx)) {
+            const { v88PersonPaymentIndex, ...v88StoredEntry } = entry;
+            entry.v88PersonPaymentIndex = splitBillPersonPayments.length;
+            splitBillPersonPayments.push(v88StoredEntry);
+          }
         });
+        v80PersistPendingCheckout();
       }
     } catch (err) {
       console.error("[confirmSplitBillShare] member settlement error:", err);
@@ -6792,6 +6896,7 @@ tr.prod-drag-over {
     } finally {
       splitBillConfirmInProgress = false;
       v80PersistPendingCheckout();
+      updateCheckoutDisplay();
     }
     const payment = v86Entries.map(entry => ({
       method: entry.method,
@@ -6807,7 +6912,7 @@ tr.prod-drag-over {
       balanceUsed: Math.round(Number(entry.balanceUsed || 0)),
       pointsUsed: Math.round(Number(entry.pointsUsed || 0)),
       earnedPoints: Math.round(Number(entry.earnedPoints || 0)),
-      memberSettled: Boolean(entry.memberId),
+      memberSettled: Boolean(entry.memberId && entry.memberSettled),
       memberSettlementQueued: Boolean(entry.memberSettlementQueued),
       chargeInfo: null,
       settlementKey: entry.settlementKey || settlementKey,
@@ -6919,10 +7024,11 @@ tr.prod-drag-over {
       selectedPayment = "現金";
     }
     cashDeposit = (splitBillSession || v80HasPaidSplitPayments()
-      || v84OverpaymentRefunds.length || v81PrevSplitOpen)
+      || v84OverpaymentRefunds.length || v81PrevSplitOpen
+      || splitBillPersonPayments.length)
       ? v81PrevDeposit : 0;
     if (splitBillSession || v80HasPaidSplitPayments()
-      || v84OverpaymentRefunds.length) {
+      || v84OverpaymentRefunds.length || splitBillPersonPayments.length) {
       // 閉じて開き直しても確定済みの人の分と割り勘の続きを残す。
       const v80Prepaid = loadedPrepaidSplitPayments();
       if (v80Prepaid.length && !splitPayments.some(p => p.prepaid)) {
@@ -6944,7 +7050,7 @@ tr.prod-drag-over {
     if (document.getElementById("split-payment-amount-input")) {
       document.getElementById("split-payment-amount-input").value =
         (v81PrevSplitOpen || splitBillSession || v80HasPaidSplitPayments()
-          || v84OverpaymentRefunds.length)
+          || v84OverpaymentRefunds.length || splitBillPersonPayments.length)
           ? v81PrevSplitInput : "";
     }
     v81RecalculateSplitBillShares();
@@ -6952,7 +7058,8 @@ tr.prod-drag-over {
     renderLoadedOrderNotice();
     updateCheckoutDisplay();
     if (v81OverpaidAmount() <= 0 && getRemainingTotal() <= 0
-      && !splitBillAwaitingNextPerson) {
+      && !splitBillAwaitingNextPerson
+      && splitBillPersonPaymentsTotal() <= 0) {
       // 払う額が0円（事前支払い済み・確定済み支払いで充足）なら
       // お会計モーダルは開かず、そのまま完了してレシートを出す。
       // 割り勘でまだ払う人がいる場合は残額があるのでここには来ない。
@@ -6962,6 +7069,13 @@ tr.prod-drag-over {
       document.getElementById("checkout-modal")?.classList.add("hidden");
       void window.completeCheckout();
       return;
+    }
+    // v88: 確定前の併用内訳が残っている間は自動完了せず、通常どおり
+    // お会計画面を開いて、内訳を削除するか「リセット」で払い戻し
+    // として記録するか選べる状態にする。
+    if (v81OverpaidAmount() <= 0 && getRemainingTotal() <= 0
+      && splitBillPersonPaymentsTotal() > 0) {
+      alert(`確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`);
     }
     document.getElementById("checkout-modal").classList.remove("hidden");
     publishCurrentCustomerDisplay();
@@ -7940,6 +8054,12 @@ tr.prod-drag-over {
     }
     if (splitBillSession) {
       await window.confirmSplitBillShare();
+      return;
+    }
+    // v88: 割り勘中でないのに確定前の併用内訳だけが残っている
+    // 状態では完了しない（内訳が記録なく消えてしまうため）。
+    if (splitBillPersonPaymentsTotal() > 0) {
+      alert(`確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`);
       return;
     }
     if (checkoutInProgress) return;
@@ -9881,6 +10001,9 @@ tr.prod-drag-over {
         || (v87Entry.memberCode || "") !== (cmd.expectedMemberCode || ""))) {
         return { ok: false, reason: "person-payment-changed" };
       }
+      if (v87Entry?.memberSettled) {
+        return { ok: false, reason: "settled-person-payment" };
+      }
       window.removeSplitBillPersonPayment(Number(cmd.index));
     } else if (cmd.type === "addSplitPayment") {
       const input = document.getElementById("split-payment-amount-input");
@@ -9891,6 +10014,11 @@ tr.prod-drag-over {
     } else if (cmd.type === "applySplitBill") {
       if (selectedPayment) window.applySplitBill(Number(cmd.people));
     } else if (cmd.type === "cancelSplitBill") {
+      // v88: 会員精算済みの内訳がある間は管轄からも割り勘を
+      // やめられない（控除だけが残ってしまうため）。
+      if (v88HasSettledPersonPayments()) {
+        return { ok: false, reason: "settled-person-payments" };
+      }
       splitBillSession = null;
       splitBillPersonPayments = [];
       splitBillSplitPaymentOpen = false;
@@ -10182,7 +10310,8 @@ tr.prod-drag-over {
       const v87Already = [...(co.personPayments || []),
         ...(co.payments || []).filter(p => !p.splitBill && !p.prepaid)]
         .filter(p => p.method === co.selectedPayment
-          && p.memberCode === v87Member.memberCode)
+          && p.memberCode === v87Member.memberCode
+          && (!p.memberSettled || p.memberSettlementQueued))
         .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
       const v87Avail = Math.max(0,
         (co.selectedPayment === "カード残高利用"
@@ -10272,6 +10401,9 @@ tr.prod-drag-over {
     const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
     const co = selfMonitorCheckoutState(device);
     if (!co.personPayments[index]) return;
+    if (co.personPayments[index].memberSettled) {
+      return alert("会員精算済みの併用内訳は削除できません。会計を確定するか、「リセット」で払い戻しとして記録してください。");
+    }
     setRemotePendingCheckout(registerId, {
       personPayments: co.personPayments.filter((_, i) => i !== index)
     });
@@ -10286,6 +10418,9 @@ tr.prod-drag-over {
   window.cancelRemoteSplitBill = (registerId) => {
     const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
     const co = selfMonitorCheckoutState(device);
+    if (co.personPayments.some(p => p.memberSettled)) {
+      return alert("会員精算済みの併用内訳があります。割り勘をやめる前に、会計を確定するか「リセット」で払い戻しとして記録してください。");
+    }
     if (!confirm(co.personPayments.length
       ? "割り勘をやめますか？支払い済みの人の分はそのまま残ります。確定前の併用内訳は取り消されます。"
       : "割り勘をやめますか？支払い済みの人の分はそのまま残ります。")) return;
@@ -10300,7 +10435,14 @@ tr.prod-drag-over {
     const co = selfMonitorCheckoutState(device);
     const overpaid = Math.round(Number(co.overpaidAmount || 0));
     if (overpaid <= 0) return alert("払い戻す過払い分はありません。");
-    if (!confirm(`過払い分 ¥${overpaid.toLocaleString()} を払い戻してください。`)) return;
+    // v88: 確定前の併用内訳が残っている間は自動完了しないので、
+    // 内訳の扱い（削除かリセット払い戻し）を伝える。
+    const v88PersonTotal = (co.personPayments || [])
+      .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0);
+    const v88PersonNote = v88PersonTotal > 0
+      ? `\n確定前の併用内訳 ¥${v88PersonTotal.toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`
+      : "";
+    if (!confirm(`過払い分 ¥${overpaid.toLocaleString()} を払い戻してください。${v88PersonNote}`)) return;
     window.sendRemoteCommand(registerId, "refundOverpayment", { overpaidAmount: overpaid });
   };
   window.removeRemoteSplitPayment = (registerId, index) => {
@@ -10325,7 +10467,9 @@ tr.prod-drag-over {
       const v86PersonPaid = co.personPayments.reduce(
         (s, p) => s + Math.round(Number(p.amount || 0)), 0);
       if (v86PersonPaid > share) {
-        return alert(`併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。内訳を削除して調整してください。`);
+        return alert(co.personPayments.some(p => p.memberSettled)
+          ? `併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。会員精算済みの内訳があるため、「リセット」で払い戻しとして記録してください。`
+          : `併用内訳（¥${v86PersonPaid.toLocaleString()}）がこの人の分担額（¥${share.toLocaleString()}）を超えています。内訳を削除して調整してください。`);
       }
       const v86FinalAmount = Math.max(0, share - v86PersonPaid);
       if (!co.selectedPayment) return alert("支払い方法を選択してください");
@@ -10342,7 +10486,8 @@ tr.prod-drag-over {
         const v87Already = [...(co.personPayments || []),
           ...(co.payments || []).filter(p => !p.splitBill && !p.prepaid)]
           .filter(p => p.method === co.selectedPayment
-            && p.memberCode === v87Member.memberCode)
+            && p.memberCode === v87Member.memberCode
+            && (!p.memberSettled || p.memberSettlementQueued))
           .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
         const v87Avail = Math.max(0,
           (co.selectedPayment === "カード残高利用"
@@ -10989,6 +11134,16 @@ tr.prod-drag-over {
     if (monitorUrlEl) monitorUrlEl.textContent = monitorUrl;
   }
 
+  // v89: モバイル注文QRのリンクをこの端末で開く
+  // （お客様向け表示・セルフレジ管轄の「この端末で開く」と同様）。
+  window.openMobileOrder = () => {
+    const baseUrl = window.location.href.split("?")[0];
+    const token = storeData.mobileOrderQrToken || "";
+    const currentStoreId = storeId || targetStoreId || "";
+    const orderUrl = `${baseUrl}?mode=order&store=${encodeURIComponent(currentStoreId)}${token ? `&qr=${encodeURIComponent(token)}` : ""}`;
+    window.open(orderUrl, "_blank");
+  };
+
   window.renewMobileOrderQr = async () => {
     if (!confirm("モバイル注文のQRコードを更新しますか？現在このQRコードを開いている端末は注文できなくなります。")) return;
     storeData.mobileOrderQrToken = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
@@ -11210,6 +11365,9 @@ tr.prod-drag-over {
         const el = custRoot ? custRoot.querySelector(`#${id}`) : document.getElementById(id);
         if (el) el.classList.toggle("hidden", id !== viewId);
       });
+    // v89: バーコード読取は商品選択画面でだけ使える
+    document.getElementById("cust-barcode-btn")?.classList.toggle(
+      "hidden", viewId !== "cust-main-pos");
   }
 
   let isSubmittingCustomerOrder = false;
@@ -15272,7 +15430,7 @@ ${counts}
     const showMemberSearch = target === "remote-product" || (target === "member" && !isSelf);
 
     document.getElementById("barcode-scanner-title").textContent =
-      target === "product" || target === "remote-product" ? "商品バーコード読み取り" :
+      target === "product" || target === "remote-product" || target === "customer-product" ? "商品バーコード読み取り" :
       target === "member" || target === "customer-member" || target === "remote-member" ? "会員カード読み取り" :
       target === "staff-call" ? "担当者QR読み取り" : "POSバーコード読み取り";
     document.getElementById("barcode-manual-input-area")?.classList.toggle("hidden", hideManualForSelfMember);
@@ -15294,6 +15452,8 @@ ${counts}
       scannerStatus.style.fontWeight = "";
       scannerStatus.textContent = target === "customer-member"
         ? "会員カードのQRコードをカメラにかざしてください。会員番号の手入力・検索はできません。"
+        : target === "customer-product"
+          ? "商品バーコードをカメラにかざしてください。"
         : target === "remote-member"
           ? "会員カードのQRコードをカメラにかざしてください。"
           : target === "remote-product"
@@ -15404,6 +15564,29 @@ ${counts}
           }
         } else {
           await loadMemberByCodeForPos(trimmed);
+        }
+      } else if (target === "customer-product") {
+        // v89: モバイル注文のバーコード読取。商品バーコードだけを
+        // 注文カートへ追加し、会員QR・担当者QRでは何も始まらない。
+        if (parseStaffQrPayload(trimmed).isStaffQr) {
+          alert("担当者QRはここでは使えません。");
+        } else if (parseMemberQrPayload(trimmed).memberCode) {
+          alert("会員QRはここでは使えません。商品バーコードを読み取ってください。");
+        } else {
+          const product = (storeData.products || []).find(p =>
+            String(p.barcode || p.code || p.jan || "").trim() === trimmed);
+          if (!product) {
+            alert(`バーコード「${trimmed}」に一致する商品が見つかりません。`);
+          } else if (!storeData.mobileOrderAccepting) {
+            alert("現在モバイル注文の受付を停止しています");
+          } else if (product.soldOut
+              || (storeData.stockEnabled && Number(product.stock || 0) <= 0)) {
+            alert("売り切れです");
+          } else if (Array.isArray(product.options) && product.options.length) {
+            window.openProductOptions(product, "customer");
+          } else {
+            addToCustomerCart(product);
+          }
         }
       } else if (target === "customer-member") {
         await loadCustomerMemberByQr(trimmed);
