@@ -474,6 +474,12 @@ tr.prod-drag-over {
 
   /* 印刷用レシート・領収書・払い戻し伝票スタイル */
   #print-area { display: none; }
+  /* v85: 販売履歴の複数人レシート／領収書プレビュー */
+  .v85-receipt-preview { font-family: monospace; font-size: 12px; color: #000; background: #fff; border: 1px solid #999; padding: 10px; text-align: left; }
+  .v85-receipt-preview .receipt-center { text-align: center; }
+  .v85-receipt-preview .receipt-line { border-top: 1px dashed #000; margin: 6px 0; }
+  .v85-receipt-preview .receipt-row { display: flex; justify-content: space-between; gap: 8px; }
+  .v85-receipt-preview .receipt-bold { font-weight: bold; }
   @media print {
     body > *:not(#print-area) { display: none !important; }
     #print-area, #print-area * { visibility: visible; }
@@ -1146,6 +1152,17 @@ tr.prod-drag-over {
       <button type="button" onclick="closeModal('sale-detail-modal')">閉じる</button>
     </div>
     <div id="sale-detail-body" style="font-size: 14px; line-height: 1.6;"></div>
+  </div>
+</div>
+
+<!-- 販売履歴 複数人レシート／領収書プレビューモーダル -->
+<div id="sale-receipts-modal" class="modal-overlay hidden" style="z-index: 2600;">
+  <div class="modal-content" style="max-width: 640px;">
+    <div class="modal-header">
+      <h2 id="sale-receipts-title">レシート</h2>
+      <button type="button" onclick="closeModal('sale-receipts-modal')">閉じる</button>
+    </div>
+    <div id="sale-receipts-body" style="display: flex; flex-direction: column; gap: 14px;"></div>
   </div>
 </div>
 
@@ -1985,7 +2002,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v84";
+  const APP_VERSION = "v85";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2672,8 +2689,7 @@ tr.prod-drag-over {
     }
     const total = plan.reduce((sum, a) => sum + a.amount, 0);
     if (!options.skipConfirm) {
-      const lines = plan.map(a => `・${v84RefundAllocLabel(a)}`).join("\n");
-      if (!confirm(`確定済みの支払いが合計を ¥${total.toLocaleString()} 超えています。\n${lines}\nこの分を払い戻しとして返しますか？\n（現金分はお客様へお返しください。PayPay等のキャッシュレス分は現金では返さず、店員が決済側で返金手続きをしてください）`)) {
+      if (!confirm(`過払い分 ¥${total.toLocaleString()} を払い戻してください。\nこの分を払い戻しとして記録しますか？`)) {
         return false;
       }
     }
@@ -2732,9 +2748,19 @@ tr.prod-drag-over {
       updateCheckoutDisplay();
       publishCurrentCustomerDisplay();
       if (!options.skipConfirm) {
-        const v84CashlessTotal = plan.filter(a => a.cashlessRefund)
-          .reduce((sum, a) => sum + a.amount, 0);
-        alert(`過払い分の払い戻し ¥${total.toLocaleString()} を記録しました。現金分はお客様へお返しください。${v84CashlessTotal > 0 ? `\nキャッシュレス払い戻し ¥${v84CashlessTotal.toLocaleString()} は現金では返さず、店員が決済側で返金手続きをしてください。` : ""}`);
+        alert(`過払い分 ¥${total.toLocaleString()} を払い戻してください。`);
+      }
+      // v85: 払い戻した結果、払う額が0円になったらお会計モーダルを
+      // 開かず、そのまま会計を完了してレシート（完了モーダル）を出す。
+      // 割り勘でまだ払う人がいて残額がある場合はここでは完了しない。
+      if (getRemainingTotal() <= 0 && v81OverpaidAmount() <= 0
+        && (cart.length > 0 || splitPayments.length > 0)) {
+        splitBillSession = null;
+        splitBillAwaitingNextPerson = false;
+        splitBillAwaitingResidual = false;
+        splitBillReceiptSale = null;
+        document.getElementById("checkout-modal")?.classList.add("hidden");
+        await window.completeCheckout();
       }
       return true;
     } finally {
@@ -4494,9 +4520,7 @@ tr.prod-drag-over {
     const v82Member = p.memberName
       ? `（${p.memberName}${p.memberCode ? ` ${p.memberCode}` : ""}）` : "";
     const v82Who = p.splitBill ? `割り勘${p.splitBillIndex}人目 ` : "";
-    const v84Cashless = v84IsCashlessMethod(p.method)
-      ? `（${v84CashlessRefundNote(p.method)}）` : "";
-    return `${v82Who}${p.method}${v82Member}${v84Cashless} ¥${Math.round(Number(p.amount || 0)).toLocaleString()}`;
+    return `${v82Who}${p.method}${v82Member} ¥${Math.round(Number(p.amount || 0)).toLocaleString()}`;
   }
   function v82BuildResetRefundRecord(paidPayments) {
     const totals = calculateTotals();
@@ -5105,7 +5129,7 @@ tr.prod-drag-over {
       const v84OverpaidNow = v81OverpaidAmount();
       v84CartOverpaidEl.classList.toggle("hidden", v84OverpaidNow <= 0);
       v84CartOverpaidEl.innerHTML = v84OverpaidNow > 0
-        ? `確定済みの支払いが合計を ¥${v84OverpaidNow.toLocaleString()} 超えています。`
+        ? `過払い分 ¥${v84OverpaidNow.toLocaleString()} を払い戻してください。`
           + ((!isSelfCheckout || staffOperating)
             ? `<button type="button" class="danger" style="padding:4px 10px; font-size:13px; margin-left:6px;" onclick="refundOverpayment()">過払い分を払い戻す</button>`
             : `店員をお呼びください。`)
@@ -6519,9 +6543,14 @@ tr.prod-drag-over {
     renderPaymentMethods();
     renderLoadedOrderNotice();
     updateCheckoutDisplay();
-    const totals = typeof calculateTotals === "function" ? calculateTotals() : null;
-    if (totals && v81OverpaidAmount() <= 0
-      && Math.round(Number(totals.payableTotal ?? totals.grandTotal ?? 0)) <= 0) {
+    if (v81OverpaidAmount() <= 0 && getRemainingTotal() <= 0
+      && !splitBillAwaitingNextPerson) {
+      // 払う額が0円（事前支払い済み・確定済み支払いで充足）なら
+      // お会計モーダルは開かず、そのまま完了してレシートを出す。
+      // 割り勘でまだ払う人がいる場合は残額があるのでここには来ない。
+      splitBillSession = null;
+      splitBillAwaitingResidual = false;
+      splitBillReceiptSale = null;
       document.getElementById("checkout-modal")?.classList.add("hidden");
       void window.completeCheckout();
       return;
@@ -6694,9 +6723,7 @@ tr.prod-drag-over {
     if (v81OverpaidEl) {
       v81OverpaidEl.classList.toggle("hidden", v81Overpaid <= 0);
       v81OverpaidEl.innerHTML = v81Overpaid > 0
-        ? `確定済みの支払いが合計を ¥${v81Overpaid.toLocaleString()} 超えています。`
-          + v84OverpaymentPlan().map(a =>
-              `<div style="font-weight:normal;">・${escapeHtml(v84RefundAllocLabel(a))}</div>`).join("")
+        ? `過払い分 ¥${v81Overpaid.toLocaleString()} を払い戻してください。`
           + ((!isSelfCheckout || staffOperating)
             ? `<button type="button" class="danger" style="padding:6px 14px; font-size:14px; margin-top:6px;" onclick="refundOverpayment()">過払い分を払い戻す</button>`
             : `<div>店員をお呼びください。</div>`)
@@ -7589,7 +7616,7 @@ tr.prod-drag-over {
     if (sale.couponCode) parts.push(`クーポン: ${sale.couponCode} -¥${Number(sale.couponDiscount || 0).toLocaleString()}`);
     return parts.join(" / ");
   }
-  window.printDocument = (sale, docType) => {
+  window.printDocument = (sale, docType, options = {}) => {
     const area = document.getElementById("print-area");
     const dateStr = new Date(sale.createdAt).toLocaleString("ja-JP");
     const title = docType === "invoice" ? "領 収 書" : "レ シ ー ト";
@@ -7660,8 +7687,7 @@ tr.prod-drag-over {
       <div class="receipt-row"><span>お預かり</span><span>¥${Number(sale.deposit || 0).toLocaleString()}</span></div>
       <div class="receipt-row"><span>お釣り</span><span>¥${Number(sale.change || 0).toLocaleString()}</span></div>
       ${(Array.isArray(sale.overpaymentRefunds) && sale.overpaymentRefunds.length)
-        ? `<div class="receipt-line"></div><div class="receipt-bold">【過払い分の払い戻し】</div>`
-          + sale.overpaymentRefunds.map(r => `<div class="receipt-row"><span>${escapeHtml(r.splitBill ? `割り勘${r.splitBillIndex}人目 ` : "")}${escapeHtml(r.method)}${r.memberName ? `（${escapeHtml(r.memberName)}）` : ""}${v84IsCashlessMethod(r.method) ? `（${escapeHtml(v84CashlessRefundNote(r.method))}）` : ""}</span><span>-¥${Math.round(Number(r.amount || 0)).toLocaleString()}</span></div>`).join("")
+        ? `<div class="receipt-line"></div><div class="receipt-row"><span>【過払い分の払い戻し】</span><span>-¥${Math.round(Number(sale.overpaymentRefundTotal || sale.overpaymentRefunds.reduce((s, r) => s + Math.round(Number(r.amount || 0)), 0))).toLocaleString()}</span></div>`
         : ""}
       ${Array.isArray(sale.memberAllocations) && sale.memberAllocations.length > 1 ? `
         <div class="receipt-line"></div>
@@ -7695,6 +7721,7 @@ tr.prod-drag-over {
       ${testBanner}
     `;
 
+    if (options.previewOnly) return area.innerHTML;
     window.print();
   };
 
@@ -7732,8 +7759,7 @@ tr.prod-drag-over {
         + `<div>会計途中のリセットによる払い戻し</div>`
         + (sale.payments || []).filter(p => Math.round(Number(p.amount || 0)) > 0).map(p => `<div class="receipt-row"><span>　${escapeHtml(v82PaymentLabel(p).replace(/ ¥[\d,]+$/, ""))}</span><span>-¥${Math.round(Number(p.amount || 0)).toLocaleString()}</span></div>`).join("")
         + ((Array.isArray(sale.overpaymentRefunds) && sale.overpaymentRefunds.length)
-          ? `<div>過払い分として返却済み</div>`
-            + sale.overpaymentRefunds.map(r => `<div class="receipt-row"><span>　${escapeHtml(r.splitBill ? `割り勘${r.splitBillIndex}人目 ` : "")}${escapeHtml(r.method)}${r.memberName ? `（${escapeHtml(r.memberName)}）` : ""}${v84IsCashlessMethod(r.method) ? `（${escapeHtml(v84CashlessRefundNote(r.method))}）` : ""}</span><span>-¥${Math.round(Number(r.amount || 0)).toLocaleString()}</span></div>`).join("")
+          ? `<div class="receipt-row"><span>過払い分として返却済み</span><span>-¥${Math.round(Number(sale.overpaymentRefundTotal || sale.overpaymentRefunds.reduce((s, r) => s + Math.round(Number(r.amount || 0)), 0))).toLocaleString()}</span></div>`
           : "")
       : adjustmentSigned !== 0
       ? `<div class="receipt-row"><span>金額調整</span><span>${adjustmentSigned > 0 ? "+" : "-"}¥${Math.abs(adjustmentSigned).toLocaleString()}</span></div>`
@@ -9706,7 +9732,7 @@ tr.prod-drag-over {
     const co = selfMonitorCheckoutState(device);
     const overpaid = Math.round(Number(co.overpaidAmount || 0));
     if (overpaid <= 0) return alert("払い戻す過払い分はありません。");
-    if (!confirm(`確定済みの支払いが合計を ¥${overpaid.toLocaleString()} 超えています。\n直近の支払いから遡って過払い分を払い戻しますか？\n（現金分はお客様へお返しください。PayPay等のキャッシュレス分は現金では返さず、店員が決済側で返金手続きをしてください。会員残高・ポイント分はその会員へ戻ります）`)) return;
+    if (!confirm(`過払い分 ¥${overpaid.toLocaleString()} を払い戻してください。`)) return;
     window.sendRemoteCommand(registerId, "refundOverpayment", { overpaidAmount: overpaid });
   };
   window.removeRemoteSplitPayment = (registerId, index) => {
@@ -9830,13 +9856,13 @@ tr.prod-drag-over {
       }
     }
     if (Number(co.overpaidAmount || 0) > 0) {
-      lines.push(`<div style="color:var(--red); font-weight:bold;">確定済みの支払いが合計を ${yenText(co.overpaidAmount)} 超えています</div>`);
+      lines.push(`<div style="color:var(--red); font-weight:bold;">過払い分 ${yenText(co.overpaidAmount)} を払い戻してください</div>`);
       if (operating) {
         lines.push(`<div><button type="button" class="danger" style="padding:6px 14px; font-size:14px;" onclick="refundRemoteOverpayment('${d.id}')">過払い分を払い戻す</button></div>`);
       }
     }
     if (Number(co.overpaymentRefundTotal || 0) > 0) {
-      lines.push(`<div>過払い分の払い戻し済み: ${yenText(co.overpaymentRefundTotal)}${(co.overpaymentRefunds || []).map(r => `<div>・${escapeHtml(r.splitBill ? `割り勘${r.splitBillIndex}人目 ` : "")}${escapeHtml(r.method)}${r.memberName ? `（${escapeHtml(r.memberName)}）` : ""} ${yenText(r.amount)}</div>`).join("")}</div>`);
+      lines.push(`<div>過払い分の払い戻し済み: ${yenText(co.overpaymentRefundTotal)}</div>`);
     }
     if (co.splitBill) {
       const sb = co.splitBill;
@@ -13145,8 +13171,9 @@ ${counts}
         ${sale.isResetRefund ? `<div><strong>会計途中のリセットによる払い戻し</strong></div>
         <div><strong>カート合計:</strong> ¥${Math.round(Number(sale.cartGrandTotal || 0)).toLocaleString()} / <strong>支払い済み（払い戻し額）:</strong> ¥${Math.round(Number(sale.grandTotal || 0)).toLocaleString()}${Number(sale.unpaidAmount || 0) > 0 ? ` / <strong>未払い分:</strong> ¥${Math.round(Number(sale.unpaidAmount)).toLocaleString()}` : ""}${Number(sale.prepaidAmount || 0) > 0 ? ` / <strong>事前支払い済み:</strong> ¥${Math.round(Number(sale.prepaidAmount)).toLocaleString()}（注文に残ります）` : ""}</div>
         <div><strong>支払い内訳:</strong><ul style="margin: 4px 0 6px 18px;">${(sale.payments || []).filter(p => Math.round(Number(p.amount || 0)) > 0).map(p => `<li>${escapeHtml(v82PaymentLabel(p))}</li>`).join("")}</ul></div>` : ""}
-        ${(Array.isArray(sale.overpaymentRefunds) && sale.overpaymentRefunds.length)
-          ? `<div><strong>過払い分の払い戻し:</strong> ¥${Math.round(Number(sale.overpaymentRefundTotal || 0)).toLocaleString()}<ul style="margin: 4px 0 6px 18px;">${sale.overpaymentRefunds.map(r => `<li>${escapeHtml(v84RefundAllocLabel(r))}</li>`).join("")}</ul></div>`
+        ${(Number(sale.overpaymentRefundTotal || 0) > 0
+            || (Array.isArray(sale.overpaymentRefunds) && sale.overpaymentRefunds.length))
+          ? `<div><strong>過払い分の払い戻し:</strong> ¥${Math.round(Number(sale.overpaymentRefundTotal || (sale.overpaymentRefunds || []).reduce((s, r) => s + Math.round(Number(r.amount || 0)), 0))).toLocaleString()}</div>`
           : ""}
         ${sale.orderCodes?.length ? `<div><strong>モバイル番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
         ${sale.couponCode ? `<div><strong>クーポン:</strong> ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
@@ -13466,10 +13493,6 @@ ${counts}
         row[`税率${r}%内消費税`] = Math.round(Number(entry.taxAmount || 0)) * sign;
       });
       row["過払い払い戻し額"] = Math.round(Number(s.overpaymentRefundTotal || 0)) * sign;
-      row["キャッシュレス払い戻し額"] = (Array.isArray(s.overpaymentRefunds)
-        ? s.overpaymentRefunds.filter(r => v84IsCashlessMethod(r.method))
-            .reduce((sum, r) => sum + Math.round(Number(r.amount || 0)), 0)
-        : 0) * sign;
       row["支払方法"] = s.paymentMethod || "";
       row["キャッシュレス内訳"] = formatCashlessBreakdownText(s);
       row["状態"] = saleStatusLabel(s);
@@ -13644,8 +13667,158 @@ ${counts}
     XLSX.writeFile(wb, `sales_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
+  // v85: 割り勘の各人のレシート／領収書を販売履歴の記録から組み立てる。
+  function v85SplitBillPersonSales(sale) {
+    const payments = (Array.isArray(sale?.payments) ? sale.payments : [])
+      .filter(p => p && p.splitBill && Math.round(Number(p.splitBillIndex || 0)) > 0);
+    const byIndex = new Map();
+    payments.forEach(p => {
+      const index = Math.round(Number(p.splitBillIndex || 0));
+      if (!byIndex.has(index)) byIndex.set(index, []);
+      byIndex.get(index).push(p);
+    });
+    if (byIndex.size < 2) return [];
+    const people = Math.max(
+      ...payments.map(p => Math.round(Number(p.splitBillCount || 0))),
+      ...byIndex.keys());
+    const breakdown = (Array.isArray(sale.taxBreakdown) ? sale.taxBreakdown : [])
+      .filter(t => Number(t.taxableAmount || 0) > 0);
+    const taxableSum = breakdown.reduce((s, t) => s + Number(t.taxableAmount || 0), 0);
+    return [...byIndex.keys()].sort((a, b) => a - b).map(index => {
+      const personPayments = byIndex.get(index);
+      const share = personPayments.reduce(
+        (s, p) => s + Math.round(Number(p.amount || 0)), 0);
+      let assigned = 0;
+      const taxBreakdown = breakdown.map((t, i) => {
+        const taxableAmount = i === breakdown.length - 1
+          ? Math.max(0, share - assigned)
+          : Math.round(share * Number(t.taxableAmount || 0) / Math.max(1, taxableSum));
+        assigned += taxableAmount;
+        return {
+          rate: t.rate,
+          taxableAmount,
+          taxAmount: calcIncludedTaxInt(taxableAmount, taxRateTenths(t.rate))
+        };
+      });
+      const mainRate = breakdown.length
+        ? breakdown.reduce((a, b) => Number(b.taxableAmount || 0) > Number(a.taxableAmount || 0) ? b : a).rate
+        : 10;
+      const first = personPayments[0] || {};
+      const personRefunds = (Array.isArray(sale.overpaymentRefunds)
+        ? sale.overpaymentRefunds : [])
+        .filter(r => r && r.splitBill
+          && Math.round(Number(r.splitBillIndex || 0)) === index);
+      return {
+        transactionId: sale.transactionId
+          ? `${sale.transactionId}-${index}` : "",
+        items: [{
+          productId: "",
+          name: `お会計（割り勘 ${index}人目/${people}人）`,
+          price: share, qty: 1, taxRate: mainRate, options: [], note: ""
+        }],
+        subtotal: share,
+        totalDiscount: 0,
+        grandTotal: share,
+        tax: taxBreakdown.reduce((s, t) => s + t.taxAmount, 0),
+        taxBreakdown,
+        paymentMethod: personPayments.length > 1
+          ? personPayments.map(p => `${p.method}(¥${Math.round(Number(p.amount || 0)).toLocaleString()})`).join(" + ")
+          : (first.method || ""),
+        payments: personPayments.map(p => ({ ...p })),
+        deposit: personPayments.reduce(
+          (s, p) => s + Math.round(Number(p.tendered ?? p.amount ?? 0)), 0),
+        change: personPayments.reduce(
+          (s, p) => s + Math.round(Number(p.change || 0)), 0),
+        memberId: first.memberId || "",
+        memberCode: first.memberCode || "",
+        memberName: first.memberName || "",
+        memberAllocations: first.memberId ? [{
+          memberId: first.memberId, memberCode: first.memberCode || "",
+          memberName: first.memberName || "",
+          balanceUsed: personPayments.reduce(
+            (s, p) => s + Math.round(Number(p.balanceUsed || 0)), 0),
+          pointsUsed: personPayments.reduce(
+            (s, p) => s + Math.round(Number(p.pointsUsed || 0)), 0),
+          earnedPoints: personPayments.reduce(
+            (s, p) => s + Math.round(Number(p.earnedPoints || 0)), 0),
+          stampDelta: 0, couponCodes: []
+        }] : [],
+        couponCode: "",
+        couponDiscount: 0,
+        globalDiscount: null,
+        globalDiscountAmount: 0,
+        itemDiscountTotal: 0,
+        autoDiscountEntries: [],
+        pointCardEnabled: Boolean(sale.pointCardEnabled),
+        balanceCardEnabled: Boolean(sale.balanceCardEnabled),
+        earnedPoints: personPayments.reduce(
+          (s, p) => s + Math.round(Number(p.earnedPoints || 0)), 0),
+        pointsUsed: personPayments.reduce(
+          (s, p) => s + Math.round(Number(p.pointsUsed || 0)), 0),
+        totalPointsAfter: Math.round(Number(first.totalPointsAfter || 0)),
+        balanceUsed: personPayments.reduce(
+          (s, p) => s + Math.round(Number(p.balanceUsed || 0)), 0),
+        totalBalanceAfter: Math.round(Number(first.totalBalanceAfter || 0)),
+        chargeInfo: first.chargeInfo || null,
+        overpaymentRefunds: personRefunds,
+        overpaymentRefundTotal: personRefunds.reduce(
+          (s, r) => s + Math.round(Number(r.amount || 0)), 0),
+        cashier: sale.cashier || "",
+        isTest: Boolean(sale.isTest),
+        addressee: "上様",
+        proviso: "お品代として",
+        splitBillInfo: {
+          index,
+          people,
+          share,
+          grandTotal: Math.round(Number(sale.grandTotal || 0)),
+          method: first.method || ""
+        },
+        refunded: false,
+        createdAt: sale.createdAt
+      };
+    });
+  }
+  let v85ReceiptPreviewSales = [];
+  let v85ReceiptPreviewType = "receipt";
+  window.printSaleReceiptPreview = (personIdx) => {
+    const personSale = v85ReceiptPreviewSales[personIdx];
+    if (!personSale) return;
+    if (v85ReceiptPreviewType === "invoice") {
+      // 領収書は人ごとに宛名・但し書きを入力してから印刷する。
+      pendingMonitorInvoiceSale = personSale;
+      document.getElementById("modal-receipt-addressee").value =
+        personSale.addressee || "上様";
+      document.getElementById("modal-receipt-proviso").value =
+        personSale.proviso || "お品代として";
+      const modal = document.getElementById("receipt-input-modal");
+      modal.style.zIndex = "2700";
+      modal.classList.remove("hidden");
+      return;
+    }
+    printDocument(personSale, "receipt");
+  };
   window.reprintSale = (idx, type) => {
-    printDocument(loadedSales[idx], type);
+    const sale = loadedSales[idx];
+    if (!sale) return;
+    const personSales = v85SplitBillPersonSales(sale);
+    if (personSales.length < 2) {
+      printDocument(sale, type);
+      return;
+    }
+    v85ReceiptPreviewSales = personSales;
+    v85ReceiptPreviewType = type;
+    document.getElementById("sale-receipts-title").textContent =
+      type === "invoice" ? "領収書（割り勘）" : "レシート（割り勘）";
+    document.getElementById("sale-receipts-body").innerHTML =
+      personSales.map((personSale, personIdx) => `
+        <div>
+          <div style="font-weight: bold; margin-bottom: 6px;">${personSale.splitBillInfo.index}人目 / ${personSale.splitBillInfo.people}人：¥${Math.round(Number(personSale.grandTotal || 0)).toLocaleString()}（${escapeHtml(personSale.paymentMethod)}）</div>
+          <button type="button" style="width: 100%; padding: 0; text-align: left;" onclick="printSaleReceiptPreview(${personIdx})">
+            <div class="v85-receipt-preview">${printDocument(personSale, type, { previewOnly: true })}</div>
+          </button>
+        </div>`).join("");
+    document.getElementById("sale-receipts-modal").classList.remove("hidden");
   };
 
   async function performSaleRefund(sale, options = {}) {
