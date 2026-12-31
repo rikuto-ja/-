@@ -2061,7 +2061,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v93";
+  const APP_VERSION = "v94";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -3921,6 +3921,138 @@ tr.prod-drag-over {
     return [...v75bResult, ...v75bIdless];
   }
 
+  // v94: categories and autoDiscounts merge three ways (fresh server,
+  // local, base last incorporated), like products. Whole-array local
+  // wins used to erase a category or rule another terminal added or
+  // edited at the same time (e.g. while renaming a category here).
+  function v94CategoryEntryName(v94Entry) {
+    const v94Name = typeof v94Entry === "string" ? v94Entry : v94Entry?.name;
+    return v94Name == null ? "" : String(v94Name).trim();
+  }
+
+  function v94MergeCategories(v94FreshList, v94LocalList, v94BaseList) {
+    const v94Map = (v94List) => {
+      const v94ByName = new Map();
+      (Array.isArray(v94List) ? v94List : []).forEach(v94Entry => {
+        const v94Name = v94CategoryEntryName(v94Entry);
+        if (v94Name && !v94ByName.has(v94Name)) v94ByName.set(v94Name, v94Entry);
+      });
+      return v94ByName;
+    };
+    const v94Fresh = v94Map(v94FreshList);
+    const v94Local = v94Map(v94LocalList);
+    const v94Base = v94Map(v94BaseList);
+    const v94MergedByName = new Map();
+    const v94Push = (v94Name, v94Entry) => {
+      if (!v94MergedByName.has(v94Name)) {
+        v94MergedByName.set(v94Name, v75bClone(v94Entry));
+      }
+    };
+    v94Fresh.forEach((v94Entry, v94Name) => {
+      // In base but gone locally: deleted or renamed away here.
+      if (v94Base.has(v94Name) && !v94Local.has(v94Name)) return;
+      const v94LocalEntry = v94Local.get(v94Name);
+      const v94Chosen = v94LocalEntry !== undefined
+        && !v75bEqual(v94LocalEntry, v94Base.get(v94Name))
+        ? v94LocalEntry : v94Entry;
+      v94Push(v94Name, v94Chosen);
+    });
+    v94Local.forEach((v94Entry, v94Name) => {
+      if (v94Base.has(v94Name) || v94Fresh.has(v94Name)) return;
+      v94Push(v94Name, v94Entry); // added on this terminal
+    });
+    // Keep this terminal's order when it changed the list, so a
+    // renamed category stays where it was instead of moving to the
+    // end; otherwise keep the server order.
+    const v94LocalSeq = [...v94Local.keys()];
+    const v94BaseSeq = [...v94Base.keys()];
+    const v94FreshSeq = [...v94Fresh.keys()];
+    const v94Order = v75bEqual(v94LocalSeq, v94BaseSeq)
+      ? v94FreshSeq : v94LocalSeq;
+    const v94Result = [];
+    const v94Seen = new Set();
+    [...v94Order, ...v94FreshSeq, ...v94LocalSeq].forEach(v94Name => {
+      if (v94Seen.has(v94Name) || !v94MergedByName.has(v94Name)) return;
+      v94Seen.add(v94Name);
+      v94Result.push(v94MergedByName.get(v94Name));
+    });
+    return v94Result;
+  }
+
+  function v94AutoDiscountKey(v94Rule) {
+    if (v94Rule && v94Rule.id != null && String(v94Rule.id) !== "") {
+      return `id:${String(v94Rule.id)}`;
+    }
+    // Legacy rules without an id merge by content: an edit, toggle or
+    // category rename shows up as the old content leaving and the new
+    // content arriving, which still propagates without duplicating.
+    return `json:${JSON.stringify(v94Rule ?? null)}`;
+  }
+
+  function v94MergeAutoDiscounts(v94FreshList, v94LocalList, v94BaseList) {
+    const v94Map = (v94List) => {
+      const v94ByKey = new Map();
+      (Array.isArray(v94List) ? v94List : []).forEach(v94Rule => {
+        if (!v94Rule || typeof v94Rule !== "object") return;
+        const v94Key = v94AutoDiscountKey(v94Rule);
+        if (!v94ByKey.has(v94Key)) v94ByKey.set(v94Key, v94Rule);
+      });
+      return v94ByKey;
+    };
+    const v94Fresh = v94Map(v94FreshList);
+    const v94Local = v94Map(v94LocalList);
+    const v94Base = v94Map(v94BaseList);
+    const v94MergedByKey = new Map();
+    const v94Push = (v94Key, v94Rule) => {
+      if (!v94MergedByKey.has(v94Key)) {
+        v94MergedByKey.set(v94Key, v75bClone(v94Rule));
+      }
+    };
+    v94Fresh.forEach((v94FreshRule, v94Key) => {
+      const v94LocalRule = v94Local.get(v94Key);
+      const v94BaseRule = v94Base.get(v94Key);
+      // In base but gone locally: deleted here (deletion wins, as
+      // with products). Remotely added rules are kept as fresh.
+      if (v94BaseRule && !v94LocalRule) return;
+      if (!v94LocalRule || !v94BaseRule || !v94Key.startsWith("id:")) {
+        v94Push(v94Key, v94FreshRule);
+        return;
+      }
+      // Field-level merge: a field edited locally wins, a field left
+      // alone keeps the fresh value, so a category rename here does
+      // not undo an ON/OFF toggle or edit from another terminal.
+      const v94Merged = v75bClone(v94FreshRule);
+      const v94Keys = new Set([
+        ...Object.keys(v94BaseRule), ...Object.keys(v94LocalRule)]);
+      v94Keys.forEach(v94Field => {
+        if (v75bEqual(v94LocalRule[v94Field], v94BaseRule[v94Field])) return;
+        if (v94LocalRule[v94Field] === undefined) delete v94Merged[v94Field];
+        else v94Merged[v94Field] = v75bClone(v94LocalRule[v94Field]);
+      });
+      v94Push(v94Key, v94Merged);
+    });
+    v94Local.forEach((v94Rule, v94Key) => {
+      if (v94Base.has(v94Key) || v94Fresh.has(v94Key)) return;
+      v94Push(v94Key, v94Rule); // added on this terminal
+    });
+    // Keep this terminal's order when it changed the list, so an
+    // edited legacy rule without an id stays in place; otherwise
+    // keep the server order.
+    const v94LocalSeq = [...v94Local.keys()];
+    const v94BaseSeq = [...v94Base.keys()];
+    const v94FreshSeq = [...v94Fresh.keys()];
+    const v94Order = v75bEqual(v94LocalSeq, v94BaseSeq)
+      ? v94FreshSeq : v94LocalSeq;
+    const v94Result = [];
+    const v94Seen = new Set();
+    [...v94Order, ...v94FreshSeq, ...v94LocalSeq].forEach(v94Key => {
+      if (v94Seen.has(v94Key) || !v94MergedByKey.has(v94Key)) return;
+      v94Seen.add(v94Key);
+      v94Result.push(v94MergedByKey.get(v94Key));
+    });
+    return v94Result;
+  }
+
   function v75bMergeStoreDoc(v75bFresh, v75bLocal, v75bBase) {
     const v75bMerged = { ...(v75bFresh || {}) };
     const v75bKeys = new Set([
@@ -3928,13 +4060,28 @@ tr.prod-drag-over {
       ...Object.keys(v75bLocal || {})
     ]);
     v75bKeys.forEach(v75bKey => {
-      if (v75bKey === "products" || v75bExcludedStoreKeys.includes(v75bKey)) return;
+      if (v75bKey === "products" || v75bKey === "categories"
+        || v75bKey === "autoDiscounts"
+        || v75bExcludedStoreKeys.includes(v75bKey)) return;
       if (v75bEqual(v75bLocal?.[v75bKey], v75bBase?.[v75bKey])) return;
       if (v75bLocal[v75bKey] === undefined) delete v75bMerged[v75bKey];
       else v75bMerged[v75bKey] = v75bClone(v75bLocal[v75bKey]);
     });
     v75bMerged.products = v75bMergeProducts(
       v75bFresh?.products, v75bLocal?.products, v75bBase?.products);
+    if (v75bFresh?.categories !== undefined
+      || v75bLocal?.categories !== undefined
+      || v75bBase?.categories !== undefined) {
+      v75bMerged.categories = v94MergeCategories(
+        v75bFresh?.categories, v75bLocal?.categories, v75bBase?.categories);
+    }
+    if (v75bFresh?.autoDiscounts !== undefined
+      || v75bLocal?.autoDiscounts !== undefined
+      || v75bBase?.autoDiscounts !== undefined) {
+      v75bMerged.autoDiscounts = v94MergeAutoDiscounts(
+        v75bFresh?.autoDiscounts, v75bLocal?.autoDiscounts,
+        v75bBase?.autoDiscounts);
+    }
     return v75bMerged;
   }
 
@@ -4495,7 +4642,7 @@ tr.prod-drag-over {
   }
 
   function renderCategories() {
-    const cats = ["すべて", ...new Set(storeData.products.map(p => p.category || "未分類"))];
+    const cats = ["すべて", ...new Set(storeData.products.map(p => String(p.category || "").trim() || "未分類"))];
     const container = document.getElementById("category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -4517,7 +4664,7 @@ tr.prod-drag-over {
     grid.innerHTML = "";
     const filtered = selectedCategory === "すべて"
       ? storeData.products
-      : storeData.products.filter(p => (p.category || "未分類") === selectedCategory);
+      : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === selectedCategory);
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -10887,7 +11034,7 @@ tr.prod-drag-over {
     const member = st.selfCheckout?.member || null;
     const category = operating ? (selfMonitorCategoryByDevice[d.id] || "すべて") : "すべて";
     const products = (storeData.products || []).filter(p =>
-      category === "すべて" || (p.category || "未分類") === category);
+      category === "すべて" || (String(p.category || "").trim() || "未分類") === category);
     if (!products.length) return `<p>商品がありません</p>`;
     return products.map(p => {
       const soldOut = Boolean(p.soldOut)
@@ -11092,7 +11239,7 @@ tr.prod-drag-over {
     const st = d.selfCheckoutState || {};
     const completed = isSelfMonitorCompleted(d);
     const globalDiscount = st.selfCheckout?.globalDiscount || null;
-    const categories = ["すべて", ...new Set((storeData.products || []).map(p => p.category || "未分類"))];
+    const categories = ["すべて", ...new Set((storeData.products || []).map(p => String(p.category || "").trim() || "未分類"))];
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
     const mobileOrderCodes = st.selfCheckout?.mobileOrderCodes || [];
     return `
@@ -11443,7 +11590,7 @@ tr.prod-drag-over {
   }
 
   function renderCustCategories() {
-    const cats = ["すべて", ...new Set(storeData.products.map(p => p.category || "未分類"))];
+    const cats = ["すべて", ...new Set(storeData.products.map(p => String(p.category || "").trim() || "未分類"))];
     const container = document.getElementById("cust-category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -11465,7 +11612,7 @@ tr.prod-drag-over {
     grid.innerHTML = "";
     const filtered = custSelectedCategory === "すべて"
       ? storeData.products
-      : storeData.products.filter(p => (p.category || "未分類") === custSelectedCategory);
+      : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === custSelectedCategory);
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -12084,7 +12231,10 @@ tr.prod-drag-over {
   function getSelectedProductTaxRate() {
     const preset = document.getElementById("prod-tax-preset").value;
     if (preset === "custom") {
-      const customVal = Number(document.getElementById("prod-tax-custom").value);
+      const v94Raw = String(
+        document.getElementById("prod-tax-custom").value ?? "").trim();
+      if (!v94Raw) return null; // blank is not 0%
+      const customVal = Number(v94Raw);
       return Number.isFinite(customVal) && customVal >= 0 ? normalizeTaxRate(customVal) : null;
     }
     return normalizeTaxRate(Number(preset));
@@ -12105,8 +12255,13 @@ tr.prod-drag-over {
     }
   }
 
+  // Names that already mean something else on screen: the product
+  // form sentinel for a new category, the all-categories tab, and
+  // the label for products without a category.
+  const v94ReservedCategoryNames = ["__new__", "すべて", "未分類"];
+
   function getAvailableCategories() {
-    const set = new Set(["一般"]);
+    const set = new Set();
     if (Array.isArray(storeData.categories)) {
       storeData.categories.forEach(c => {
         const name = typeof c === "string" ? c : c?.name;
@@ -12118,7 +12273,23 @@ tr.prod-drag-over {
         if (p?.category && String(p.category).trim()) set.add(String(p.category).trim());
       });
     }
+    if (Array.isArray(storeData.autoDiscounts)) {
+      storeData.autoDiscounts.forEach(rule => {
+        if (rule?.category && String(rule.category).trim()) {
+          set.add(String(rule.category).trim());
+        }
+      });
+    }
+    // 一般 is only a fallback for a store with no category at all.
+    // Always adding it left an empty 一般 behind after renaming it.
+    if (!set.size) set.add("一般");
     return Array.from(set);
+  }
+
+  function v94DefaultCategory() {
+    const categories = getAvailableCategories()
+      .filter(cat => cat !== "__new__");
+    return categories.includes("一般") ? "一般" : (categories[0] || "一般");
   }
 
   window.handleProdCategorySelectChange = () => {
@@ -12134,15 +12305,25 @@ tr.prod-drag-over {
     }
   };
 
-  function renderCategorySelectOptions(selectedCategory = "") {
+  function renderCategorySelectOptions(selectedCategory = null,
+    preserveEmptyCategory = false) {
     const categories = getAvailableCategories();
+    // A legacy category literally named __new__ must not duplicate
+    // the "+ 新規カテゴリを追加" sentinel option.
+    const selectableCategories = categories.filter(cat => cat !== "__new__");
     const prodCatSel = document.getElementById("prod-cat-select");
     const prodCatNew = document.getElementById("prod-cat-new");
 
     if (prodCatSel) {
-      const prevVal = selectedCategory || prodCatSel.value;
+      const prevVal = selectedCategory ?? prodCatSel.value;
       prodCatSel.innerHTML = "";
-      categories.forEach(cat => {
+      if (preserveEmptyCategory) {
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.textContent = "カテゴリを選択";
+        prodCatSel.appendChild(emptyOpt);
+      }
+      selectableCategories.forEach(cat => {
         const opt = document.createElement("option");
         opt.value = cat;
         opt.textContent = cat;
@@ -12153,15 +12334,22 @@ tr.prod-drag-over {
       newOpt.textContent = "+ 新規カテゴリを追加";
       prodCatSel.appendChild(newOpt);
 
-      if (prevVal && categories.includes(prevVal)) {
-        prodCatSel.value = prevVal;
+      if (preserveEmptyCategory && !prevVal) {
+        // Editing a product without a category keeps it that way
+        // instead of silently assigning the default category.
+        prodCatSel.value = "";
         prodCatNew?.classList.add("hidden");
         if (prodCatNew) prodCatNew.value = "";
       } else if (prevVal === "__new__") {
         prodCatSel.value = "__new__";
         prodCatNew?.classList.remove("hidden");
+        if (selectedCategory !== null && prodCatNew) prodCatNew.value = "";
+      } else if (prevVal && selectableCategories.includes(prevVal)) {
+        prodCatSel.value = prevVal;
+        prodCatNew?.classList.add("hidden");
+        if (prodCatNew) prodCatNew.value = "";
       } else {
-        prodCatSel.value = categories.includes("一般") ? "一般" : (categories[0] || "__new__");
+        prodCatSel.value = v94DefaultCategory();
         prodCatNew?.classList.add("hidden");
         if (prodCatNew) prodCatNew.value = "";
       }
@@ -12171,14 +12359,14 @@ tr.prod-drag-over {
     if (autoCatSel) {
       const prevAutoCat = autoCatSel.value;
       autoCatSel.innerHTML = '<option value="">カテゴリを選択</option>';
-      categories.forEach(cat => {
+      selectableCategories.forEach(cat => {
         const opt = document.createElement("option");
         opt.value = cat;
         opt.textContent = cat;
         autoCatSel.appendChild(opt);
       });
       if (prevAutoCat) {
-        if (!categories.includes(prevAutoCat)) {
+        if (!selectableCategories.includes(prevAutoCat)) {
           const v78CatOpt = document.createElement("option");
           v78CatOpt.value = prevAutoCat;
           v78CatOpt.textContent = prevAutoCat;
@@ -12373,9 +12561,29 @@ tr.prod-drag-over {
   window.renderAdminProducts = renderAdminProducts;
 
   // v93: カテゴリ名の編集・税率の一括変更
+  // Products without a category show as 未分類 on the POS tabs, so
+  // the panel targets them under that name too. A product literally
+  // categorised 未分類 is the same group on screen and joins it.
+  function v94IsUncategorizedProduct(p) {
+    const v94Cat = String(p?.category || "").trim();
+    return !v94Cat || v94Cat === "未分類";
+  }
+
   function v93CategoryProductCount(category) {
     return (storeData.products || [])
-      .filter(p => String(p.category || "").trim() === category).length;
+      .filter(p => category === "未分類"
+        ? v94IsUncategorizedProduct(p)
+        : String(p.category || "").trim() === category).length;
+  }
+
+  function v94PanelCategories() {
+    const categories = getAvailableCategories();
+    if (!categories.includes("未分類")
+      && (storeData.products || [])
+        .some(p => !String(p.category || "").trim())) {
+      categories.push("未分類");
+    }
+    return categories;
   }
 
   function renderCategoryTaxPanel() {
@@ -12383,7 +12591,7 @@ tr.prod-drag-over {
     const bulkCatSel = document.getElementById("bulk-tax-category");
     const fromRateSel = document.getElementById("bulk-tax-from-rate");
     if (!renameSel || !bulkCatSel || !fromRateSel) return;
-    const categories = getAvailableCategories();
+    const categories = v94PanelCategories();
     const fillCategories = (sel) => {
       const prev = sel.value;
       sel.innerHTML = "";
@@ -12434,7 +12642,10 @@ tr.prod-drag-over {
   function v93BulkTaxTargetRate() {
     const preset = document.getElementById("bulk-tax-preset")?.value || "10";
     if (preset === "custom") {
-      const customVal = Number(document.getElementById("bulk-tax-custom")?.value);
+      const v94Raw = String(
+        document.getElementById("bulk-tax-custom")?.value ?? "").trim();
+      if (!v94Raw) return null; // blank is not 0%
+      const customVal = Number(v94Raw);
       return Number.isFinite(customVal) && customVal >= 0 && customVal <= 100
         ? normalizeTaxRate(customVal) : null;
     }
@@ -12450,7 +12661,9 @@ tr.prod-drag-over {
       Number(document.getElementById("bulk-tax-from-rate")?.value));
     const targets = (storeData.products || []).filter(p => {
       const inScope = scope === "category"
-        ? String(p.category || "").trim() === category
+        ? (category === "未分類"
+          ? v94IsUncategorizedProduct(p)
+          : String(p.category || "").trim() === category)
         : normalizeTaxRate(p.taxRate) === fromRate;
       return inScope && normalizeTaxRate(p.taxRate) !== targetRate;
     });
@@ -12466,91 +12679,155 @@ tr.prod-drag-over {
       : `対象 ${targets.length}件`;
   };
 
+  // Shared guard: a double tap must not run a rename and a bulk tax
+  // change (or either twice) over the same products.
+  let v94CategoryTaxBusy = false;
+
   window.renameCategory = async () => {
-    const oldName = document.getElementById("cat-rename-select")?.value || "";
-    const newName = (document.getElementById("cat-rename-new")?.value || "").trim();
-    if (!oldName) return alert("変更するカテゴリを選択してください");
-    if (!newName) return alert("新しいカテゴリ名を入力してください");
-    if (newName === oldName) return alert("現在のカテゴリ名と同じです");
-    if (newName === "すべて" || newName === "未分類") {
-      return alert("その名前は使えません");
-    }
-    if (getAvailableCategories().includes(newName)) {
-      return alert(`カテゴリ「${newName}」は既にあります`);
-    }
-    const count = v93CategoryProductCount(oldName);
-    if (!confirm(`カテゴリ「${oldName}」を「${newName}」に変更しますか？\n対象商品 ${count}件のカテゴリも変更されます。`)) return;
-    if (!Array.isArray(storeData.categories)) storeData.categories = [];
-    storeData.categories = storeData.categories.map(c =>
-      (typeof c === "string" ? c : c?.name) === oldName
-        ? (typeof c === "string" ? newName : { ...c, name: newName })
-        : c);
-    if (!storeData.categories.some(c =>
-      (typeof c === "string" ? c : c?.name) === newName)) {
-      storeData.categories.push(newName);
-    }
-    (storeData.products || []).forEach(p => {
-      if (String(p.category || "").trim() === oldName) p.category = newName;
-    });
-    (storeData.autoDiscounts || []).forEach(rule => {
-      if (String(rule.category || "").trim() === oldName) rule.category = newName;
-    });
-    if (selectedCategory === oldName) selectedCategory = newName;
-    if (custSelectedCategory === oldName) custSelectedCategory = newName;
-    Object.keys(selfMonitorCategoryByDevice).forEach(id => {
-      if (selfMonitorCategoryByDevice[id] === oldName) {
-        selfMonitorCategoryByDevice[id] = newName;
+    if (v94CategoryTaxBusy) return;
+    v94CategoryTaxBusy = true;
+    try {
+      const oldName = document.getElementById("cat-rename-select")?.value || "";
+      const newName = (document.getElementById("cat-rename-new")?.value || "").trim();
+      if (!oldName) return alert("変更するカテゴリを選択してください");
+      if (!newName) return alert("新しいカテゴリ名を入力してください");
+      if (newName === oldName) return alert("現在のカテゴリ名と同じです");
+      if (v94ReservedCategoryNames.includes(newName)) {
+        return alert("その名前は使えません");
       }
-    });
-    const filterWasOld =
-      document.getElementById("prod-filter-cat")?.value === oldName;
-    const prodCatWasOld =
-      document.getElementById("prod-cat-select")?.value === oldName;
-    const autoCatWasOld =
-      document.getElementById("auto-disc-cat")?.value === oldName;
-    writeAuditLog("category_rename", `${oldName} → ${newName}（${count}件）`);
-    await saveStoreData();
-    document.getElementById("cat-rename-new").value = "";
-    renderAdminProducts();
-    if (filterWasOld) {
-      document.getElementById("prod-filter-cat").value = newName;
+      if (getAvailableCategories().includes(newName)) {
+        return alert(`カテゴリ「${newName}」は既にあります`);
+      }
+      const count = v93CategoryProductCount(oldName);
+      if (!confirm(`カテゴリ「${oldName}」を「${newName}」に変更しますか？\n対象商品 ${count}件のカテゴリも変更されます。`)) return;
+      const v83Snap = v83StoreSnapshot();
+      const filterWasOld =
+        document.getElementById("prod-filter-cat")?.value === oldName;
+      const prodCatWasOld =
+        document.getElementById("prod-cat-select")?.value === oldName;
+      const autoCatWasOld =
+        document.getElementById("auto-disc-cat")?.value === oldName;
+      const bulkCatWasOld =
+        document.getElementById("bulk-tax-category")?.value === oldName;
+      if (!Array.isArray(storeData.categories)) storeData.categories = [];
+      // Match entries after trimming, and drop duplicates that only
+      // differed by surrounding whitespace, so the old name cannot
+      // linger as an empty category.
+      const v94SeenCategories = new Set();
+      const v94NextCategories = [];
+      storeData.categories.forEach(c => {
+        const v94Name = String(
+          (typeof c === "string" ? c : c?.name) ?? "").trim();
+        if (!v94Name) return;
+        const v94Replaced = v94Name === oldName ? newName : v94Name;
+        if (v94SeenCategories.has(v94Replaced)) return;
+        v94SeenCategories.add(v94Replaced);
+        v94NextCategories.push(
+          typeof c === "string" ? v94Replaced : { ...c, name: v94Replaced });
+      });
+      if (!v94SeenCategories.has(newName)) v94NextCategories.push(newName);
+      storeData.categories = v94NextCategories;
+      (storeData.products || []).forEach(p => {
+        const v94Match = oldName === "未分類"
+          ? v94IsUncategorizedProduct(p)
+          : String(p.category || "").trim() === oldName;
+        if (v94Match) p.category = newName;
+      });
+      (storeData.autoDiscounts || []).forEach(rule => {
+        if (String(rule.category || "").trim() === oldName) rule.category = newName;
+      });
+      if (selectedCategory === oldName) selectedCategory = newName;
+      if (custSelectedCategory === oldName) custSelectedCategory = newName;
+      Object.keys(selfMonitorCategoryByDevice).forEach(id => {
+        if (selfMonitorCategoryByDevice[id] === oldName) {
+          selfMonitorCategoryByDevice[id] = newName;
+        }
+      });
+      // Same post-processing as saving a product or an auto-discount
+      // rule: if the rename changes how an auto discount applies to
+      // the open cart (e.g. a deleted product still in the cart),
+      // split/combined shares and the pending checkout follow.
+      v83RevertStoreIfOverpaid(v83Snap);
+      let v94SaveFailed = false;
+      try {
+        await saveStoreData();
+      } catch (v94Err) {
+        v94SaveFailed = true;
+        console.error("[renameCategory]", v94Err);
+      }
+      if (!v94SaveFailed) {
+        writeAuditLog("category_rename", `${oldName} → ${newName}（${count}件）`);
+      }
+      const v94RenameInput = document.getElementById("cat-rename-new");
+      if (v94RenameInput) v94RenameInput.value = "";
       renderAdminProducts();
+      if (filterWasOld) {
+        document.getElementById("prod-filter-cat").value = newName;
+        renderAdminProducts();
+      }
+      if (prodCatWasOld) {
+        document.getElementById("prod-cat-select").value = newName;
+      }
+      if (autoCatWasOld) {
+        document.getElementById("auto-disc-cat").value = newName;
+      }
+      if (bulkCatWasOld) {
+        document.getElementById("bulk-tax-category").value = newName;
+        updateBulkTaxTargetCount();
+      }
+      const renameSel = document.getElementById("cat-rename-select");
+      if (renameSel) renameSel.value = newName;
+      renderAdminInventory();
+      renderCategories();
+      renderProducts();
+      renderCustCategories();
+      renderCustProducts();
+      renderCart();
+      updateCheckoutDisplay();
+      if (v94SaveFailed) {
+        alert("カテゴリ名の変更を保存できませんでした。通信状態を確認してください。");
+      }
+    } finally {
+      v94CategoryTaxBusy = false;
     }
-    if (prodCatWasOld) {
-      document.getElementById("prod-cat-select").value = newName;
-    }
-    if (autoCatWasOld) {
-      document.getElementById("auto-disc-cat").value = newName;
-    }
-    const renameSel = document.getElementById("cat-rename-select");
-    if (renameSel) renameSel.value = newName;
-    renderAdminInventory();
-    renderCategories();
-    renderProducts();
-    renderCustCategories();
-    renderCustProducts();
-    renderCart();
   };
 
   window.bulkChangeTaxRate = async () => {
-    const { targetRate, targets, scope, category, fromRate } =
-      v93BulkTaxTargets();
-    if (targetRate === null) {
-      return alert("消費税率（0〜100%）を正しく入力してください");
+    if (v94CategoryTaxBusy) return;
+    v94CategoryTaxBusy = true;
+    try {
+      const { targetRate, targets, scope, category, fromRate } =
+        v93BulkTaxTargets();
+      if (targetRate === null) {
+        return alert("消費税率（0〜100%）を正しく入力してください");
+      }
+      if (!targets.length) return alert("対象の商品がありません");
+      const scopeText = scope === "category"
+        ? `カテゴリ「${category}」の商品${targets.length}件`
+        : `税率${fromRate}%の商品${targets.length}件`;
+      if (!confirm(`${scopeText}の税率を${targetRate}%に変更しますか？`)) return;
+      targets.forEach(p => { p.taxRate = targetRate; });
+      let v94SaveFailed = false;
+      try {
+        await saveStoreData();
+      } catch (v94Err) {
+        v94SaveFailed = true;
+        console.error("[bulkChangeTaxRate]", v94Err);
+      }
+      if (!v94SaveFailed) {
+        writeAuditLog("bulk_tax_rate_change",
+          `${scopeText} → ${targetRate}%`);
+      }
+      renderAdminProducts();
+      renderAdminInventory();
+      renderProducts();
+      renderCustProducts();
+      if (v94SaveFailed) {
+        alert("税率の一括変更を保存できませんでした。通信状態を確認してください。");
+      }
+    } finally {
+      v94CategoryTaxBusy = false;
     }
-    if (!targets.length) return alert("対象の商品がありません");
-    const scopeText = scope === "category"
-      ? `カテゴリ「${category}」の商品${targets.length}件`
-      : `税率${fromRate}%の商品${targets.length}件`;
-    if (!confirm(`${scopeText}の税率を${targetRate}%に変更しますか？`)) return;
-    targets.forEach(p => { p.taxRate = targetRate; });
-    writeAuditLog("bulk_tax_rate_change",
-      `${scopeText} → ${targetRate}%`);
-    await saveStoreData();
-    renderAdminProducts();
-    renderAdminInventory();
-    renderProducts();
-    renderCustProducts();
   };
 
   window.editProductById = (prodId) => {
@@ -12571,14 +12848,23 @@ tr.prod-drag-over {
     const id = document.getElementById("edit-prod-id").value;
     const name = document.getElementById("prod-name").value.trim();
     const price = Math.round(Number(document.getElementById("prod-price").value));
-    const catSelVal = document.getElementById("prod-cat-select")?.value || "一般";
+    const catSelVal = document.getElementById("prod-cat-select")?.value ?? "";
     const catNewVal = (document.getElementById("prod-cat-new")?.value || "").trim();
-    const category = catSelVal === "__new__" ? catNewVal : (catSelVal.trim() || "一般");
+    // An existing product without a category stays without one; a
+    // new product falls back to the default category. Falling back
+    // to 一般 unconditionally revived it after it was renamed away.
+    const category = catSelVal === "__new__" ? catNewVal
+      : catSelVal.trim() ? catSelVal.trim()
+      : id ? "" : v94DefaultCategory();
     const stock = Math.floor(Number(document.getElementById("prod-stock").value));
     const taxRate = getSelectedProductTaxRate();
 
     if (catSelVal === "__new__" && !catNewVal) {
       return alert("新規カテゴリ名を入力してください");
+    }
+    if (catSelVal === "__new__"
+      && v94ReservedCategoryNames.includes(catNewVal)) {
+      return alert("その名前は使えません");
     }
     if (!name || !Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || taxRate === null || taxRate > 100) {
       return alert("商品名・価格・在庫数・消費税率（0〜100%）を正しく入力してください");
@@ -12586,7 +12872,8 @@ tr.prod-drag-over {
 
     const v83Snap = v83StoreSnapshot();
     if (!Array.isArray(storeData.categories)) storeData.categories = [];
-    if (!storeData.categories.includes(category)) {
+    if (category && !storeData.categories.some(c =>
+      String((typeof c === "string" ? c : c?.name) ?? "").trim() === category)) {
       storeData.categories.push(category);
     }
 
@@ -12617,7 +12904,7 @@ tr.prod-drag-over {
     document.getElementById("edit-prod-id").value = "";
     document.getElementById("prod-name").value = "";
     document.getElementById("prod-price").value = "";
-    if (document.getElementById("prod-cat-select")) document.getElementById("prod-cat-select").value = "一般";
+    if (document.getElementById("prod-cat-select")) document.getElementById("prod-cat-select").value = v94DefaultCategory();
     if (document.getElementById("prod-cat-new")) {
       document.getElementById("prod-cat-new").value = "";
       document.getElementById("prod-cat-new").classList.add("hidden");
@@ -12746,7 +13033,10 @@ tr.prod-drag-over {
     if (!Array.isArray(storeData.categories)) storeData.categories = [];
     let added = 0, updated = 0;
     csvItems.forEach(item => {
-      if (!storeData.categories.includes(item.category)) storeData.categories.push(item.category);
+      if (!storeData.categories.some(c =>
+        String((typeof c === "string" ? c : c?.name) ?? "").trim() === item.category)) {
+        storeData.categories.push(item.category);
+      }
       const existing = storeData.products.find(p =>
         (item.barcode && p.barcode && String(p.barcode) === item.barcode)
         || (p.name === item.name && (p.category || "一般") === item.category));
@@ -12778,7 +13068,8 @@ tr.prod-drag-over {
     document.getElementById("edit-prod-id").value = p.id;
     document.getElementById("prod-name").value = p.name;
     document.getElementById("prod-price").value = p.price;
-    renderCategorySelectOptions(p.category || "一般");
+    const v94EditCategory = String(p.category || "").trim();
+    renderCategorySelectOptions(v94EditCategory, !v94EditCategory);
     document.getElementById("prod-stock").value = p.stock;
     if (document.getElementById("prod-barcode")) document.getElementById("prod-barcode").value = p.barcode || "";
     renderProductOptionEditor(p.options || []);
@@ -13198,8 +13489,11 @@ ${counts}
     if (Array.isArray(data.categories)) {
       storeData.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
       for (const c of data.categories) {
-        const name = typeof c === "string" ? c : c?.name;
-        if (name && !storeData.categories.includes(name)) storeData.categories.push(name);
+        const name = String((typeof c === "string" ? c : c?.name) ?? "").trim();
+        if (name && !storeData.categories.some(existing =>
+          String((typeof existing === "string" ? existing : existing?.name) ?? "").trim() === name)) {
+          storeData.categories.push(name);
+        }
       }
     }
     if (Array.isArray(data.products)) {
