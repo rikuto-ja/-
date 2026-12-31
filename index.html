@@ -200,6 +200,30 @@
     background: var(--fg);
     color: var(--bg);
   }
+  /* v100: 虫眼鏡ボタン・検索欄・カテゴリタブを同じ行に置く。
+     タブは横スクロールで縮み、商品グリッドは圧迫しない。 */
+  .v100-category-row {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    margin-bottom: 12px;
+    flex-shrink: 0;
+  }
+  .v100-category-row .category-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin-bottom: 0;
+  }
+  .v100-search-toggle {
+    flex: 0 0 auto;
+    padding: 8px;
+    line-height: 0;
+  }
+  .v100-search-input {
+    flex: 1 1 160px;
+    min-width: 120px;
+    max-width: 320px;
+  }
   .product-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
@@ -939,7 +963,11 @@
         <div id="pos-left-camera-box" style="width:100%; border:2px solid var(--border); border-radius:6px; background:var(--gray);"></div>
         <p id="pos-left-camera-status" style="margin-top:8px; color:var(--red); font-weight:bold;"></p>
       </div>
-      <div class="category-tabs" id="category-tabs"></div>
+      <div class="v100-category-row" id="pos-category-row">
+        <button type="button" id="pos-search-toggle-btn" class="v100-search-toggle" aria-label="商品検索" title="商品検索" aria-expanded="false" onclick="togglePosProductSearch()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="15.5" y1="15.5" x2="21" y2="21"></line></svg></button>
+        <input type="text" id="pos-search-query" class="v100-search-input hidden" placeholder="商品名・バーコードで検索" oninput="onPosProductSearchInput(this.value)">
+        <div class="category-tabs" id="category-tabs"></div>
+      </div>
       <div class="product-grid" id="product-grid"></div>
     </div>
 
@@ -994,7 +1022,11 @@
 
   <div id="cust-main-pos">
     <div class="product-area">
-      <div class="category-tabs" id="cust-category-tabs"></div>
+      <div class="v100-category-row" id="cust-category-row">
+        <button type="button" id="cust-search-toggle-btn" class="v100-search-toggle" aria-label="商品検索" title="商品検索" aria-expanded="false" onclick="toggleCustProductSearch()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="15.5" y1="15.5" x2="21" y2="21"></line></svg></button>
+        <input type="text" id="cust-search-query" class="v100-search-input hidden" placeholder="商品名・バーコードで検索" oninput="onCustProductSearchInput(this.value)">
+        <div class="category-tabs" id="cust-category-tabs"></div>
+      </div>
       <div class="product-grid" id="cust-product-grid"></div>
     </div>
     <div class="cart-area">
@@ -2209,7 +2241,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v99";
+  const APP_VERSION = "v100";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -5087,6 +5119,60 @@
   window.v97ProductHiddenFromSelf = v97ProductHiddenFromSelf;
   window.v97CategoryHiddenFromSelf = v97CategoryHiddenFromSelf;
 
+  // v100: 商品検索（POS・セルフレジ・モバイル注文・管轄）。
+  // 選択中カテゴリの中を商品名・バーコード・カテゴリ名で絞り込む。
+  // 非表示除外は各画面の描画側フィルタが先に効くため、検索でも
+  // セルフ非表示の商品・カテゴリは出てこない。閉じるとキーワード
+  // が消えて絞り込みが解除される（v99の管理画面検索と同じ作法）。
+  let v100PosSearchQuery = "";
+  let v100CustSearchQuery = "";
+  const v100MonitorSearchByDevice = {};
+  function v100ProductMatchesSearch(product, rawQuery) {
+    const keyword = String(rawQuery || "").trim().toLowerCase();
+    if (!keyword) return true;
+    return String(product?.name || "").toLowerCase().includes(keyword)
+      || String(product?.barcode || product?.code || product?.jan || "")
+        .toLowerCase().includes(keyword)
+      || v97CategoryNameOf(product).toLowerCase().includes(keyword);
+  }
+  function v100ToggleSearchRow(inputId, btnId, onClose) {
+    const qInput = document.getElementById(inputId);
+    const btn = document.getElementById(btnId);
+    if (!qInput) return;
+    const opening = qInput.classList.contains("hidden");
+    qInput.classList.toggle("hidden", !opening);
+    if (btn) {
+      btn.classList.toggle("primary", opening);
+      btn.setAttribute("aria-expanded", opening ? "true" : "false");
+    }
+    if (opening) {
+      qInput.focus();
+    } else if (qInput.value) {
+      qInput.value = "";
+      if (onClose) onClose();
+    }
+  }
+  window.togglePosProductSearch = () => {
+    v100ToggleSearchRow("pos-search-query", "pos-search-toggle-btn", () => {
+      v100PosSearchQuery = "";
+      renderProducts();
+    });
+  };
+  window.onPosProductSearchInput = (value) => {
+    v100PosSearchQuery = String(value || "");
+    renderProducts();
+  };
+  window.toggleCustProductSearch = () => {
+    v100ToggleSearchRow("cust-search-query", "cust-search-toggle-btn", () => {
+      v100CustSearchQuery = "";
+      renderCustProducts();
+    });
+  };
+  window.onCustProductSearchInput = (value) => {
+    v100CustSearchQuery = String(value || "");
+    renderCustProducts();
+  };
+
   function renderCategories() {
     const cats = isSelfCheckout
       ? v97VisibleTabCategories() : v96TabCategories();
@@ -5113,9 +5199,14 @@
     const v97BaseFiltered = selectedCategory === "すべて"
       ? storeData.products
       : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === selectedCategory);
-    const filtered = isSelfCheckout
+    const filtered = (isSelfCheckout
       ? v97BaseFiltered.filter(p => !v97ProductHiddenFromSelf(p))
-      : v97BaseFiltered;
+      : v97BaseFiltered)
+      .filter(p => v100ProductMatchesSearch(p, v100PosSearchQuery));
+    if (!filtered.length && v100PosSearchQuery.trim()) {
+      grid.innerHTML = '<p class="feature-muted">該当する商品がありません</p>';
+      return;
+    }
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -11024,6 +11115,29 @@
     selfMonitorCategoryByDevice[registerId] = category;
     renderSelfMonitorCards();
   };
+  function v100RefreshMonitorProductGrid(registerId) {
+    const device = (selfMonitorDevices || []).find(d => d.id === registerId);
+    const grid = document.getElementById(`monitor-product-grid-${registerId}`);
+    if (!device || !grid) return;
+    grid.innerHTML = selfMonitorProductGrid(
+      device, !isSelfMonitorCompleted(device));
+  }
+  window.toggleMonitorProductSearch = (registerId) => {
+    const state = v100MonitorSearchByDevice[registerId]
+      || (v100MonitorSearchByDevice[registerId] = { open: false, query: "" });
+    state.open = !state.open;
+    if (!state.open) state.query = "";
+    renderSelfMonitorCards();
+    if (state.open) {
+      document.getElementById(`monitor-search-query-${registerId}`)?.focus();
+    }
+  };
+  window.onMonitorProductSearchInput = (registerId, value) => {
+    const state = v100MonitorSearchByDevice[registerId]
+      || (v100MonitorSearchByDevice[registerId] = { open: true, query: "" });
+    state.query = String(value || "");
+    v100RefreshMonitorProductGrid(registerId);
+  };
   window.remoteProductClick = (registerId, productId) => {
     const product = (storeData.products || []).find(p => p.id === productId);
     if (!product) return;
@@ -11513,9 +11627,16 @@
     const st = d.selfCheckoutState || {};
     const member = st.selfCheckout?.member || null;
     const category = operating ? (selfMonitorCategoryByDevice[d.id] || "すべて") : "すべて";
+    const v100Query = operating
+      ? (v100MonitorSearchByDevice[d.id]?.query || "") : "";
     const products = (storeData.products || []).filter(p =>
-      category === "すべて" || (String(p.category || "").trim() || "未分類") === category);
-    if (!products.length) return `<p>商品がありません</p>`;
+      (category === "すべて" || (String(p.category || "").trim() || "未分類") === category)
+      && v100ProductMatchesSearch(p, v100Query));
+    if (!products.length) {
+      return v100Query.trim()
+        ? `<p class="feature-muted">該当する商品がありません</p>`
+        : `<p>商品がありません</p>`;
+    }
     return products.map(p => {
       const soldOut = Boolean(p.soldOut)
         || (storeData.stockEnabled && Number(p.stock || 0) <= 0);
@@ -11731,11 +11852,15 @@
         </div>` : ""}
         ${operating ? `<details ${selfMonitorProductsOpenByDevice[d.id] ? "open" : ""} ontoggle="toggleSelfMonitorProducts('${d.id}',this.open)" style="margin:6px 0;">
           <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">商品ボタン</summary>
-          <div class="category-tabs">${categories.map(c => `
+          <div class="v100-category-row">
+            <button type="button" ${completed ? "disabled" : ""} class="v100-search-toggle ${v100MonitorSearchByDevice[d.id]?.open ? "primary" : ""}" aria-label="商品検索" title="商品検索" aria-expanded="${v100MonitorSearchByDevice[d.id]?.open ? "true" : "false"}" onclick="toggleMonitorProductSearch('${d.id}')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"></circle><line x1="15.5" y1="15.5" x2="21" y2="21"></line></svg></button>
+            <input type="text" id="monitor-search-query-${d.id}" data-v100-monitor-search="${d.id}" class="v100-search-input ${v100MonitorSearchByDevice[d.id]?.open ? "" : "hidden"}" placeholder="商品名・バーコードで検索" value="${escapeHtml(v100MonitorSearchByDevice[d.id]?.query || "")}" ${completed ? "disabled" : ""} oninput="onMonitorProductSearchInput('${d.id}',this.value)">
+            <div class="category-tabs">${categories.map(c => `
             <button type="button" ${completed ? "disabled" : ""} class="${c === selectedCategory ? "active" : ""}"
               onclick="setSelfMonitorCategory('${d.id}',decodeURIComponent('${encodeURIComponent(c)}'))">${escapeHtml(c)}</button>`).join("")}
+            </div>
           </div>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
+          <div id="monitor-product-grid-${d.id}" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:6px;">
             ${selfMonitorProductGrid(d, operating && !completed)}
           </div>
         </details>` : ""}
@@ -11803,6 +11928,13 @@
     return lines.join("");
   }
   function renderSelfMonitorCards() {
+    const v100ActiveSearch = document.activeElement?.dataset?.v100MonitorSearch
+      ? {
+          deviceId: document.activeElement.dataset.v100MonitorSearch,
+          start: document.activeElement.selectionStart,
+          end: document.activeElement.selectionEnd
+        }
+      : null;
     const devices = selfMonitorDevices;
     const activeDevices = devices.filter(d => selfMonitorExitedInfo(d).active);
     const exitedDevices = devices.filter(d => selfMonitorExitedInfo(d).returnable);
@@ -11878,6 +12010,17 @@
     }
     selfMonitorModalJustOpened = false;
     if (screenEl) screenEl.scrollTop = listScroll;
+    if (v100ActiveSearch) {
+      const v100Input = document.getElementById(
+        `monitor-search-query-${v100ActiveSearch.deviceId}`);
+      if (v100Input && !v100Input.disabled) {
+        v100Input.focus();
+        try {
+          v100Input.setSelectionRange(
+            v100ActiveSearch.start, v100ActiveSearch.end);
+        } catch (_) {}
+      }
+    }
   }
   let selfMonitorRefreshTimer = null;
   function loadSelfMonitor() {
@@ -12094,7 +12237,12 @@
     const filtered = (custSelectedCategory === "すべて"
       ? storeData.products
       : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === custSelectedCategory))
-      .filter(p => !v97ProductHiddenFromSelf(p));
+      .filter(p => !v97ProductHiddenFromSelf(p))
+      .filter(p => v100ProductMatchesSearch(p, v100CustSearchQuery));
+    if (!filtered.length && v100CustSearchQuery.trim()) {
+      grid.innerHTML = '<p class="feature-muted">該当する商品がありません</p>';
+      return;
+    }
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -17866,12 +18014,12 @@ ${counts}
 
   function syncPosLeftViewMode() {
     const camSection = document.getElementById("pos-left-camera-section");
-    const catTabs = document.getElementById("category-tabs");
+    const catRow = document.getElementById("pos-category-row");
     const prodGrid = document.getElementById("product-grid");
     const toggleBtn = document.getElementById("toggle-left-camera-btn");
 
     camSection?.classList.toggle("hidden", !isPosLeftCameraActive);
-    catTabs?.classList.toggle("hidden", isPosLeftCameraActive);
+    catRow?.classList.toggle("hidden", isPosLeftCameraActive);
     prodGrid?.classList.toggle("hidden", isPosLeftCameraActive);
 
     if (toggleBtn) {
