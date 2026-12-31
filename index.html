@@ -2036,7 +2036,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v91";
+  const APP_VERSION = "v92";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -6823,11 +6823,9 @@ tr.prod-drag-over {
         let totalPointsAfter = Math.round(Number(v86Member.points || 0));
         const visitCounted = Boolean(Array.isArray(session.memberVisitCounted)
           && session.memberVisitCounted.includes(v86Member.id));
-        const v86Queued = Boolean(!isTestMode && !navigator.onLine
-          && (balanceUsed > 0 || pointsUsed > 0 || earnedPoints > 0
-            || !visitCounted));
-        if (balanceUsed > 0 || pointsUsed > 0 || earnedPoints > 0
-          || !visitCounted) {
+        const v86Queued = Boolean(!isTestMode && !navigator.onLine);
+        // v92: 来店を数え済みの会員でも、その人の分として履歴を残す。
+        if (true) {
           const logEntry = {
             location: storeData.name,
             detail: `割り勘 ${personIndex}人目/${totalPeople}人 (${v86GroupKey})`,
@@ -7513,8 +7511,10 @@ tr.prod-drag-over {
       finalPayments.forEach(p => {
         if (!p.memberId || p.memberSettled || p.prepaid) return;
         if (activeMember && p.memberId === activeMember.id) return;
-        if (p.method !== "カード残高利用" && p.method !== "ポイント利用"
-          && !(v80HasSplitBillPayments && Number(p.earnedPoints || 0) > 0)) return;
+        // v92: 現金等で払って会員が切り替わった側も、付与0でも
+        // 会員履歴と来店を残すため精算対象にする。
+        if (p.amount != null && Math.round(Number(p.amount || 0)) <= 0
+          && p.method !== "カード残高利用" && p.method !== "ポイント利用") return;
         if (!map.has(p.memberId)) {
           map.set(p.memberId, {
             memberId: p.memberId, memberCode: p.memberCode || "",
@@ -7529,6 +7529,8 @@ tr.prod-drag-over {
           ? Math.round(Number(p.earnedPoints || 0))
           : (v80HasSplitBillPayments && storeData.pointCardEnabled
             ? Math.floor((Math.round(Number(p.amount || 0)) * pointRate) / 100) : 0);
+        entry.paidAmount = Math.round(Number(entry.paidAmount || 0))
+          + Math.round(Number(p.amount || 0));
       });
       return [...map.values()];
     })();
@@ -7546,7 +7548,7 @@ tr.prod-drag-over {
       : 0;
     const earnedPointsNow = v80HasSplitBillPayments
       ? v81ActiveResidualEarned
-      : Math.max(0, earnedPoints - prepaid.earnedPoints);
+      : Math.max(0, earnedPoints - prepaid.earnedPoints - v80OtherEarnedPoints);
     const earnedPointsTotal = prepaid.earnedPoints + v80SettledEarnedPoints + v80OtherEarnedPoints + earnedPointsNow;
     // v91: 会員を適用して現金で払い、ポイント付与も0だった会計でも
     // 来店と会員履歴を残す。割り勘で精算済みの会員だけの場合は
@@ -7555,7 +7557,18 @@ tr.prod-drag-over {
       && finalPayments.some(p => p.memberSettled && p.memberId === activeMember.id)
       && !finalPayments.some(p => !p.prepaid && !p.memberSettled
         && p.memberId === activeMember.id));
+    const v92ActiveHasNewPayment = Boolean(activeMember
+      && finalPayments.some(p => !p.prepaid && !p.memberSettled
+        && p.memberId === activeMember.id
+        && Math.round(Number(p.amount || 0)) > 0));
+    const v92PrepaidOnlyForActive = Boolean(activeMember
+      && !v92ActiveHasNewPayment
+      && newBalanceUsed <= 0 && newPointsUsed <= 0 && earnedPointsNow <= 0
+      && !appliedCoupon
+      && Object.values(loadedOrdersMeta).some(o =>
+        isReservedMemberPayment(o) && o.memberId === activeMember.id));
     const v91NeedsActiveSettlement = Boolean(activeMember
+      && !v92PrepaidOnlyForActive
       && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0
         || appliedCoupon || !v91ActiveAlreadySettled));
     const v91ActiveVisitDelta = (v91ActiveAlreadySettled
@@ -7640,8 +7653,8 @@ tr.prod-drag-over {
       if (p.prepaid || !p.memberId) return;
       if (activeMember && p.memberId === activeMember.id && !p.memberSettled) return;
       if (!p.splitBill && !p.memberSettled
-        && p.method !== "カード残高利用" && p.method !== "ポイント利用"
-        && !(v80HasSplitBillPayments && p.memberId)) return;
+        && Math.round(Number(p.amount || 0)) <= 0
+        && p.method !== "カード残高利用" && p.method !== "ポイント利用") return;
       const v80Alloc = v76AllocFor(p.memberId, p.memberCode, p.memberName);
       if (!v80Alloc) return;
       v80Alloc.balanceUsed += Math.round(Number(p.balanceUsed
@@ -7654,8 +7667,7 @@ tr.prod-drag-over {
           && (!activeMember || p.memberId !== activeMember.id)
           ? Math.floor((Math.round(Number(p.amount || 0)) * pointRate) / 100) : 0);
     });
-    if (activeMember && (newBalanceUsed > 0 || newPointsUsed > 0
-        || earnedPointsNow > 0 || stampDeltaNew > 0)) {
+    if (activeMember && v91NeedsActiveSettlement) {
       const v76Alloc = v76AllocFor(activeMember.id, activeMember.memberCode, activeMember.name);
       if (v76Alloc) {
         v76Alloc.balanceUsed += newBalanceUsed;
@@ -9007,7 +9019,9 @@ tr.prod-drag-over {
         <td>${escapeHtml(l.type || "")}</td>
         <td>${signedYen(Math.round(Number(l.balanceDelta) || 0))}</td>
         <td>${signedPoints(Math.round(Number(l.pointsDelta) || 0))}</td>
-        <td>${(Number(l.balanceDelta || 0) < 0 || l.orderId) ? `<button type="button" style="padding:4px 8px; font-size:12px; white-space:nowrap;" onclick="openMemberLogSaleHistory(${idx})">販売履歴を見る</button>` : ""}</td>
+        <td>${(l.orderId || /TX-[A-Za-z0-9-]+/.test(String(l.detail || ""))
+          || (l.type === "商品会計" && l.transactionId))
+          ? `<button type="button" style="padding:4px 8px; font-size:12px; white-space:nowrap;" onclick="openMemberLogSaleHistory(${idx})">販売履歴を見る</button>` : ""}</td>
       </tr>`).join("") || `<tr><td colspan="6">履歴はありません</td></tr>`;
     showMemberView("detail");
   }
@@ -9155,22 +9169,30 @@ tr.prod-drag-over {
     const birthdate = byId("member-edit-birthdate").value;
     validateMemberForm(name, birthdate);
     if (!confirmMemberDataChange("会員情報の編集")) return;
-    await setDoc(memberProfileRef(managedMember.id), {
-      memberCode: managedMember.memberCode, name, gender, birthdate,
-      qrToken: managedMember.qrToken || "",
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-    await updateDoc(memberRef(managedMember.id), {
-      birthMonthDay: String(birthdate || "").slice(5),
-      name: deleteField(), gender: deleteField(), birthdate: deleteField()
+    const v92EditMemberId = managedMember.id;
+    await runTransaction(db, async (tx) => {
+      const v92ProfileRef = memberProfileRef(v92EditMemberId);
+      const v92ProfileSnap = await tx.get(v92ProfileRef);
+      const v92Profile = v92ProfileSnap.exists() ? v92ProfileSnap.data() : {};
+      tx.set(v92ProfileRef, {
+        memberCode: v92Profile.memberCode || managedMember.memberCode,
+        name, gender, birthdate,
+        // v92: 画面の控えが古くてもQRトークンを消さない。
+        qrToken: v92Profile.qrToken || managedMember.qrToken || "",
+        updatedAt: new Date().toISOString()
+      }, { merge: true });
+      tx.update(memberRef(v92EditMemberId), {
+        birthMonthDay: String(birthdate || "").slice(5),
+        name: deleteField(), gender: deleteField(), birthdate: deleteField()
+      });
+      tx.set(doc(memberLogsRef(v92EditMemberId)), {
+        type: "会員情報編集", location: storeData.name,
+        detail: "会員情報を編集",
+        balanceDelta: 0, pointsDelta: 0,
+        createdAt: new Date().toISOString()
+      });
     });
     upsertMember({ ...managedMember, name, gender, birthdate });
-    await addDoc(memberLogsRef(managedMember.id), {
-      type: "会員情報編集", location: storeData.name,
-      detail: "会員情報を編集",
-      balanceDelta: 0, pointsDelta: 0,
-      createdAt: new Date().toISOString()
-    }).catch(e => console.error("[member edit log]", e));
     await openManagedMember(managedMember.id);
     alert("会員情報を保存しました。");
   }
@@ -9191,7 +9213,7 @@ tr.prod-drag-over {
         balanceDelta: 0, pointsDelta: 0,
         createdAt: new Date().toISOString()
       });
-      return { id: memberId, ...data, suspended };
+      return { ...managedMember, ...data, id: memberId, suspended };
     });
     upsertMember(updated);
     await openManagedMember(memberId);
@@ -9382,7 +9404,10 @@ tr.prod-drag-over {
     upsertMember(result.member);
 
     if (shouldDelete && result.nextBalance === 0) {
+      const v92DeletedMember = { ...result.member };
       await deleteMemberAndLogs(result.member.id);
+      writeAuditLog("member_delete",
+        `${v92DeletedMember.memberCode} ${v92DeletedMember.name} 残高${yen(v92DeletedMember.balance)} ポイント${pointsText(v92DeletedMember.points)}`);
       managedMember = null;
       managedMemberLogs = [];
       showMemberView("search");
@@ -9418,6 +9443,10 @@ tr.prod-drag-over {
       logsSnap.docs.slice(i, i + 450).forEach(d => batch.delete(d.ref));
       await batch.commit();
     }
+    await deleteMemberQrLookup(
+      memberDirectory.find(m => m.id === memberId)
+      || (managedMember?.id === memberId ? managedMember : { id: memberId })
+    ).catch(e => console.error("[member lookup delete]", e));
     await deleteDoc(memberRef(memberId));
     await deleteDoc(memberProfileRef(memberId)).catch(() => {});
     memberDirectory = memberDirectory.filter(m => m.id !== memberId);
@@ -9432,6 +9461,14 @@ tr.prod-drag-over {
 
   async function deleteManagedMember() {
     if (!managedMember) return;
+    const v92ReservedBalance = Math.max(0,
+      Math.round(Number(managedMember.reservedBalance || 0)));
+    const v92ReservedPoints = Math.max(0,
+      Math.round(Number(managedMember.reservedPoints || 0)));
+    if (v92ReservedBalance > 0 || v92ReservedPoints > 0) {
+      return alert(
+        `モバイル注文の予約中です（残高予約 ${yen(v92ReservedBalance)} / ポイント予約 ${pointsText(v92ReservedPoints)}）。注文をキャンセルするか精算してから削除してください。`);
+    }
     const balance = Math.max(0, Math.round(Number(managedMember.balance) || 0));
     if (balance > 0) {
       alert(`残高が ${yen(balance)} 残っています。先に払い戻しを実行してください。`);
@@ -12624,7 +12661,23 @@ tr.prod-drag-over {
     return count;
   }
   async function releaseOrderReservation(order) {
-    if (!isReservedMemberPayment(order) || !order.memberId || !order.id) return;
+    if (!order.memberId || !order.id) return;
+    // v92: 販売履歴側のキャンセルが途中で止まると注文だけ
+    // キャンセル済みになり、予約が拘束されたままになる。その場合
+    // （会員ステップが未完了の販売履歴がある場合）だけ、注文削除
+    // でも予約を解除できるようにする。解除済みの注文は対象外。
+    let v92PendingSaleRef = null;
+    if (!isReservedMemberPayment(order)) {
+      if (order.reservationReleasedAt
+        || order.memberPaymentSettlementStatus !== "cancelled") return;
+      const v92SalesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
+      const v92PendingSale = v92SalesSnap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .find(s => Array.isArray(s.orderIds) && s.orderIds.includes(order.id)
+          && s.v75bRefundSteps?.member === "pending");
+      if (!v92PendingSale) return;
+      v92PendingSaleRef = doc(db, "stores", storeId, "sales", v92PendingSale.id);
+    }
     // Transactional and marked on the order, so a retry (or two
     // terminals deleting at once) cannot release the same reservation
     // twice and free another order's reserved balance.
@@ -12633,8 +12686,14 @@ tr.prod-drag-over {
       const orderSnap = await tx.get(orderRef);
       if (!orderSnap.exists()) return;
       const fresh = orderSnap.data() || {};
-      if (fresh.reservationReleasedAt
-        || fresh.memberPaymentSettlementStatus !== "reserved") return;
+      if (fresh.reservationReleasedAt) return;
+      if (fresh.memberPaymentSettlementStatus !== "reserved"
+        && !(v92PendingSaleRef
+          && fresh.memberPaymentSettlementStatus === "cancelled")) return;
+      if (v92PendingSaleRef) {
+        const v92SaleSnap = await tx.get(v92PendingSaleRef);
+        if (v92SaleSnap.data()?.v75bRefundSteps?.member !== "pending") return;
+      }
       const memberRef = doc(db, "stores", storeId, "members", order.memberId);
       const snap = await tx.get(memberRef);
       if (snap.exists()) {
@@ -12671,6 +12730,9 @@ tr.prod-drag-over {
         reservationReleasedAt: new Date().toISOString(),
         memberPaymentSettlementStatus: "cancelled"
       });
+      if (v92PendingSaleRef) {
+        tx.update(v92PendingSaleRef, { "v75bRefundSteps.member": "done" });
+      }
     });
   }
   async function deleteOrdersWhere(predicate) {
@@ -12734,6 +12796,10 @@ tr.prod-drag-over {
     if (!confirm("会員をすべて削除しますか？残高・ポイント・利用履歴・QRも消えます。この操作は元に戻せません。")) return;
     try {
       const members = await fetchMembersForBackup();
+      if (members.some(m => Math.round(Number(m.reservedBalance || 0)) > 0
+        || Math.round(Number(m.reservedPoints || 0)) > 0)) {
+        return alert("モバイル注文の予約中の会員がいます。注文をキャンセルするか精算してから削除してください。");
+      }
       for (const member of members) {
         const logsSnap = await getDocs(collection(db, "stores", storeId, "members", member.id, "logs"));
         for (const d of logsSnap.docs) {
@@ -14976,6 +15042,17 @@ ${counts}
               v75bTx.update(saleRef, { "v75bRefundSteps.member": "done" });
               return;
             }
+            // v92: 注文削除で解除済み（注文自体が無い）場合も、
+            // キャンセル記録があれば解除済みとして二重に引かない。
+            if (order.id) {
+              const v92CancelLogSnap = await v75bTx.get(
+                doc(db, "stores", storeId, "members", order.memberId, "logs",
+                  v75aMemberLogDocId(`cancel:${order.id}`)));
+              if (v92CancelLogSnap.exists()) {
+                v75bTx.update(saleRef, { "v75bRefundSteps.member": "done" });
+                return;
+              }
+            }
             const member = { id: snap.id, ...snap.data() };
             const memberCoupons = Array.isArray(member.memberCoupons)
               ? [...member.memberCoupons] : [];
@@ -15015,7 +15092,8 @@ ${counts}
             });
             if (v91OrderSnap?.exists()) {
               v75bTx.update(v91OrderRef, {
-                reservationReleasedAt: new Date().toISOString()
+                reservationReleasedAt: new Date().toISOString(),
+                memberPaymentSettlementStatus: "cancelled"
               });
             }
             v75bTx.update(saleRef, { "v75bRefundSteps.member": "done" });
@@ -16154,7 +16232,7 @@ ${counts}
         balanceDelta: 0, pointsDelta: 0,
         createdAt: new Date().toISOString()
       });
-      return { id: memberId, ...data, qrEnabled: false };
+      return { ...managedMember, ...data, id: memberId, qrEnabled: false };
     });
     upsertMember(updated);
     await syncMemberQrLookup(updated).catch(e => console.error("[member lookup]", e));
@@ -16190,11 +16268,13 @@ ${counts}
         balanceDelta: 0, pointsDelta: 0,
         createdAt: new Date().toISOString()
       });
+      const v92ProfileSnap = await tx.get(memberProfileRef(memberId));
+      const v92Profile = v92ProfileSnap.exists() ? v92ProfileSnap.data() : {};
       tx.set(memberProfileRef(memberId), {
-        memberCode: managedMember.memberCode,
-        name: managedMember.name || "",
-        gender: managedMember.gender || "未回答",
-        birthdate: managedMember.birthdate || "",
+        memberCode: v92Profile.memberCode || managedMember.memberCode,
+        name: v92Profile.name || managedMember.name || "",
+        gender: v92Profile.gender || managedMember.gender || "未回答",
+        birthdate: v92Profile.birthdate || managedMember.birthdate || "",
         qrToken,
         updatedAt: new Date().toISOString()
       }, { merge: true });
@@ -18581,7 +18661,7 @@ ${counts}
             lastVisitAt: member.lastVisitAt || "",
             appliedOfflineTaskIds: v75aWithAppliedTaskId(member, v75aEffectiveSaleId)
           });
-          memberLogs.set(memberId, { balanceDelta: 0, pointsDelta: 0, orderId: "", orderCode: "", record: false });
+          memberLogs.set(memberId, { balanceDelta: 0, pointsDelta: 0, orderId: "", orderCode: "", record: false, entries: [] });
         }
         return memberPatches.get(memberId);
       };
@@ -18629,6 +18709,13 @@ ${counts}
         log.orderId = order.id;
         log.orderCode = order.orderCode || "";
         log.record = true;
+        // v92: 複数注文をまとめて精算しても、注文ごとに履歴を残す。
+        log.entries.push({
+          balanceDelta: -balanceUsed,
+          pointsDelta: earnedPoints - pointsUsed,
+          orderId: order.id,
+          orderCode: order.orderCode || ""
+        });
       }
 
       if (activeMemberSettlement?.memberId && members.has(activeMemberSettlement.memberId)) {
@@ -18651,6 +18738,12 @@ ${counts}
           log.balanceDelta -= balanceUsed;
           log.pointsDelta += earnedPoints - pointsUsed;
           log.record = true;
+          log.entries.push({
+            balanceDelta: -balanceUsed,
+            pointsDelta: earnedPoints - pointsUsed,
+            orderId: "",
+            orderCode: ""
+          });
           // v91: 予約注文の会員とは別の会員が残額を払った場合は、
           // その会員の来店も数える（同じ会員なら注文分で数え済み）。
           const v91VisitDelta = activeMemberSettlement.visitDelta != null
@@ -18686,19 +18779,28 @@ ${counts}
         }
         const log = memberLogs.get(memberId);
         if (log.record || log.balanceDelta || log.pointsDelta) {
-          tx.set(doc(db, "stores", storeId, "members", memberId, "logs",
-            v75aMemberLogDocId(v75aEffectiveSaleId, memberId)), {
-            type: "商品会計",
-            location: storeData.name,
-            detail: log.orderCode
-              ? `会計 注文番号 ${log.orderCode} (${saleRecord.transactionId})`
-              : `会計 (${saleRecord.transactionId})`,
-            balanceDelta: log.balanceDelta,
-            pointsDelta: log.pointsDelta,
-            transactionId: saleRecord.transactionId,
-            orderId: log.orderId,
-            orderCode: log.orderCode,
-            createdAt: now
+          const v92Entries = (log.entries && log.entries.length)
+            ? log.entries
+            : [{ balanceDelta: log.balanceDelta, pointsDelta: log.pointsDelta,
+                orderId: log.orderId, orderCode: log.orderCode }];
+          v92Entries.forEach((v92Entry, v92Idx) => {
+            tx.set(doc(db, "stores", storeId, "members", memberId, "logs",
+              v75aMemberLogDocId(v75aEffectiveSaleId,
+                v92Entries.length > 1
+                  ? `${memberId}_${v92Entry.orderId || `active${v92Idx}`}`
+                  : memberId)), {
+              type: "商品会計",
+              location: storeData.name,
+              detail: v92Entry.orderCode
+                ? `会計 注文番号 ${v92Entry.orderCode} (${saleRecord.transactionId})`
+                : `会計 (${saleRecord.transactionId})`,
+              balanceDelta: v92Entry.balanceDelta,
+              pointsDelta: v92Entry.pointsDelta,
+              transactionId: saleRecord.transactionId,
+              orderId: v92Entry.orderId,
+              orderCode: v92Entry.orderCode,
+              createdAt: now
+            });
           });
         }
       }
