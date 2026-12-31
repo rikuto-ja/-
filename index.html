@@ -1326,6 +1326,31 @@ tr.prod-drag-over {
           <button type="button" onclick="exportProductsCsv()">商品CSVを出力</button>
         </div>
       </div>
+      <div class="feature-panel" style="margin:12px 0;">
+        <strong>カテゴリ・税率の一括変更</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+          <select id="cat-rename-select" style="width:auto; min-width:160px;"></select>
+          <input type="text" id="cat-rename-new" placeholder="新しいカテゴリ名" style="flex:1; min-width:160px;">
+          <button type="button" class="primary" onclick="renameCategory()">カテゴリ名を変更</button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+          <select id="bulk-tax-scope" onchange="handleBulkTaxScopeChange()" style="width:auto;">
+            <option value="category">カテゴリごとに変更</option>
+            <option value="rate">現在の税率ごとに変更</option>
+          </select>
+          <select id="bulk-tax-category" onchange="updateBulkTaxTargetCount()" style="width:auto; min-width:160px;"></select>
+          <select id="bulk-tax-from-rate" onchange="updateBulkTaxTargetCount()" class="hidden" style="width:auto; min-width:140px;"></select>
+          <select id="bulk-tax-preset" onchange="handleBulkTaxPresetChange()" style="width:auto;">
+            <option value="10">消費税 10%</option>
+            <option value="8">消費税 8%（軽減）</option>
+            <option value="0">消費税 0%（非課税/不課税）</option>
+            <option value="custom">任意の税率(%)</option>
+          </select>
+          <input type="number" id="bulk-tax-custom" class="hidden" step="0.1" min="0" max="100" placeholder="税率(例: 5)" oninput="updateBulkTaxTargetCount()" style="width:120px;">
+          <span id="bulk-tax-target-count" class="feature-muted"></span>
+          <button type="button" class="primary" onclick="bulkChangeTaxRate()">税率を一括変更</button>
+        </div>
+      </div>
       <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px;">
         <select id="prod-filter-cat" onchange="renderAdminProducts()" style="width: auto; min-width: 140px;">
           <option value="">すべてのカテゴリ</option>
@@ -2036,7 +2061,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v92";
+  const APP_VERSION = "v93";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -12343,8 +12368,190 @@ tr.prod-drag-over {
       tbody.appendChild(tr);
     });
     renderCategorySelectOptions();
+    renderCategoryTaxPanel();
   }
   window.renderAdminProducts = renderAdminProducts;
+
+  // v93: カテゴリ名の編集・税率の一括変更
+  function v93CategoryProductCount(category) {
+    return (storeData.products || [])
+      .filter(p => String(p.category || "").trim() === category).length;
+  }
+
+  function renderCategoryTaxPanel() {
+    const renameSel = document.getElementById("cat-rename-select");
+    const bulkCatSel = document.getElementById("bulk-tax-category");
+    const fromRateSel = document.getElementById("bulk-tax-from-rate");
+    if (!renameSel || !bulkCatSel || !fromRateSel) return;
+    const categories = getAvailableCategories();
+    const fillCategories = (sel) => {
+      const prev = sel.value;
+      sel.innerHTML = "";
+      categories.forEach(cat => {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = `${cat}（${v93CategoryProductCount(cat)}件）`;
+        sel.appendChild(opt);
+      });
+      if (prev && categories.includes(prev)) sel.value = prev;
+    };
+    fillCategories(renameSel);
+    fillCategories(bulkCatSel);
+    const rates = [...new Set((storeData.products || [])
+      .map(p => normalizeTaxRate(p.taxRate)))].sort((a, b) => b - a);
+    const prevRate = fromRateSel.value;
+    fromRateSel.innerHTML = "";
+    rates.forEach(rate => {
+      const count = (storeData.products || [])
+        .filter(p => normalizeTaxRate(p.taxRate) === rate).length;
+      const opt = document.createElement("option");
+      opt.value = String(rate);
+      opt.textContent = `${rate}%（${count}件）`;
+      fromRateSel.appendChild(opt);
+    });
+    if (prevRate && rates.some(r => String(r) === prevRate)) {
+      fromRateSel.value = prevRate;
+    }
+    handleBulkTaxScopeChange();
+  }
+
+  window.handleBulkTaxScopeChange = () => {
+    const scope = document.getElementById("bulk-tax-scope")?.value || "category";
+    document.getElementById("bulk-tax-category")
+      ?.classList.toggle("hidden", scope !== "category");
+    document.getElementById("bulk-tax-from-rate")
+      ?.classList.toggle("hidden", scope !== "rate");
+    updateBulkTaxTargetCount();
+  };
+
+  window.handleBulkTaxPresetChange = () => {
+    const preset = document.getElementById("bulk-tax-preset")?.value;
+    document.getElementById("bulk-tax-custom")
+      ?.classList.toggle("hidden", preset !== "custom");
+    updateBulkTaxTargetCount();
+  };
+
+  function v93BulkTaxTargetRate() {
+    const preset = document.getElementById("bulk-tax-preset")?.value || "10";
+    if (preset === "custom") {
+      const customVal = Number(document.getElementById("bulk-tax-custom")?.value);
+      return Number.isFinite(customVal) && customVal >= 0 && customVal <= 100
+        ? normalizeTaxRate(customVal) : null;
+    }
+    return normalizeTaxRate(Number(preset));
+  }
+
+  function v93BulkTaxTargets() {
+    const targetRate = v93BulkTaxTargetRate();
+    if (targetRate === null) return { targetRate, targets: [] };
+    const scope = document.getElementById("bulk-tax-scope")?.value || "category";
+    const category = document.getElementById("bulk-tax-category")?.value || "";
+    const fromRate = normalizeTaxRate(
+      Number(document.getElementById("bulk-tax-from-rate")?.value));
+    const targets = (storeData.products || []).filter(p => {
+      const inScope = scope === "category"
+        ? String(p.category || "").trim() === category
+        : normalizeTaxRate(p.taxRate) === fromRate;
+      return inScope && normalizeTaxRate(p.taxRate) !== targetRate;
+    });
+    return { targetRate, targets, scope, category, fromRate };
+  }
+
+  window.updateBulkTaxTargetCount = () => {
+    const el = document.getElementById("bulk-tax-target-count");
+    if (!el) return;
+    const { targetRate, targets } = v93BulkTaxTargets();
+    el.textContent = targetRate === null
+      ? "税率を入力してください"
+      : `対象 ${targets.length}件`;
+  };
+
+  window.renameCategory = async () => {
+    const oldName = document.getElementById("cat-rename-select")?.value || "";
+    const newName = (document.getElementById("cat-rename-new")?.value || "").trim();
+    if (!oldName) return alert("変更するカテゴリを選択してください");
+    if (!newName) return alert("新しいカテゴリ名を入力してください");
+    if (newName === oldName) return alert("現在のカテゴリ名と同じです");
+    if (newName === "すべて" || newName === "未分類") {
+      return alert("その名前は使えません");
+    }
+    if (getAvailableCategories().includes(newName)) {
+      return alert(`カテゴリ「${newName}」は既にあります`);
+    }
+    const count = v93CategoryProductCount(oldName);
+    if (!confirm(`カテゴリ「${oldName}」を「${newName}」に変更しますか？\n対象商品 ${count}件のカテゴリも変更されます。`)) return;
+    if (!Array.isArray(storeData.categories)) storeData.categories = [];
+    storeData.categories = storeData.categories.map(c =>
+      (typeof c === "string" ? c : c?.name) === oldName
+        ? (typeof c === "string" ? newName : { ...c, name: newName })
+        : c);
+    if (!storeData.categories.some(c =>
+      (typeof c === "string" ? c : c?.name) === newName)) {
+      storeData.categories.push(newName);
+    }
+    (storeData.products || []).forEach(p => {
+      if (String(p.category || "").trim() === oldName) p.category = newName;
+    });
+    (storeData.autoDiscounts || []).forEach(rule => {
+      if (String(rule.category || "").trim() === oldName) rule.category = newName;
+    });
+    if (selectedCategory === oldName) selectedCategory = newName;
+    if (custSelectedCategory === oldName) custSelectedCategory = newName;
+    Object.keys(selfMonitorCategoryByDevice).forEach(id => {
+      if (selfMonitorCategoryByDevice[id] === oldName) {
+        selfMonitorCategoryByDevice[id] = newName;
+      }
+    });
+    const filterWasOld =
+      document.getElementById("prod-filter-cat")?.value === oldName;
+    const prodCatWasOld =
+      document.getElementById("prod-cat-select")?.value === oldName;
+    const autoCatWasOld =
+      document.getElementById("auto-disc-cat")?.value === oldName;
+    writeAuditLog("category_rename", `${oldName} → ${newName}（${count}件）`);
+    await saveStoreData();
+    document.getElementById("cat-rename-new").value = "";
+    renderAdminProducts();
+    if (filterWasOld) {
+      document.getElementById("prod-filter-cat").value = newName;
+      renderAdminProducts();
+    }
+    if (prodCatWasOld) {
+      document.getElementById("prod-cat-select").value = newName;
+    }
+    if (autoCatWasOld) {
+      document.getElementById("auto-disc-cat").value = newName;
+    }
+    const renameSel = document.getElementById("cat-rename-select");
+    if (renameSel) renameSel.value = newName;
+    renderAdminInventory();
+    renderCategories();
+    renderProducts();
+    renderCustCategories();
+    renderCustProducts();
+    renderCart();
+  };
+
+  window.bulkChangeTaxRate = async () => {
+    const { targetRate, targets, scope, category, fromRate } =
+      v93BulkTaxTargets();
+    if (targetRate === null) {
+      return alert("消費税率（0〜100%）を正しく入力してください");
+    }
+    if (!targets.length) return alert("対象の商品がありません");
+    const scopeText = scope === "category"
+      ? `カテゴリ「${category}」の商品${targets.length}件`
+      : `税率${fromRate}%の商品${targets.length}件`;
+    if (!confirm(`${scopeText}の税率を${targetRate}%に変更しますか？`)) return;
+    targets.forEach(p => { p.taxRate = targetRate; });
+    writeAuditLog("bulk_tax_rate_change",
+      `${scopeText} → ${targetRate}%`);
+    await saveStoreData();
+    renderAdminProducts();
+    renderAdminInventory();
+    renderProducts();
+    renderCustProducts();
+  };
 
   window.editProductById = (prodId) => {
     const idx = (storeData.products || []).findIndex(p => p.id === prodId);
@@ -19020,6 +19227,8 @@ ${counts}
         order_handover: "注文受け渡し", order_prepare: "注文準備開始",
         sale_cancel: "キャンセル", sale_refund: "払い戻し",
         overpayment_refund: "過払い払い戻し",
+        category_rename: "カテゴリ名変更",
+        bulk_tax_rate_change: "税率一括変更",
         self_checkout_passcode_settings: "セルフレジパスコード設定",
         staff_add: "担当者追加", staff_delete: "担当者削除", staff_edit: "担当者編集",
         staff_qr_update: "担当者QR更新", store_settings: "店舗設定"
