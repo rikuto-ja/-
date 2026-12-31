@@ -820,13 +820,16 @@
   .display-subgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; max-width:1100px; margin:0 auto; }
   .option-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:10px; margin:8px 0; background:#fff; }
 
-  .product-option-editor { border:2px solid var(--border); border-radius:6px; padding:10px; background:var(--gray); }
+  .product-option-editor { border:2px solid var(--border); border-radius:6px; padding:10px; background:var(--gray); min-width:0; }
   .product-option-editor-head, .product-option-editor-row {
     display:grid; grid-template-columns:minmax(150px,2fr) minmax(100px,1fr) minmax(90px,.8fr) auto;
     gap:8px; align-items:center; margin-top:8px;
   }
   .product-option-editor-head { font-size:13px; font-weight:bold; color:var(--dark-gray); }
   .product-option-editor-row button { padding:8px 10px; white-space:nowrap; }
+  .product-option-editor-row input { width:100%; min-width:0; }
+  .product-option-editor-row .feature-actions { flex-wrap:nowrap; gap:6px; }
+  .product-option-editor-head span { min-width:0; overflow-wrap:anywhere; }
   .customer-payment-panel { width:100%; max-width:400px; border:3px solid var(--border); border-radius:8px; padding:16px; margin:4px 0 18px; background:#fff; text-align:left; }
   .customer-payment-panel h3 { text-align:center; font-size:20px; margin-bottom:10px; }
   .customer-payment-choices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
@@ -843,8 +846,10 @@
   #call-display-screen.display-controls-hidden .display-controls { opacity:0; pointer-events:none; }
   #display-sound-toggle-btn[aria-pressed="true"] { background:var(--fg); color:var(--bg); }
   @media (max-width:640px) {
-    .product-option-editor-head, .product-option-editor-row { grid-template-columns:minmax(110px,1fr) 82px 72px auto; gap:5px; }
-    .product-option-editor-row button { padding:7px 6px; font-size:12px; }
+    .product-option-editor-head, .product-option-editor-row { grid-template-columns:minmax(0,1.4fr) minmax(0,.9fr) minmax(0,.7fr) auto; gap:5px; }
+    .product-option-editor-row input { padding:8px 6px; }
+    .product-option-editor-row button { padding:7px 5px; font-size:12px; }
+    .product-option-editor-row .feature-actions { gap:4px; }
     .customer-payment-choices { grid-template-columns:1fr; }
   }
 
@@ -1443,6 +1448,10 @@
         <textarea id="prod-notice-text" rows="2" maxlength="500" placeholder="選択時にモーダルで表示する文字（任意）" style="grid-column:1/-1;"></textarea>
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
       </div>
+        <details id="prod-price-history-details" class="v96-admin-details hidden" ontoggle="onProductPriceHistoryToggle(this)">
+          <summary>価格履歴</summary>
+          <div class="v96-details-body" id="prod-price-history-body"></div>
+        </details>
         </div>
       </details>
       <h3 style="margin-top:22px;">カテゴリ</h3>
@@ -1548,6 +1557,9 @@
 
     <!-- タブ4：売上履歴・再発行・払い戻し -->
     <div id="tab-sales" class="admin-section">
+      <div id="sales-back-row" class="hidden" style="margin:10px 0;">
+        <button type="button" id="sales-back-btn" onclick="returnFromSalesHistory()">戻る</button>
+      </div>
       <div style="border: 1px solid var(--border); padding: 10px; margin: 10px 0; border-radius: 4px; background: var(--gray);">
         <div style="font-weight: bold; margin-bottom: 6px;">日時・処理ID・会員検索 & Excel出力</div>
         <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
@@ -2097,17 +2109,6 @@
   </div>
 </div>
 
-<!-- v99: 商品ごとの価格変更履歴（操作履歴から読む） -->
-<div id="product-price-history-modal" class="modal-overlay hidden" style="z-index:2600;">
-  <div class="modal-content" style="max-width:560px;">
-    <div class="modal-header">
-      <h2 id="prod-price-history-title">価格履歴</h2>
-      <button type="button" onclick="closeProductPriceHistory()">閉じる</button>
-    </div>
-    <div id="prod-price-history-body"></div>
-  </div>
-</div>
-
 <!-- v99: モバイル注文の編集 -->
 <div id="mobile-order-edit-modal" class="modal-overlay hidden" style="z-index:2600;">
   <div class="modal-content" style="max-width:620px;">
@@ -2241,7 +2242,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v100";
+  const APP_VERSION = "v101";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -9823,21 +9824,7 @@
       if (!sale) {
         return alert("対応する販売履歴が見つかりませんでした。モバイル注文の場合は、受け取り完了またはPOS会計後に販売履歴へ記録されます。");
       }
-      const sortedSales = [...sales].sort((a, b) =>
-        String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
-      loadedSales = sortedSales.some(s => s.id === sale.id)
-        ? sortedSales
-        : [sale, ...sortedSales];
-      filteredSales = [sale];
-      if (byId("sales-filter-start")) byId("sales-filter-start").value = "";
-      if (byId("sales-filter-end")) byId("sales-filter-end").value = "";
-      if (byId("sales-filter-txid")) byId("sales-filter-txid").value = sale.transactionId || "";
-      if (byId("sales-filter-member")) byId("sales-filter-member").value = "";
-      document.getElementById("admin-modal")?.classList.remove("hidden");
-      const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
-      window.switchAdminTab("tab-sales", salesBtn);
-      renderSalesTable(filteredSales);
-      closeModal("sale-detail-modal");
+      v101ShowSaleInHistory(sale, sales, "member");
     } catch (e) {
       console.error("[openMemberLogSaleHistory]", e);
       alert("販売履歴を読み込めませんでした。通信状況を確認してください。");
@@ -12807,6 +12794,7 @@
   };
   window.openAdminModal = async () => {
     if (isSelfCheckout) return;
+    v101SetSalesReturn(null);
     renderAdminProducts();
     ensureProductOptionEditor();
     renderAdminInventory();
@@ -12822,7 +12810,50 @@
     document.getElementById("admin-modal").classList.remove("hidden");
   };
 
-  window.switchAdminTab = (tabId, btnEl) => {
+  // v101: 販売履歴へ飛んだ元の画面へ戻るための保持。
+  // kind: "member"（会員詳細）/ "mobile-orders"（モバイル注文一覧）
+  //       / "order-board"（注文ボード）
+  let v101SalesReturnKind = null;
+  function v101SetSalesReturn(kind) {
+    v101SalesReturnKind = kind || null;
+    document.getElementById("sales-back-row")
+      ?.classList.toggle("hidden", !v101SalesReturnKind);
+  }
+  function v101ShowSaleInHistory(sale, sales, returnKind) {
+    const sortedSales = [...sales].sort((a, b) =>
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    loadedSales = sortedSales.some(s => s.id === sale.id)
+      ? sortedSales
+      : [sale, ...sortedSales];
+    filteredSales = [sale];
+    if (byId("sales-filter-start")) byId("sales-filter-start").value = "";
+    if (byId("sales-filter-end")) byId("sales-filter-end").value = "";
+    if (byId("sales-filter-txid")) byId("sales-filter-txid").value = sale.transactionId || "";
+    if (byId("sales-filter-member")) byId("sales-filter-member").value = "";
+    document.getElementById("admin-modal")?.classList.remove("hidden");
+    v101SetSalesReturn(returnKind);
+    const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
+    window.switchAdminTab("tab-sales", salesBtn, true);
+    renderSalesTable(filteredSales);
+    closeModal("sale-detail-modal");
+  }
+  window.returnFromSalesHistory = () => {
+    const kind = v101SalesReturnKind;
+    v101SetSalesReturn(null);
+    closeModal("sale-detail-modal");
+    if (kind === "member") {
+      const membersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-members"]');
+      window.switchAdminTab("tab-members", membersBtn);
+      showMemberView("detail");
+    } else if (kind === "mobile-orders") {
+      const ordersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-mobile-orders"]');
+      window.switchAdminTab("tab-mobile-orders", ordersBtn);
+    } else if (kind === "order-board") {
+      void window.openOrderBoard?.();
+    }
+  };
+
+  window.switchAdminTab = (tabId, btnEl, keepSalesReturn) => {
     if (tabId === "tab-orders" || tabId === "orders") {
       window.openOrderBoard?.();
       return;
@@ -12830,6 +12861,7 @@
     const normalizedId = tabId?.startsWith("tab-") ? tabId : `tab-${tabId}`;
     const sectionEl = document.getElementById(normalizedId) || document.getElementById(tabId);
     if (!sectionEl) return;
+    if (!keepSalesReturn) v101SetSalesReturn(null);
 
     document.querySelectorAll(".admin-section").forEach(el => el.classList.remove("active"));
     document.querySelectorAll(".admin-tab-group-buttons button").forEach(el => el.classList.remove("active"));
@@ -13337,7 +13369,6 @@
         <td>${p.stock}</td>
         <td>
           <button type="button" style="padding:4px 8px; font-size:12px;" onclick="editProductById('${p.id}')">編集</button>
-          <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openProductPriceHistory('${p.id}')">価格履歴</button>
           <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="deleteProductById('${p.id}')">削除</button>
         </td>
       `;
@@ -14029,6 +14060,7 @@
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
     if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = "";
     setProductTaxFormValue(10);
+    v101ResetProductPriceHistory();
 
     await saveStoreData();
     if (v99PriceTarget) {
@@ -14286,6 +14318,7 @@
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = Boolean(p.hiddenFromSelf);
     if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = p.noticeText || "";
     setProductTaxFormValue(p.taxRate);
+    v101PrepareProductPriceHistory(p.id);
     const v96FormDetails = document.getElementById("prod-form-details");
     if (v96FormDetails) {
       v96FormDetails.open = true;
@@ -20204,13 +20237,19 @@ ${counts}
           else clearCart();
         }
         writeAuditLog("order_cancel", `${order.orderCode} 販売履歴${isCancellation ? "キャンセル" : "払い戻し"}`);
+        const v101ReturnKind = document.getElementById("tab-mobile-orders")
+            ?.classList.contains("active")
+          ? "mobile-orders"
+          : (!byId("order-board-screen").classList.contains("hidden")
+            ? "order-board" : null);
         await refreshOrderBoard();
         closeModal("order-lookup-modal");
         // Go to the sales history and show the refunded record.
         window.closeOrderBoardToPos();
-        if (typeof window.openAdminModal === "function") window.openAdminModal();
+        if (typeof window.openAdminModal === "function") await window.openAdminModal();
+        v101SetSalesReturn(v101ReturnKind);
         const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
-        if (typeof window.switchAdminTab === "function") window.switchAdminTab("tab-sales", salesBtn);
+        if (typeof window.switchAdminTab === "function") window.switchAdminTab("tab-sales", salesBtn, true);
         await renderAdminSales();
         const saleIdx = loadedSales.findIndex(s => s.id === sale.id);
         if (saleIdx >= 0) window.openSaleDetailModal(saleIdx);
@@ -20292,11 +20331,17 @@ ${counts}
     const body = byId("mobile-orders-body");
     if (!body || !storeId) return;
     body.innerHTML = "読み込み中…";
+    let v101MobileOrderSales = [];
     try {
-      const snap = await getDocs(collection(db, "stores", storeId, "orders"));
+      const [snap, salesSnap] = await Promise.all([
+        getDocs(collection(db, "stores", storeId, "orders")),
+        getDocs(collection(db, "stores", storeId, "sales"))
+          .catch(() => ({ docs: [] }))
+      ]);
       v99MobileOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => String(b.createdAt || "")
           .localeCompare(String(a.createdAt || "")));
+      v101MobileOrderSales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
     } catch (e) {
       body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
       return;
@@ -20324,6 +20369,13 @@ ${counts}
           `<div>${escapeHtml(i.name)} ×${i.qty} ${yen(Number(i.price || 0) * Number(i.qty || 0))}${cartItemOptionText(i) ? `<br><small class="feature-muted">${escapeHtml(cartItemOptionText(i))}</small>` : ""}${i.note ? `<br><small class="feature-muted">メモ: ${escapeHtml(i.note)}</small>` : ""}</div>`).join("");
         const cancelLabel = ["paid", "partial"].includes(order.paymentStatus)
           && !isReservedMemberPayment(order) ? "払い戻し" : "キャンセル";
+        const v101HasSale = v101MobileOrderSales.some(sale =>
+          (order.saleId && sale.id === order.saleId)
+          || (order.saleTransactionId && sale.transactionId === order.saleTransactionId)
+          || (Array.isArray(sale.orderIds) && sale.orderIds.includes(order.id)))
+          || (["pending", "preparing", "ready"].includes(order.status)
+            && ["paid", "partial"].includes(order.paymentStatus)
+            && !order.saleTransactionId);
         return `<tr>
           <td><strong>${escapeHtml(order.orderCode || "----")}</strong>${(order.items || []).some(i => i.staffCheckRequired) ? '<br><small style="color:var(--red); font-weight:bold;">店員確認が必要</small>' : ""}</td>
           <td>${escapeHtml(orderStatusLabel(order.status))}</td>
@@ -20333,9 +20385,44 @@ ${counts}
           <td>${order.pickupAt ? escapeHtml(new Date(order.pickupAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })) : "-"}</td>
           <td>${order.createdAt ? escapeHtml(new Date(order.createdAt).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })) : ""}</td>
           <td>${active ? `<button type="button" style="padding:4px 8px; font-size:12px;" onclick="openMobileOrderEdit('${order.id}')">編集</button>
-            <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="cancelMobileOrderFromList('${order.id}')">${cancelLabel}</button>` : ""}</td>
+            <button type="button" class="danger" style="padding:4px 8px; font-size:12px;" onclick="cancelMobileOrderFromList('${order.id}')">${cancelLabel}</button>` : ""}
+            <button type="button" style="padding:4px 8px; font-size:12px;" ${v101HasSale ? "" : "disabled"} onclick="openMobileOrderSaleHistory('${order.id}')">販売履歴</button></td>
         </tr>`;
       }).join("")}</tbody></table></div>`;
+  };
+
+  window.openMobileOrderSaleHistory = async (orderId) => {
+    const order = v99MobileOrders.find(o => o.id === orderId);
+    if (!order) return;
+    try {
+      const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
+      const sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      let sale = sales.find(s => order.saleId && s.id === order.saleId)
+        || sales.find(s => order.saleTransactionId
+          && s.transactionId === order.saleTransactionId)
+        || sales.find(s => Array.isArray(s.orderIds) && s.orderIds.includes(order.id));
+      if (!sale && order.orderCode) {
+        const orderTime = Date.parse(order.createdAt || "") || 0;
+        sale = sales
+          .filter(s => Array.isArray(s.orderCodes)
+            && s.orderCodes.map(String).includes(String(order.orderCode)))
+          .sort((a, b) => Math.abs((Date.parse(a.createdAt || "") || 0) - orderTime)
+            - Math.abs((Date.parse(b.createdAt || "") || 0) - orderTime))[0] || null;
+      }
+      if (!sale
+          && ["pending", "preparing", "ready"].includes(order.status)
+          && ["paid", "partial"].includes(order.paymentStatus)
+          && !order.saleTransactionId) {
+        sale = reservationSaleFromOrder(order);
+      }
+      if (!sale) {
+        return alert("対応する販売履歴がまだありません。事前支払い・POS会計・受け取り完了後に販売履歴へ記録されます。");
+      }
+      v101ShowSaleInHistory(sale, sales, "mobile-orders");
+    } catch (e) {
+      console.error("[openMobileOrderSaleHistory]", e);
+      alert("販売履歴を読み込めませんでした。通信状況を確認してください。");
+    }
   };
 
   window.cancelMobileOrderFromList = async (orderId) => {
@@ -21620,19 +21707,35 @@ ${counts}
   }
   window.v99RecordPriceChange = v99RecordPriceChange;
 
-  window.openProductPriceHistory = async (prodId) => {
-    const product = (storeData.products || []).find(p => p.id === prodId);
-    const modal = document.getElementById("product-price-history-modal");
-    const title = document.getElementById("prod-price-history-title");
+  // v101: 価格履歴は編集フォームの下のアコーディオンで見る。
+  // 編集を押した時だけ閉じた状態で出し、開いた時に操作履歴から
+  // 読み込む。新規追加フォームでは出さない。
+  let v101PriceHistoryProductId = "";
+  function v101PrepareProductPriceHistory(prodId) {
+    v101PriceHistoryProductId = String(prodId || "");
+    const details = document.getElementById("prod-price-history-details");
     const body = document.getElementById("prod-price-history-body");
-    if (!modal || !body) return;
-    if (title) title.textContent = `価格履歴: ${product?.name || ""}`;
+    if (body) body.innerHTML = "";
+    if (details) {
+      details.open = false;
+      details.classList.toggle("hidden", !v101PriceHistoryProductId);
+    }
+  }
+  function v101ResetProductPriceHistory() {
+    v101PrepareProductPriceHistory("");
+  }
+  window.onProductPriceHistoryToggle = async (details) => {
+    if (!details?.open) return;
+    const prodId = v101PriceHistoryProductId;
+    const body = document.getElementById("prod-price-history-body");
+    if (!body || !prodId) return;
     body.innerHTML = "読み込み中…";
-    modal.classList.remove("hidden");
     try {
       const snap = await getDocs(query(
         collection(db, "stores", storeId, "auditLogs"),
         where("action", "==", "product_price_change")));
+      // 読み込み中に別の商品の編集へ移ったり閉じたりしたら捨てる
+      if (v101PriceHistoryProductId !== prodId || !details.open) return;
       const logs = snap.docs.map(d => d.data())
         .filter(l => String(l.productId || "") === String(prodId))
         .sort((a, b) => String(b.createdAt || "")
@@ -21643,13 +21746,9 @@ ${counts}
           </tbody></table>`
         : '<p class="feature-muted">価格変更の記録はまだありません（この機能より前の変更は残っていません）。</p>';
     } catch (e) {
+      if (v101PriceHistoryProductId !== prodId || !details.open) return;
       body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
     }
-  };
-
-  window.closeProductPriceHistory = () => {
-    document.getElementById("product-price-history-modal")
-      ?.classList.add("hidden");
   };
   window.loadAuditLogs = async () => {
     const body = byId("audit-log-body");
