@@ -425,36 +425,91 @@
   th { background: var(--gray); }
 
   .prod-drag-handle {
-  cursor: grab;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
-  touch-action: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 4px;
-  font-weight: bold;
-  background: var(--gray);
-  border: 1px solid var(--border);
-}
-
-.prod-drag-handle.is-armed {
-  cursor: grabbing;
-  background: var(--primary, #2563eb);
-  color: #fff;
-}
-
-tr.prod-dragging {
-  opacity: 0.55;
-  background: #eff6ff;
-}
-
-tr.prod-drag-over {
-  border-top: 2px solid var(--primary, #2563eb);
-}
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    font-weight: bold;
+    background: var(--gray);
+    border: 1px solid var(--border);
+    flex: 0 0 auto;
+  }
+  .prod-drag-handle.is-armed {
+    cursor: grabbing;
+    background: var(--fg);
+    color: var(--bg);
+  }
+  /* v96: the dragged row floats as a clone while the others slide
+     aside to open the gap it will land in. */
+  .v96-drag-clone {
+    position: fixed;
+    z-index: 3000;
+    pointer-events: none;
+    background: var(--bg);
+    border: 2px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+    opacity: 0.97;
+  }
+  .v96-drag-source { visibility: hidden; }
+  .v96-drag-shift { transition: transform 0.18s ease; }
+  .v96-admin-details {
+    border: 2px solid var(--border);
+    border-radius: 6px;
+    margin: 14px 0;
+    background: var(--bg);
+  }
+  .v96-admin-details > summary {
+    cursor: pointer;
+    padding: 12px;
+    font-weight: bold;
+    list-style: none;
+  }
+  .v96-admin-details > summary::-webkit-details-marker { display: none; }
+  .v96-admin-details > summary::after { content: "▸"; float: right; }
+  .v96-admin-details[open] > summary::after { content: "▾"; }
+  .v96-details-body { padding: 0 12px 12px; }
+  .v96-category-list {
+    border: 2px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-top: 10px;
+  }
+  .v96-category-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg);
+    border-top: 1px solid var(--gray);
+  }
+  .v96-category-row:first-child { border-top: none; }
+  .v96-category-name {
+    flex: 1;
+    min-width: 0;
+    font-weight: bold;
+    overflow-wrap: anywhere;
+  }
+  .v96-category-count {
+    color: var(--dark-gray);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .v96-option-details > summary {
+    cursor: pointer;
+    list-style: none;
+  }
+  .v96-option-details > summary::-webkit-details-marker { display: none; }
+  .v96-option-details > summary::after { content: "▸"; float: right; }
+  .v96-option-details[open] > summary::after { content: "▾"; }
+  .v96-option-details > summary .feature-muted { margin-left: 8px; }
 
   /* 店員呼び出しオーバーレイ（セルフレジ用） */
   #staff-call-overlay {
@@ -1273,7 +1328,23 @@ tr.prod-drag-over {
 
     <!-- タブ1：商品・在庫管理 -->
     <div id="tab-products" class="admin-section active">
-      <h3>新規商品登録 / 編集</h3>
+      <h3>商品一覧</h3>
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px;">
+        <select id="prod-filter-cat" onchange="renderAdminProducts()" style="width: auto; min-width: 140px;">
+          <option value="">すべてのカテゴリ</option>
+        </select>
+        <input type="text" id="prod-filter-query" placeholder="商品名・バーコードで検索" oninput="renderAdminProducts()" style="flex: 1; min-width: 180px;">
+        <button type="button" onclick="resetAdminProductFilter()">絞り込み解除</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th style="width: 44px;">順序</th><th>商品名</th><th>カテゴリ</th><th>価格</th><th>税率</th><th>在庫</th><th>操作</th></tr>
+        </thead>
+        <tbody id="admin-product-list"></tbody>
+      </table>
+      <details id="prod-form-details" class="v96-admin-details">
+        <summary>商品を追加・編集</summary>
+        <div class="v96-details-body">
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0;">
         <input type="hidden" id="edit-prod-id">
         <input type="text" id="prod-name" placeholder="商品名">
@@ -1297,11 +1368,11 @@ tr.prod-drag-over {
           <option value="custom">任意の税率(%)</option>
         </select>
         <input type="number" id="prod-tax-custom" class="hidden" step="0.1" min="0" max="100" placeholder="税率(例: 5)">
-        <div class="product-option-editor" style="grid-column:1/-1;">
-          <div style="display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap;">
-            <strong>商品オプション</strong>
+        <details id="prod-option-details" class="product-option-editor v96-option-details" style="grid-column:1/-1;">
+          <summary>
+            <strong id="prod-option-summary-label">商品オプション</strong>
             <span class="feature-muted">金額は1個あたり、上限個数は商品1個あたりです。</span>
-          </div>
+          </summary>
           <div class="product-option-editor-head" aria-hidden="true">
             <span>オプション名</span><span>金額（円）</span><span>上限個数</span><span>操作</span>
           </div>
@@ -1311,28 +1382,26 @@ tr.prod-drag-over {
             <button type="button" onclick="addProductOptionRows(3)">3行追加</button>
           </div>
           <p class="feature-muted" style="margin-top:8px;">空欄の行は保存されません。選択画面を使うには「モバイル・呼び出し」で商品オプションをONにしてください。</p>
-        </div>
+        </details>
         <input type="number" id="prod-member-price" placeholder="会員価格（任意）">
         <input type="number" id="prod-low-stock" placeholder="在庫警告数（任意）">
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
       </div>
-      <div class="feature-panel" style="margin:12px 0;">
-        <strong>商品CSV取込</strong>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
-          <input type="file" id="product-csv-file" accept=".csv,text/csv" style="flex:1; min-width:200px;">
-          <button type="button" class="primary" onclick="importProductsCsv()">CSVを取り込む</button>
-          <button type="button" onclick="downloadProductCsvTemplate()">テンプレートをダウンロード</button>
-          <button type="button" onclick="exportProductsCsv()">商品CSVを出力</button>
         </div>
+      </details>
+      <h3 style="margin-top:22px;">カテゴリ</h3>
+      <div id="admin-category-list" class="v96-category-list"></div>
+      <div id="cat-rename-editor" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+        <span id="cat-rename-target-label" style="font-weight:bold;"></span>
+        <input type="text" id="cat-rename-new" placeholder="新しいカテゴリ名" style="flex:1; min-width:160px;">
+        <button type="button" class="primary" onclick="renameCategory()">カテゴリ名を変更</button>
+        <button type="button" onclick="closeCategoryRenameEditor()">キャンセル</button>
       </div>
-      <div class="feature-panel" style="margin:12px 0;">
-        <strong>カテゴリ・税率の一括変更</strong>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
-          <select id="cat-rename-select" style="width:auto; min-width:160px;"></select>
-          <input type="text" id="cat-rename-new" placeholder="新しいカテゴリ名" style="flex:1; min-width:160px;">
-          <button type="button" class="primary" onclick="renameCategory()">カテゴリ名を変更</button>
-        </div>
+      <details id="prod-bulk-details" class="v96-admin-details">
+        <summary>一括操作</summary>
+        <div class="v96-details-body">
+          <strong>税率の一括変更</strong>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
           <select id="bulk-tax-scope" onchange="handleBulkTaxScopeChange()" style="width:auto;">
             <option value="category">カテゴリごとに変更</option>
@@ -1350,20 +1419,15 @@ tr.prod-drag-over {
           <span id="bulk-tax-target-count" class="feature-muted"></span>
           <button type="button" class="primary" onclick="bulkChangeTaxRate()">税率を一括変更</button>
         </div>
-      </div>
-      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 8px;">
-        <select id="prod-filter-cat" onchange="renderAdminProducts()" style="width: auto; min-width: 140px;">
-          <option value="">すべてのカテゴリ</option>
-        </select>
-        <input type="text" id="prod-filter-query" placeholder="商品名・バーコードで検索" oninput="renderAdminProducts()" style="flex: 1; min-width: 180px;">
-        <button type="button" onclick="resetAdminProductFilter()">絞り込み解除</button>
-      </div>
-      <table>
-        <thead>
-          <tr><th style="width: 44px;">順序</th><th>商品名</th><th>カテゴリ</th><th>価格</th><th>税率</th><th>在庫</th><th>操作</th></tr>
-        </thead>
-        <tbody id="admin-product-list"></tbody>
-      </table>
+          <strong style="display:block; margin-top:16px;">商品CSV</strong>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+          <input type="file" id="product-csv-file" accept=".csv,text/csv" style="flex:1; min-width:200px;">
+          <button type="button" class="primary" onclick="importProductsCsv()">CSVを取り込む</button>
+          <button type="button" onclick="downloadProductCsvTemplate()">テンプレートをダウンロード</button>
+          <button type="button" onclick="exportProductsCsv()">商品CSVを出力</button>
+        </div>
+        </div>
+      </details>
     </div>
 
     <!-- タブ2：割引・自動割引設定 -->
@@ -2061,7 +2125,7 @@ tr.prod-drag-over {
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v94";
+  const APP_VERSION = "v96";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -3229,24 +3293,66 @@ tr.prod-drag-over {
     return posOfflineQueueKey;
   }
 
+  let v95QueueCorruptWarned = false;
+  // Form snapshots: a settings/product form left open while another
+  // terminal changes the same data must only write back the fields
+  // this terminal actually edited, not the whole stale form.
+  const v95FormSnapshots = {};
+  let v95EditProductSnapshot = null;
+  function v95SnapshotForm(key, ids) {
+    const snap = {};
+    ids.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) snap[id] = el.type === "checkbox" ? Boolean(el.checked) : String(el.value ?? "");
+    });
+    v95FormSnapshots[key] = snap;
+  }
+  function v95FormChanged(key, id) {
+    const snap = v95FormSnapshots[key];
+    if (!snap || !(id in snap)) return true;
+    const el = document.getElementById(id);
+    if (!el) return false;
+    const cur = el.type === "checkbox" ? Boolean(el.checked) : String(el.value ?? "");
+    return cur !== snap[id];
+  }
+  function v95PendingNote(result) {
+    return result === "pending"
+      ? "（未送信です。通信が回復すると同期されます）" : "";
+  }
+
   function loadPosOfflineQueue() {
+    let raw = null;
     try {
-      const raw = localStorage.getItem(getPosOfflineQueueKey());
+      raw = localStorage.getItem(getPosOfflineQueueKey());
       const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
+      if (Array.isArray(parsed)) return parsed;
+      throw new Error("offline queue is not an array");
     } catch (e) {
       console.error("[offlineQueue] load error:", e);
+      // Never silently overwrite a corrupt queue with the next task:
+      // keep a copy aside and tell the operator once.
+      if (raw && !v95QueueCorruptWarned) {
+        v95QueueCorruptWarned = true;
+        try {
+          localStorage.setItem(
+            getPosOfflineQueueKey() + ":corrupt:" + Date.now(), raw);
+        } catch (_) {}
+        alert("未送信データの保存内容が壊れています。退避コピーを端末に残しました。未送信の会計がないか確認してください。");
+      }
       return [];
     }
   }
 
   function savePosOfflineQueue(queue) {
+    let ok = true;
     try {
       localStorage.setItem(getPosOfflineQueueKey(), JSON.stringify(queue));
     } catch (e) {
+      ok = false;
       console.error("[offlineQueue] save error:", e);
     }
     updatePosOfflineQueueUI();
+    return ok;
   }
 
   function enqueuePosOfflineTask(task) {
@@ -3254,14 +3360,18 @@ tr.prod-drag-over {
     const v75aKey = v75aQueueKey(task);
     if (v75aKey && queue.some((queued) => v75aQueueKey(queued) === v75aKey)) {
       updatePosOfflineQueueUI();
-      return;
+      return true;
     }
     queue.push({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       createdAt: new Date().toISOString(),
       ...task
     });
-    savePosOfflineQueue(queue);
+    const v95Saved = savePosOfflineQueue(queue);
+    if (!v95Saved) {
+      alert("未送信データを端末に保存できませんでした（容量不足などの可能性があります）。この会計は同期されません。画面を閉じず、通信状態と端末の空き容量を確認してください。");
+    }
+    return v95Saved;
   }
 
   function updatePosOfflineQueueUI() {
@@ -3577,10 +3687,17 @@ tr.prod-drag-over {
 
     if (task.kind === "memberUpdate" && task.memberId) {
       await v75aApplyMemberUpdateTask(task);
+      return;
     }
+    throw new Error(`未対応の未送信データです（kind: ${task.kind || "不明"}）`);
   }
 
   window.syncPosOfflineQueue = async (silent = false) => {
+    // Test mode must not flush real queued sales/member settlements.
+    if (isTestMode) {
+      if (!silent) alert("テストモード中は未送信データを同期しません。テストモードをOFFにしてから同期してください。");
+      return;
+    }
     if (isSyncingOfflineQueue || !navigator.onLine) return;
     const queue = loadPosOfflineQueue();
     if (queue.length === 0) {
@@ -3590,6 +3707,7 @@ tr.prod-drag-over {
 
     isSyncingOfflineQueue = true;
     const remaining = [];
+    const v95SyncErrors = [];
     let syncedCount = 0;
 
     try {
@@ -3600,6 +3718,7 @@ tr.prod-drag-over {
         } catch (err) {
           console.error("[offlineQueue] task sync failed:", task.id, err);
           showAuthExpiredNotice(err);
+          v95SyncErrors.push(err?.message || String(err));
           remaining.push(task);
         }
       }
@@ -3615,8 +3734,8 @@ tr.prod-drag-over {
       remaining.length = 0;
       remaining.push(...v76MergedRemaining);
       savePosOfflineQueue(remaining);
-      if (!silent && syncedCount > 0) {
-        alert(`未送信データ ${syncedCount} 件を同期しました。${remaining.length > 0 ? `（残り ${remaining.length} 件）` : ""}`);
+      if (!silent && (syncedCount > 0 || remaining.length > 0)) {
+        alert(`未送信データ ${syncedCount} 件を同期しました。${remaining.length > 0 ? `（残り ${remaining.length} 件${v95SyncErrors[0] ? `：${v95SyncErrors[0]}` : ""}）` : ""}`);
       }
     } finally {
       isSyncingOfflineQueue = false;
@@ -3795,7 +3914,7 @@ tr.prod-drag-over {
   let v75bStoreSavePending = false;
   let v76StoreSaveInFlight = 0;
   let v76DeferredRemoteDocs = [];
-  const v76AbsoluteStockIds = new Set();
+  const v76AbsoluteStockIds = new Map(); // productId -> typed absolute stock
   function v76PendingStoreKey() {
     return `rapireji_pending_store:${storeId || "unknown"}`;
   }
@@ -3808,6 +3927,7 @@ tr.prod-drag-over {
       };
       localStorage.setItem(v76PendingStoreKey(),
         JSON.stringify({ snapshot: v76Strip(snapshot), base: v76Strip(base),
+          absoluteStock: [...v76AbsoluteStockIds],
           savedAt: new Date().toISOString() }));
     } catch (_) {}
   }
@@ -3893,8 +4013,12 @@ tr.prod-drag-over {
       // value, not a delta: it must land as typed. Other stock moves
       // merge as deltas and may go negative (oversold) so a later
       // return does not resurrect stock that was actually sold.
+      // Absolute only while local stock still equals the typed
+      // value: a sale after typing must merge as a delta again, and
+      // typing the same value as before must still win over a
+      // concurrent sale on another terminal.
       v75bMerged.stock = (typeof v76AbsoluteStockIds !== "undefined"
-        && v76AbsoluteStockIds.has(v75bId) && v75bStockDelta !== 0)
+        && v76AbsoluteStockIds.get(v75bId) === Number(v75bLocalProd.stock || 0))
         ? Number(v75bLocalProd.stock || 0)
         : Number(v75bFreshProd.stock || 0) + v75bStockDelta;
       v75bMergedById.set(v75bId, v75bMerged);
@@ -4053,6 +4177,92 @@ tr.prod-drag-over {
     return v94Result;
   }
 
+  // v95: presetDiscounts / paymentMethods / selfCheckoutPaymentMethods
+  // / staffMembers / staffQrSettings used to merge whole-value, so a
+  // concurrent addition (or a staff-QR disable) on another terminal
+  // was erased by any save here. Merge them by key, three ways.
+  function v95MergeKeyedList(v95FreshList, v95LocalList, v95BaseList, v95KeyFn) {
+    const v95Map = (v95List) => {
+      const v95ByKey = new Map();
+      (Array.isArray(v95List) ? v95List : []).forEach(v95Entry => {
+        const v95Key = v95KeyFn(v95Entry);
+        if (v95Key && !v95ByKey.has(v95Key)) v95ByKey.set(v95Key, v95Entry);
+      });
+      return v95ByKey;
+    };
+    const v95Fresh = v95Map(v95FreshList);
+    const v95Local = v95Map(v95LocalList);
+    const v95Base = v95Map(v95BaseList);
+    const v95MergedByKey = new Map();
+    const v95Push = (v95Key, v95Entry) => {
+      if (!v95MergedByKey.has(v95Key)) {
+        v95MergedByKey.set(v95Key, v75bClone(v95Entry));
+      }
+    };
+    v95Fresh.forEach((v95Entry, v95Key) => {
+      if (v95Base.has(v95Key) && !v95Local.has(v95Key)) return;
+      const v95LocalEntry = v95Local.get(v95Key);
+      v95Push(v95Key, v95LocalEntry !== undefined
+        && !v75bEqual(v95LocalEntry, v95Base.get(v95Key))
+        ? v95LocalEntry : v95Entry);
+    });
+    v95Local.forEach((v95Entry, v95Key) => {
+      if (v95Base.has(v95Key) || v95Fresh.has(v95Key)) return;
+      v95Push(v95Key, v95Entry);
+    });
+    const v95LocalSeq = [...v95Local.keys()];
+    const v95BaseSeq = [...v95Base.keys()];
+    const v95FreshSeq = [...v95Fresh.keys()];
+    const v95Order = v75bEqual(v95LocalSeq, v95BaseSeq)
+      ? v95FreshSeq : v95LocalSeq;
+    const v95Result = [];
+    const v95Seen = new Set();
+    [...v95Order, ...v95FreshSeq, ...v95LocalSeq].forEach(v95Key => {
+      if (v95Seen.has(v95Key) || !v95MergedByKey.has(v95Key)) return;
+      v95Seen.add(v95Key);
+      v95Result.push(v95MergedByKey.get(v95Key));
+    });
+    return v95Result;
+  }
+
+  function v95MergeObjectByKey(v95FreshObj, v95LocalObj, v95BaseObj) {
+    const v95Fresh = v95FreshObj && typeof v95FreshObj === "object" ? v95FreshObj : {};
+    const v95Local = v95LocalObj && typeof v95LocalObj === "object" ? v95LocalObj : {};
+    const v95Base = v95BaseObj && typeof v95BaseObj === "object" ? v95BaseObj : {};
+    const v95Merged = {};
+    new Set([...Object.keys(v95Fresh), ...Object.keys(v95Local)])
+      .forEach(v95Key => {
+        if (v95Key in v95Base && !(v95Key in v95Local)) return;
+        if (!(v95Key in v95Local)) {
+          v95Merged[v95Key] = v75bClone(v95Fresh[v95Key]);
+          return;
+        }
+        if (!(v95Key in v95Fresh) || !(v95Key in v95Base)) {
+          v95Merged[v95Key] = v75bClone(v95Local[v95Key]);
+          return;
+        }
+        const v95Entry = v75bClone(v95Fresh[v95Key]);
+        if (v95Entry && typeof v95Entry === "object"
+          && v95Local[v95Key] && typeof v95Local[v95Key] === "object") {
+          new Set([...Object.keys(v95Base[v95Key] || {}),
+            ...Object.keys(v95Local[v95Key])]).forEach(v95Field => {
+            if (v75bEqual(v95Local[v95Key][v95Field],
+              (v95Base[v95Key] || {})[v95Field])) return;
+            if (v95Local[v95Key][v95Field] === undefined) {
+              delete v95Entry[v95Field];
+            } else {
+              v95Entry[v95Field] = v75bClone(v95Local[v95Key][v95Field]);
+            }
+          });
+          v95Merged[v95Key] = v95Entry;
+        } else {
+          v95Merged[v95Key] = v75bEqual(v95Local[v95Key], v95Base[v95Key])
+            ? v75bClone(v95Fresh[v95Key]) : v75bClone(v95Local[v95Key]);
+        }
+      });
+    return v95Merged;
+  }
+
   function v75bMergeStoreDoc(v75bFresh, v75bLocal, v75bBase) {
     const v75bMerged = { ...(v75bFresh || {}) };
     const v75bKeys = new Set([
@@ -4062,6 +4272,9 @@ tr.prod-drag-over {
     v75bKeys.forEach(v75bKey => {
       if (v75bKey === "products" || v75bKey === "categories"
         || v75bKey === "autoDiscounts"
+        || v75bKey === "presetDiscounts" || v75bKey === "paymentMethods"
+        || v75bKey === "selfCheckoutPaymentMethods"
+        || v75bKey === "staffMembers" || v75bKey === "staffQrSettings"
         || v75bExcludedStoreKeys.includes(v75bKey)) return;
       if (v75bEqual(v75bLocal?.[v75bKey], v75bBase?.[v75bKey])) return;
       if (v75bLocal[v75bKey] === undefined) delete v75bMerged[v75bKey];
@@ -4081,6 +4294,29 @@ tr.prod-drag-over {
       v75bMerged.autoDiscounts = v94MergeAutoDiscounts(
         v75bFresh?.autoDiscounts, v75bLocal?.autoDiscounts,
         v75bBase?.autoDiscounts);
+    }
+    const v95StringKey = (v95Entry) =>
+      typeof v95Entry === "string" && v95Entry ? `s:${v95Entry}` : "";
+    [["presetDiscounts",
+      (v95Entry) => v95Entry && typeof v95Entry === "object"
+        ? `p:${v95Entry.name || ""}|${v95Entry.type || ""}|${v95Entry.value ?? ""}` : ""],
+     ["paymentMethods", v95StringKey],
+     ["selfCheckoutPaymentMethods", v95StringKey],
+     ["staffMembers", v95StringKey]].forEach(([v95Key, v95KeyFn]) => {
+      if (v75bFresh?.[v95Key] !== undefined
+        || v75bLocal?.[v95Key] !== undefined
+        || v75bBase?.[v95Key] !== undefined) {
+        v75bMerged[v95Key] = v95MergeKeyedList(
+          v75bFresh?.[v95Key], v75bLocal?.[v95Key],
+          v75bBase?.[v95Key], v95KeyFn);
+      }
+    });
+    if (v75bFresh?.staffQrSettings !== undefined
+      || v75bLocal?.staffQrSettings !== undefined
+      || v75bBase?.staffQrSettings !== undefined) {
+      v75bMerged.staffQrSettings = v95MergeObjectByKey(
+        v75bFresh?.staffQrSettings, v75bLocal?.staffQrSettings,
+        v75bBase?.staffQrSettings);
     }
     return v75bMerged;
   }
@@ -4131,7 +4367,7 @@ tr.prod-drag-over {
     v75bMerged.orderBoardEnabled = Boolean(v75bData.orderBoardEnabled);
     delete v75bMerged.v75bRev;
     storeData = { ...createDefaultStoreData(), ...v75bMerged };
-    v75bBaseline = v75bClone(v75bData);
+    v75bBaseline = { ...createDefaultStoreData(), ...v75bClone(v75bData) };
     v75bDeviceStoreKeys.forEach(v75bKey => {
       if (storeData[v75bKey] === undefined) delete v75bBaseline[v75bKey];
       else v75bBaseline[v75bKey] = v75bClone(storeData[v75bKey]);
@@ -4385,6 +4621,13 @@ tr.prod-drag-over {
       if (v76PendingRaw) {
         const v76Pending = JSON.parse(v76PendingRaw);
         if (v76Pending && v76Pending.snapshot && v76Pending.base) {
+          if (Array.isArray(v76Pending.absoluteStock)) {
+            v76Pending.absoluteStock.forEach(([v95Id, v95Val]) => {
+              if (v95Id != null && Number.isFinite(Number(v95Val))) {
+                v76AbsoluteStockIds.set(String(v95Id), Number(v95Val));
+              }
+            });
+          }
           v75bBaseline = v75bClone(storeData);
           const v76Restored = v75bMergeStoreDoc(
             storeData, v76Pending.snapshot, v76Pending.base);
@@ -4411,7 +4654,7 @@ tr.prod-drag-over {
   }
 
   async function v75bSaveStoreDataOnce() {
-    if (!storeId) return;
+    if (!storeId) return "pending";
     const v75bSnapshot = v75bClone(storeData);
     const v75bBase = v75bBaseline ? v75bClone(v75bBaseline) : null;
     v76StoreSaveInFlight += 1;
@@ -4445,7 +4688,7 @@ tr.prod-drag-over {
         v76FlushDeferredRemoteDocs();
         updateHeaderAndUI();
         syncFeatureUi();
-        return;
+        return "pending";
       }
       v76StoreSaveInFlight -= 1;
       v76FlushDeferredRemoteDocs();
@@ -4456,7 +4699,7 @@ tr.prod-drag-over {
     // Absolute stock values in this snapshot have landed; later delta
     // moves for the same product must merge as deltas again. Only
     // clear ids whose local value still equals the saved snapshot.
-    [...v76AbsoluteStockIds].forEach(v76Id => {
+    [...v76AbsoluteStockIds.keys()].forEach(v76Id => {
       const v76SnapProd = (v75bSnapshot.products || []).find(pr => String(pr.id) === v76Id);
       const v76LocalProd = (storeData.products || []).find(pr => String(pr.id) === v76Id);
       if (!v76LocalProd || (v76SnapProd
@@ -4481,17 +4724,25 @@ tr.prod-drag-over {
       : storeData.orderBoardEnabled;
     delete v75bReconciled.v75bRev;
     storeData = { ...createDefaultStoreData(), ...v75bReconciled };
-    v75bBaseline = v75bClone(v75bMergedDoc);
+    v75bBaseline = { ...createDefaultStoreData(), ...v75bClone(v75bMergedDoc) };
     v75bDeviceStoreKeys.forEach(v75bKey => {
       if (storeData[v75bKey] === undefined) delete v75bBaseline[v75bKey];
       else v75bBaseline[v75bKey] = v75bClone(storeData[v75bKey]);
     });
     v75bBaseline.currentCashier = storeData.currentCashier;
-    await syncPublicStoreData().catch(e => console.error("[syncPublicStoreData]", e));
+    let v95PublicSyncFailed = false;
+    await syncPublicStoreData().catch(e => {
+      v95PublicSyncFailed = true;
+      console.error("[syncPublicStoreData]", e);
+      // The customer/mobile mirror is stale; retry instead of
+      // silently leaving old prices and settings on that side.
+      v75bSchedulePublicSync();
+    });
     updateHeaderAndUI();
     syncFeatureUi();
     v76StoreSaveInFlight -= 1;
     v76FlushDeferredRemoteDocs();
+    return v95PublicSyncFailed ? "pending" : "saved";
   }
 
   function v76FlushDeferredRemoteDocs() {
@@ -4642,7 +4893,7 @@ tr.prod-drag-over {
   }
 
   function renderCategories() {
-    const cats = ["すべて", ...new Set(storeData.products.map(p => String(p.category || "").trim() || "未分類"))];
+    const cats = v96TabCategories();
     const container = document.getElementById("category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -8826,7 +9077,9 @@ tr.prod-drag-over {
         idempotencyKey: v76IdempotencyKey
       });
       activeMember = result.member;
-      upsertMember(result.member);
+      // A simulated (test-mode) charge must not change the member
+      // directory: the unused-balance total and legal warning read it.
+      if (!isTestMode) upsertMember(result.member);
       lastChargeReceipt = {
         transactionId: result.transactionId,
         memberCode: activeMember.memberCode,
@@ -9598,7 +9851,11 @@ tr.prod-drag-over {
       const v76Delta = Math.round(Number(v76Log.balanceDelta || 0));
       if ((v76Log.type === "残高チャージ" && v76Delta > 0)
         || (v76Log.type === "残高払い戻し" && v76Delta < 0)) {
-        await addDoc(collection(db, "stores", storeId, "auditLogs"), {
+        // Deterministic id: re-running a half-failed deletion must
+        // not preserve the same cash entry twice, and a failed
+        // preserve must abort before the logs are deleted.
+        await setDoc(doc(db, "stores", storeId, "auditLogs",
+          v75aSanitizeDocId(`member_cash_${memberId}_${v76LogDoc.id}`)), {
           action: "member_cash_deleted",
           detail: `${v76Log.type} ${Math.abs(v76Delta)}円（会員削除のため保存）`,
           cashier: getActiveCashierName(),
@@ -9607,7 +9864,7 @@ tr.prod-drag-over {
           cashAmount: Math.abs(v76Delta),
           logCreatedAt: v76Log.createdAt || "",
           createdAt: new Date().toISOString()
-        }).catch(e => console.error("[member cash preserve]", e));
+        });
       }
     }
     for (let i = 0; i < logsSnap.docs.length; i += 450) {
@@ -11239,7 +11496,7 @@ tr.prod-drag-over {
     const st = d.selfCheckoutState || {};
     const completed = isSelfMonitorCompleted(d);
     const globalDiscount = st.selfCheckout?.globalDiscount || null;
-    const categories = ["すべて", ...new Set((storeData.products || []).map(p => String(p.category || "").trim() || "未分類"))];
+    const categories = v96TabCategories();
     const selectedCategory = selfMonitorCategoryByDevice[d.id] || "すべて";
     const mobileOrderCodes = st.selfCheckout?.mobileOrderCodes || [];
     return `
@@ -11590,7 +11847,7 @@ tr.prod-drag-over {
   }
 
   function renderCustCategories() {
-    const cats = ["すべて", ...new Set(storeData.products.map(p => String(p.category || "").trim() || "未分類"))];
+    const cats = v96TabCategories();
     const container = document.getElementById("cust-category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -12019,6 +12276,7 @@ tr.prod-drag-over {
 
   window.createMobileOrderFromPos = async () => {
     if (isSelfCheckout) return;
+    if (!confirmMemberDataChange("モバイル注文番号の発行")) return;
     if (v83BlockIfMoneyBusy()) return;
     if (v83BlockIfPaid("モバイル注文番号を発行する")) return;
     if (cart.length === 0) return alert("先に商品をカートに入れてください");
@@ -12074,6 +12332,7 @@ tr.prod-drag-over {
   };
 
   window.saveLoadedMobileOrders = async () => {
+    if (!confirmMemberDataChange("モバイル注文の編集保存")) return;
     if (v83BlockIfMoneyBusy()) return;
     if (v83BlockIfPaid("モバイル注文の編集を保存する")) return;
     if (loadedOrderDocIds.length === 0) return alert("編集対象のモバイル注文が読み込まれていません");
@@ -12260,19 +12519,45 @@ tr.prod-drag-over {
   // the label for products without a category.
   const v94ReservedCategoryNames = ["__new__", "すべて", "未分類"];
 
+  // v96: category order is the order of storeData.categories
+  // (dragged in the admin category list), then categories that only
+  // exist on products, with 未分類 always last because it is a
+  // label for products without a category, not a stored category.
+  function v96OrderedCategories() {
+    const v96Ordered = [];
+    const v96Seen = new Set();
+    const v96Push = (v96Name) => {
+      const v96Trimmed = String(v96Name ?? "").trim();
+      if (!v96Trimmed || v96Trimmed === "__new__" || v96Trimmed === "すべて"
+        || v96Seen.has(v96Trimmed)) return;
+      v96Seen.add(v96Trimmed);
+      v96Ordered.push(v96Trimmed);
+    };
+    (Array.isArray(storeData.categories) ? storeData.categories : [])
+      .forEach(c => v96Push(typeof c === "string" ? c : c?.name));
+    (Array.isArray(storeData.products) ? storeData.products : [])
+      .forEach(p => v96Push(String(p?.category || "").trim() || "未分類"));
+    const v96UncatIdx = v96Ordered.indexOf("未分類");
+    if (v96UncatIdx >= 0) {
+      v96Ordered.splice(v96UncatIdx, 1);
+      v96Ordered.push("未分類");
+    }
+    return v96Ordered;
+  }
+  window.v96OrderedCategories = v96OrderedCategories;
+
+  // Tabs only show categories that have products, in the saved order.
+  function v96TabCategories() {
+    const v96WithProducts = v96OrderedCategories().filter(cat =>
+      (storeData.products || []).some(p => cat === "未分類"
+        ? v94IsUncategorizedProduct(p)
+        : String(p.category || "").trim() === cat));
+    return ["すべて", ...v96WithProducts];
+  }
+
   function getAvailableCategories() {
-    const set = new Set();
-    if (Array.isArray(storeData.categories)) {
-      storeData.categories.forEach(c => {
-        const name = typeof c === "string" ? c : c?.name;
-        if (name && String(name).trim()) set.add(String(name).trim());
-      });
-    }
-    if (Array.isArray(storeData.products)) {
-      storeData.products.forEach(p => {
-        if (p?.category && String(p.category).trim()) set.add(String(p.category).trim());
-      });
-    }
+    const set = new Set(
+      v96OrderedCategories().filter(cat => cat !== "未分類"));
     if (Array.isArray(storeData.autoDiscounts)) {
       storeData.autoDiscounts.forEach(rule => {
         if (rule?.category && String(rule.category).trim()) {
@@ -12376,10 +12661,203 @@ tr.prod-drag-over {
       }
     }
   }
-    let prodLongPressTimer = null;
-  let prodDraggingIdx = null;
-  let prodDragOverIdx = null;
-  let prodDragArmed = false;
+  // v96: drag reorder like iPhone home-screen icons. Long-press
+  // the handle to pick the row up; it floats as a clone following
+  // the finger while the other rows slide aside to open the gap,
+  // and letting go settles it into that spot. Pointer Events cover
+  // mouse and touch; the handle has touch-action:none so picking
+  // it up does not fight with scrolling.
+  let v96Drag = null;
+
+  // Slot = how many of the other rows' midpoints the dragged
+  // row's centre has passed; that is also its final index.
+  function v96DragSlotIndex(midpoints, centerY) {
+    let slot = 0;
+    midpoints.forEach(mid => { if (centerY > mid) slot++; });
+    return slot;
+  }
+  window.v96DragSlotIndex = v96DragSlotIndex;
+
+  function v96MoveInArray(list, from, to) {
+    const next = [...list];
+    if (from < 0 || from >= next.length) return next;
+    const [moved] = next.splice(from, 1);
+    next.splice(Math.max(0, Math.min(next.length, to)), 0, moved);
+    return next;
+  }
+  window.v96MoveInArray = v96MoveInArray;
+
+  function v96MakeDragClone(item, rect) {
+    let clone;
+    if (item.tagName === "TR") {
+      clone = document.createElement("table");
+      clone.style.borderCollapse = "collapse";
+      const tbody = document.createElement("tbody");
+      const rowClone = item.cloneNode(true);
+      [...item.children].forEach((cell, i) => {
+        if (rowClone.children[i]) {
+          rowClone.children[i].style.width =
+            cell.getBoundingClientRect().width + "px";
+        }
+      });
+      tbody.appendChild(rowClone);
+      clone.appendChild(tbody);
+    } else {
+      clone = item.cloneNode(true);
+    }
+    clone.classList.add("v96-drag-clone");
+    clone.style.left = rect.left + "px";
+    clone.style.top = rect.top + "px";
+    clone.style.width = rect.width + "px";
+    clone.style.margin = "0";
+    return clone;
+  }
+
+  function v96AttachDragHandle(handle, options) {
+    if (!handle) return;
+    handle.addEventListener("pointerdown", (e) => {
+      if (v96Drag) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (options.canDrag && !options.canDrag()) {
+        if (options.onBlocked) options.onBlocked();
+        return;
+      }
+      const item = options.item();
+      if (!item) return;
+      const drag = {
+        options, item, handle,
+        startX: e.clientX, startY: e.clientY,
+        armed: false, clone: null, slot: null, from: null,
+        items: [], midpoints: [], itemHeight: 0, rect: null, timer: null
+      };
+      v96Drag = drag;
+      drag.timer = setTimeout(() => v96ArmDrag(drag), 250);
+    });
+  }
+
+  function v96ArmDrag(drag) {
+    if (v96Drag !== drag) return;
+    const items = drag.options.items();
+    const from = items.indexOf(drag.item);
+    if (from < 0 || items.length < 2) { v96Drag = null; return; }
+    drag.items = items;
+    drag.from = from;
+    drag.slot = from;
+    drag.rect = drag.item.getBoundingClientRect();
+    drag.itemHeight = drag.rect.height;
+    drag.midpoints = items.filter((_, i) => i !== from)
+      .map(el => {
+        const r = el.getBoundingClientRect();
+        return r.top + r.height / 2;
+      });
+    drag.clone = v96MakeDragClone(drag.item, drag.rect);
+    document.body.appendChild(drag.clone);
+    drag.item.classList.add("v96-drag-source");
+    drag.handle.classList.add("is-armed");
+    items.forEach(el => {
+      if (el !== drag.item) el.classList.add("v96-drag-shift");
+    });
+    drag.armed = true;
+    if (navigator.vibrate) {
+      try { navigator.vibrate(10); } catch (_) {}
+    }
+  }
+
+  function v96DragMove(e) {
+    const drag = v96Drag;
+    if (!drag) return;
+    if (!drag.armed) {
+      // Moving before the long-press lands is a scroll, not a drag.
+      if (Math.hypot(e.clientX - drag.startX,
+        e.clientY - drag.startY) > 12) {
+        clearTimeout(drag.timer);
+        v96Drag = null;
+      }
+      return;
+    }
+    e.preventDefault();
+    const dy = e.clientY - drag.startY;
+    drag.clone.style.top = (drag.rect.top + dy) + "px";
+    const centerY = drag.rect.top + dy + drag.itemHeight / 2;
+    const slot = v96DragSlotIndex(drag.midpoints, centerY);
+    if (slot === drag.slot) return;
+    drag.slot = slot;
+    drag.items.forEach((el, i) => {
+      if (i === drag.from) return;
+      let shift = 0;
+      if (i < drag.from && i >= slot) shift = drag.itemHeight;
+      else if (i > drag.from && i <= slot) shift = -drag.itemHeight;
+      el.style.transform = shift ? `translateY(${shift}px)` : "";
+    });
+  }
+
+  function v96DragEnd(commit) {
+    const drag = v96Drag;
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    v96Drag = null;
+    if (!drag.armed) return;
+    const { from, slot, options } = drag;
+    const finish = () => {
+      if (drag.clone) drag.clone.remove();
+      drag.item.classList.remove("v96-drag-source");
+      drag.handle.classList.remove("is-armed");
+      drag.items.forEach(el => {
+        el.classList.remove("v96-drag-shift");
+        el.style.transform = "";
+      });
+      if (commit && slot !== from) options.onDrop(from, slot);
+    };
+    if (commit && drag.clone) {
+      drag.clone.style.transition = "top 0.15s ease";
+      drag.clone.style.top =
+        (drag.rect.top + (slot - from) * drag.itemHeight) + "px";
+      setTimeout(finish, 160);
+    } else {
+      finish();
+    }
+  }
+
+  document.addEventListener("pointermove", v96DragMove, { passive: false });
+  document.addEventListener("pointerup", () => v96DragEnd(true));
+  document.addEventListener("pointercancel", () => v96DragEnd(false));
+
+  async function v96ReorderProducts(fromFiltered, toFiltered) {
+    const selectedCat =
+      (document.getElementById("prod-filter-cat")?.value || "").trim();
+    const list = storeData.products || [];
+    const filteredReal = list.map((p, idx) => ({ p, idx }))
+      .filter(({ p }) => !selectedCat || (selectedCat === "未分類"
+        ? v94IsUncategorizedProduct(p)
+        : String(p.category || "").trim() === selectedCat))
+      .map(({ idx }) => idx);
+    if (fromFiltered < 0 || fromFiltered >= filteredReal.length) return;
+    const fromReal = filteredReal[fromFiltered];
+    const [moved] = list.splice(fromReal, 1);
+    let insertAt;
+    if (!selectedCat) {
+      insertAt = toFiltered;
+    } else {
+      const remaining = filteredReal.filter(idx => idx !== fromReal)
+        .map(idx => idx > fromReal ? idx - 1 : idx);
+      insertAt = toFiltered >= remaining.length
+        ? (remaining.length ? remaining[remaining.length - 1] + 1 : list.length)
+        : remaining[toFiltered];
+    }
+    list.splice(Math.max(0, Math.min(list.length, insertAt)), 0, moved);
+    renderAdminProducts();
+    renderCategories();
+    renderProducts();
+    renderCustCategories();
+    renderCustProducts();
+    try {
+      await saveStoreData();
+    } catch (err) {
+      console.error("[v96ReorderProducts]", err);
+      alert("商品の並び順を保存できませんでした。通信状態を確認してください。");
+    }
+  }
+  window.v96ReorderProducts = v96ReorderProducts;
 
   function syncAdminProductFilterOptions() {
     const filterSel = document.getElementById("prod-filter-cat");
@@ -12393,7 +12871,16 @@ tr.prod-drag-over {
       opt.textContent = cat;
       filterSel.appendChild(opt);
     });
-    if (prev && categories.includes(prev)) {
+    const v96HasUncategorized = (storeData.products || [])
+      .some(p => v94IsUncategorizedProduct(p));
+    if (v96HasUncategorized && !categories.includes("未分類")) {
+      const v96UncatOpt = document.createElement("option");
+      v96UncatOpt.value = "未分類";
+      v96UncatOpt.textContent = "未分類";
+      filterSel.appendChild(v96UncatOpt);
+    }
+    if (prev && (categories.includes(prev)
+      || (prev === "未分類" && v96HasUncategorized))) {
       filterSel.value = prev;
     }
   }
@@ -12406,117 +12893,18 @@ tr.prod-drag-over {
     renderAdminProducts();
   };
 
-  function clearProdLongPressState() {
-    if (prodLongPressTimer) {
-      clearTimeout(prodLongPressTimer);
-      prodLongPressTimer = null;
-    }
-    prodDragArmed = false;
-    document.querySelectorAll(".prod-drag-handle.is-armed").forEach(el => el.classList.remove("is-armed"));
-    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
-  }
-
   function attachLongPressDragToRow(tr, realIdx, canReorder) {
     const handle = tr.querySelector(".prod-drag-handle");
-    if (!handle) return;
-
-    handle.addEventListener("pointerdown", (e) => {
-      if (!canReorder) {
-        alert("並び順を変更するには、カテゴリ・検索の絞り込みを解除してください。");
-        return;
-      }
-      if (e.pointerType === "mouse" && e.button !== 0) return;
-
-      clearProdLongPressState();
-      prodDraggingIdx = realIdx;
-
-      prodLongPressTimer = setTimeout(() => {
-        prodDragArmed = true;
-        handle.classList.add("is-armed");
-        tr.classList.add("prod-dragging");
-      }, 250);
+    v96AttachDragHandle(handle, {
+      item: () => tr,
+      items: () => [...document.querySelectorAll(
+        "#admin-product-list tr[data-prod-idx]")],
+      canDrag: () => canReorder,
+      onBlocked: () => alert(
+        "並び順を変更するには、カテゴリ・検索の絞り込みを解除してください。"),
+      onDrop: (from, to) => { void v96ReorderProducts(from, to); }
     });
-
-    const cancelBeforeArm = () => {
-      if (!prodDragArmed && prodLongPressTimer) {
-        clearTimeout(prodLongPressTimer);
-        prodLongPressTimer = null;
-        prodDraggingIdx = null;
-      }
-    };
-
-    handle.addEventListener("pointerup", cancelBeforeArm);
-    handle.addEventListener("pointercancel", cancelBeforeArm);
   }
-
-  document.addEventListener("pointermove", (e) => {
-    if (!prodDragArmed || prodDraggingIdx === null) return;
-    const tbody = document.getElementById("admin-product-list");
-    if (!tbody) return;
-
-    const targetEl = document.elementFromPoint(e.clientX, e.clientY);
-    const overTr = targetEl?.closest("tr[data-prod-idx]");
-    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
-
-    if (overTr && tbody.contains(overTr)) {
-      const overIdx = Number(overTr.dataset.prodIdx);
-      if (Number.isFinite(overIdx) && overIdx !== prodDraggingIdx) {
-        overTr.classList.add("prod-drag-over");
-        prodDragOverIdx = overIdx;
-      } else {
-        prodDragOverIdx = null;
-      }
-    }
-  });
-
-  async function finishProdLongPressDrag() {
-    if (prodLongPressTimer) {
-      clearTimeout(prodLongPressTimer);
-      prodLongPressTimer = null;
-    }
-
-    const fromIdx = prodDraggingIdx;
-    const toIdx = prodDragOverIdx;
-    const wasArmed = prodDragArmed;
-
-    prodDraggingIdx = null;
-    prodDragOverIdx = null;
-    prodDragArmed = false;
-
-    document.querySelectorAll(".prod-drag-handle.is-armed").forEach(el => el.classList.remove("is-armed"));
-    document.querySelectorAll("tr.prod-dragging").forEach(el => el.classList.remove("prod-dragging"));
-    document.querySelectorAll("tr.prod-drag-over").forEach(el => el.classList.remove("prod-drag-over"));
-
-    if (!wasArmed || fromIdx === null || toIdx === null || fromIdx === toIdx) return;
-
-    const list = storeData.products || [];
-    if (fromIdx < 0 || fromIdx >= list.length || toIdx < 0 || toIdx >= list.length) return;
-
-    const selectedCat = (document.getElementById("prod-filter-cat")?.value || "").trim();
-    const [moved] = list.splice(fromIdx, 1);
-
-    if (selectedCat) {
-      const targetItem = list[toIdx];
-      let insertAt = list.length;
-      if (targetItem) {
-        const baseIdx = list.indexOf(targetItem);
-        insertAt = fromIdx < toIdx ? baseIdx + 1 : baseIdx;
-      }
-      list.splice(Math.max(0, Math.min(list.length, insertAt)), 0, moved);
-    } else {
-      list.splice(toIdx, 0, moved);
-    }
-
-    renderAdminProducts();
-    await saveStoreData();
-  }
-
-  document.addEventListener("pointerup", () => {
-    void finishProdLongPressDrag();
-  });
-  document.addEventListener("pointercancel", () => {
-    void finishProdLongPressDrag();
-  });
 
   function renderAdminProducts() {
     syncAdminProductFilterOptions();
@@ -12529,7 +12917,9 @@ tr.prod-drag-over {
 
     const indexedProducts = (storeData.products || []).map((p, idx) => ({ p, idx }));
     const filtered = indexedProducts.filter(({ p }) => {
-      const catMatch = !selectedCat || String(p.category || "").trim() === selectedCat;
+      const catMatch = !selectedCat || (selectedCat === "未分類"
+        ? v94IsUncategorizedProduct(p)
+        : String(p.category || "").trim() === selectedCat);
       const nameHit = String(p.name || "").toLowerCase().includes(keyword);
       const barcodeHit = String(p.barcode || "").toLowerCase().includes(keyword);
       const queryMatch = !keyword || nameHit || barcodeHit;
@@ -12577,20 +12967,133 @@ tr.prod-drag-over {
   }
 
   function v94PanelCategories() {
-    const categories = getAvailableCategories();
-    if (!categories.includes("未分類")
-      && (storeData.products || [])
-        .some(p => !String(p.category || "").trim())) {
-      categories.push("未分類");
-    }
-    return categories;
+    return v96PanelCategoryNames();
   }
 
+  // Categories shown in the admin list: saved order first, then
+  // categories only an auto-discount rule refers to, 未分類 last.
+  function v96PanelCategoryNames() {
+    const names = v96OrderedCategories();
+    getAvailableCategories().forEach(cat => {
+      if (names.includes(cat)) return;
+      const uncatIdx = names.indexOf("未分類");
+      if (uncatIdx >= 0) names.splice(uncatIdx, 0, cat);
+      else names.push(cat);
+    });
+    if (!names.includes("未分類")
+      && (storeData.products || []).some(p => v94IsUncategorizedProduct(p))) {
+      names.push("未分類");
+    }
+    return names;
+  }
+  window.v96PanelCategoryNames = v96PanelCategoryNames;
+
+  let v96RenameTarget = "";
+
+  function renderAdminCategoryList() {
+    const container = document.getElementById("admin-category-list");
+    if (!container) return;
+    if (v96Drag && v96Drag.armed) return; // do not rebuild mid-drag
+    const names = v96PanelCategoryNames();
+    container.innerHTML = names.map(cat => {
+      const count = v93CategoryProductCount(cat);
+      const draggable = cat !== "未分類";
+      const encoded = encodeURIComponent(cat);
+      return `<div class="v96-category-row" data-cat="${escapeHtml(cat)}">
+        ${draggable
+          ? '<span class="prod-drag-handle v96-cat-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span>'
+          : '<span class="prod-drag-handle" style="visibility:hidden;" aria-hidden="true">≡</span>'}
+        <span class="v96-category-name">${escapeHtml(cat)}</span>
+        <span class="v96-category-count">${count}件</span>
+        <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openCategoryRenameEditor(decodeURIComponent('${encoded}'))">名前変更</button>
+        <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openCategoryTaxEditor(decodeURIComponent('${encoded}'))">税率変更</button>
+      </div>`;
+    }).join("")
+      || '<div class="v96-category-row"><span class="feature-muted">カテゴリがありません</span></div>';
+    container.querySelectorAll(".v96-category-row[data-cat]").forEach(row => {
+      const handle = row.querySelector(".v96-cat-drag-handle");
+      if (!handle) return;
+      v96AttachDragHandle(handle, {
+        item: () => row,
+        items: () => [...container.querySelectorAll(
+          ".v96-category-row[data-cat]")]
+          .filter(r => r.dataset.cat !== "未分類"),
+        onDrop: (from, to) => { void v96ReorderCategories(from, to); }
+      });
+    });
+    if (v96RenameTarget && !names.includes(v96RenameTarget)) {
+      closeCategoryRenameEditor();
+    }
+  }
+
+  async function v96ReorderCategories(from, to) {
+    const names = v96PanelCategoryNames().filter(cat => cat !== "未分類");
+    const nextNames = v96MoveInArray(names, from, to);
+    if (nextNames.join("\n") === names.join("\n")) return;
+    const entryByName = new Map();
+    (storeData.categories || []).forEach(c => {
+      const name = String(
+        (typeof c === "string" ? c : c?.name) ?? "").trim();
+      if (name && !entryByName.has(name)) entryByName.set(name, c);
+    });
+    // Materialise the full order so product-only categories keep
+    // their place too; the three-way merge keeps another
+    // terminal's additions and edits.
+    storeData.categories = nextNames.map(
+      name => entryByName.get(name) ?? name);
+    renderAdminProducts();
+    renderCategories();
+    renderCustCategories();
+    try {
+      await saveStoreData();
+      writeAuditLog("category_reorder", nextNames.join(" → "));
+    } catch (err) {
+      console.error("[v96ReorderCategories]", err);
+      alert("カテゴリの並び順を保存できませんでした。通信状態を確認してください。");
+    }
+  }
+  window.v96ReorderCategories = v96ReorderCategories;
+
+  window.openCategoryRenameEditor = (cat) => {
+    v96RenameTarget = cat;
+    const editor = document.getElementById("cat-rename-editor");
+    const label = document.getElementById("cat-rename-target-label");
+    const input = document.getElementById("cat-rename-new");
+    if (!editor || !input) return;
+    if (label) label.textContent = `「${cat}」の名前を変更`;
+    input.value = "";
+    editor.classList.remove("hidden");
+    input.focus();
+  };
+
+  window.closeCategoryRenameEditor = () => {
+    v96RenameTarget = "";
+    document.getElementById("cat-rename-editor")
+      ?.classList.add("hidden");
+    const input = document.getElementById("cat-rename-new");
+    if (input) input.value = "";
+  };
+
+  window.openCategoryTaxEditor = (cat) => {
+    const details = document.getElementById("prod-bulk-details");
+    if (details) details.open = true;
+    const scope = document.getElementById("bulk-tax-scope");
+    if (scope) scope.value = "category";
+    handleBulkTaxScopeChange();
+    const catSel = document.getElementById("bulk-tax-category");
+    if (catSel) catSel.value = cat;
+    updateBulkTaxTargetCount();
+    if (details && details.scrollIntoView) {
+      try {
+        details.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (_) {}
+    }
+  };
+
   function renderCategoryTaxPanel() {
-    const renameSel = document.getElementById("cat-rename-select");
     const bulkCatSel = document.getElementById("bulk-tax-category");
     const fromRateSel = document.getElementById("bulk-tax-from-rate");
-    if (!renameSel || !bulkCatSel || !fromRateSel) return;
+    if (!bulkCatSel || !fromRateSel) return;
     const categories = v94PanelCategories();
     const fillCategories = (sel) => {
       const prev = sel.value;
@@ -12603,7 +13106,6 @@ tr.prod-drag-over {
       });
       if (prev && categories.includes(prev)) sel.value = prev;
     };
-    fillCategories(renameSel);
     fillCategories(bulkCatSel);
     const rates = [...new Set((storeData.products || [])
       .map(p => normalizeTaxRate(p.taxRate)))].sort((a, b) => b - a);
@@ -12621,6 +13123,7 @@ tr.prod-drag-over {
       fromRateSel.value = prevRate;
     }
     handleBulkTaxScopeChange();
+    renderAdminCategoryList();
   }
 
   window.handleBulkTaxScopeChange = () => {
@@ -12687,7 +13190,7 @@ tr.prod-drag-over {
     if (v94CategoryTaxBusy) return;
     v94CategoryTaxBusy = true;
     try {
-      const oldName = document.getElementById("cat-rename-select")?.value || "";
+      const oldName = v96RenameTarget;
       const newName = (document.getElementById("cat-rename-new")?.value || "").trim();
       if (!oldName) return alert("変更するカテゴリを選択してください");
       if (!newName) return alert("新しいカテゴリ名を入力してください");
@@ -12775,8 +13278,7 @@ tr.prod-drag-over {
         document.getElementById("bulk-tax-category").value = newName;
         updateBulkTaxTargetCount();
       }
-      const renameSel = document.getElementById("cat-rename-select");
-      if (renameSel) renameSel.value = newName;
+      closeCategoryRenameEditor();
       renderAdminInventory();
       renderCategories();
       renderProducts();
@@ -12847,7 +13349,8 @@ tr.prod-drag-over {
   window.saveProduct = async () => {
     const id = document.getElementById("edit-prod-id").value;
     const name = document.getElementById("prod-name").value.trim();
-    const price = Math.round(Number(document.getElementById("prod-price").value));
+    const v95PriceRaw = document.getElementById("prod-price").value;
+    const price = Math.round(Number(v95PriceRaw));
     const catSelVal = document.getElementById("prod-cat-select")?.value ?? "";
     const catNewVal = (document.getElementById("prod-cat-new")?.value || "").trim();
     // An existing product without a category stays without one; a
@@ -12856,7 +13359,8 @@ tr.prod-drag-over {
     const category = catSelVal === "__new__" ? catNewVal
       : catSelVal.trim() ? catSelVal.trim()
       : id ? "" : v94DefaultCategory();
-    const stock = Math.floor(Number(document.getElementById("prod-stock").value));
+    const v95StockRaw = document.getElementById("prod-stock").value;
+    const stock = Math.floor(Number(v95StockRaw));
     const taxRate = getSelectedProductTaxRate();
 
     if (catSelVal === "__new__" && !catNewVal) {
@@ -12866,8 +13370,15 @@ tr.prod-drag-over {
       && v94ReservedCategoryNames.includes(catNewVal)) {
       return alert("その名前は使えません");
     }
-    if (!name || !Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || taxRate === null || taxRate > 100) {
+    if (!name || String(v95PriceRaw).trim() === "" || !Number.isFinite(price)
+      || price < 0 || price > 100000000
+      || String(v95StockRaw).trim() === "" || !Number.isFinite(stock)
+      || stock < 0 || stock > 100000000
+      || taxRate === null || taxRate > 100) {
       return alert("商品名・価格・在庫数・消費税率（0〜100%）を正しく入力してください");
+    }
+    if (id && !(storeData.products || []).some(p => p.id === id)) {
+      return alert("この商品は他の端末で削除されています。保存できませんでした。");
     }
 
     const v83Snap = v83StoreSnapshot();
@@ -12882,16 +13393,45 @@ tr.prod-drag-over {
     if (collectedOptions.error) return alert(collectedOptions.error);
     const options = collectedOptions.options;
     const memberPriceRaw = document.getElementById("prod-member-price")?.value;
-    const memberPrice = memberPriceRaw === "" || memberPriceRaw == null ? null : Math.max(0, Math.round(Number(memberPriceRaw) || 0));
+    if (memberPriceRaw !== "" && memberPriceRaw != null
+      && (!Number.isFinite(Number(memberPriceRaw)) || Number(memberPriceRaw) < 0)) {
+      return alert("会員価格を正しく入力してください");
+    }
+    const memberPrice = memberPriceRaw === "" || memberPriceRaw == null ? null : Math.round(Number(memberPriceRaw));
     const lowStockRaw = document.getElementById("prod-low-stock")?.value;
-    const lowStockThreshold = lowStockRaw === "" || lowStockRaw == null ? null : Math.max(0, Math.floor(Number(lowStockRaw) || 0));
+    if (lowStockRaw !== "" && lowStockRaw != null
+      && (!Number.isFinite(Number(lowStockRaw)) || Number(lowStockRaw) < 0)) {
+      return alert("在庫警告数を正しく入力してください");
+    }
+    const lowStockThreshold = lowStockRaw === "" || lowStockRaw == null ? null : Math.floor(Number(lowStockRaw));
+    if (barcode && (storeData.products || []).some(p =>
+      p.id !== id && String(p.barcode || "") === barcode)) {
+      return alert("同じバーコードの商品が既にあります");
+    }
     const soldOut = Boolean(document.getElementById("prod-sold-out")?.checked);
     if (id) {
       const target = storeData.products.find(p => p.id === id);
-      if (target) Object.assign(target, { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut });
+      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut };
+      if (v95EditProductSnapshot && String(v95EditProductSnapshot.id) === String(id)) {
+        // Only fields edited in this form overwrite; fields another
+        // terminal changed while the form was open keep their value.
+        Object.entries(v95FormValues).forEach(([v95Key, v95Val]) => {
+          const v95SnapVal = v95Key === "category"
+            ? String(v95EditProductSnapshot.category || "").trim()
+            : v95EditProductSnapshot[v95Key];
+          if (JSON.stringify(v95Val ?? null) !== JSON.stringify(v95SnapVal ?? null)) {
+            target[v95Key] = v95Val;
+            if (v95Key === "stock") v76AbsoluteStockIds.set(String(id), stock);
+          }
+        });
+      } else {
+        Object.assign(target, v95FormValues);
+        v76AbsoluteStockIds.set(String(id), stock);
+      }
+      v95EditProductSnapshot = null;
     } else {
       storeData.products.push({
-        id: "prod_" + Date.now(),
+        id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
         name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut
       });
     }
@@ -12958,11 +13498,11 @@ tr.prod-drag-over {
   window.exportProductsCsv = () => {
     const esc = (v) => {
       const s = String(v ?? "");
-      return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
     const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ"];
     (storeData.products || []).forEach(p => {
-      lines.push([p.name, p.price, p.category || "一般", p.stock ?? 0, p.barcode || "",
+      lines.push([p.name, p.price, p.category || "", p.stock ?? 0, p.barcode || "",
         p.taxRate ?? 10, p.memberPrice ?? "", p.lowStockThreshold ?? "",
         p.soldOut ? "売り切れ" : ""].map(esc).join(","));
     });
@@ -13003,52 +13543,119 @@ tr.prod-drag-over {
       return alert("CSVの1行目に「商品名」と「価格」が必要です");
     }
     const get = (row, key) => col[key] >= 0 ? String(row[col[key]] ?? "").trim() : "";
+    // undefined = column missing or cell blank: keep the existing
+    // product's value instead of overwriting with a default.
+    const numOrUndef = (raw) => {
+      if (raw === "") return undefined;
+      const v = Number(raw.replace(/[,¥円%]/g, ""));
+      return Number.isFinite(v) ? v : null; // null = invalid
+    };
     const csvItems = [];
     const errors = [];
+    const seenBarcodes = new Set();
+    const seenNameCat = new Set();
     rows.slice(1).forEach((row, idx) => {
+      const lineNo = idx + 2;
       const name = get(row, "name");
-      const price = Math.round(Number(get(row, "price").replace(/[,¥円]/g, "")));
-      if (!name || !Number.isFinite(price) || price < 0) {
-        errors.push(idx + 2);
+      const priceVal = numOrUndef(get(row, "price"));
+      const stockVal = numOrUndef(get(row, "stock"));
+      const taxVal = numOrUndef(get(row, "taxRate"));
+      const memberVal = numOrUndef(get(row, "memberPrice"));
+      const lowVal = numOrUndef(get(row, "lowStockThreshold"));
+      const category = get(row, "category");
+      const barcode = get(row, "barcode");
+      const soldOutRaw = get(row, "soldOut");
+      const invalid = !name
+        || priceVal === undefined || priceVal === null
+        || priceVal < 0 || priceVal > 100000000
+        || stockVal === null || (stockVal !== undefined
+          && (stockVal < 0 || stockVal > 100000000))
+        || taxVal === null || (taxVal !== undefined
+          && (taxVal < 0 || taxVal > 100))
+        || memberVal === null || (memberVal !== undefined && memberVal < 0)
+        || lowVal === null || (lowVal !== undefined && lowVal < 0)
+        || (category && v94ReservedCategoryNames.includes(category));
+      if (invalid) {
+        errors.push(lineNo);
         return;
       }
-      const stockRaw = get(row, "stock");
-      const taxRaw = get(row, "taxRate");
-      const memberRaw = get(row, "memberPrice");
-      const lowRaw = get(row, "lowStockThreshold");
+      const nameCatKey = `${name}\u0000${category}`;
+      if ((barcode && seenBarcodes.has(barcode))
+        || (category && seenNameCat.has(nameCatKey))) {
+        errors.push(lineNo);
+        return;
+      }
+      if (barcode) seenBarcodes.add(barcode);
+      if (category) seenNameCat.add(nameCatKey);
       csvItems.push({
-        name, price,
-        category: get(row, "category") || "一般",
-        stock: stockRaw === "" ? 0 : Math.floor(Number(stockRaw) || 0),
-        barcode: get(row, "barcode"),
-        taxRate: taxRaw === "" ? 10 : Math.min(100, Math.max(0, Number(taxRaw) || 0)),
-        memberPrice: memberRaw === "" ? null : Math.max(0, Math.round(Number(memberRaw) || 0)),
-        lowStockThreshold: lowRaw === "" ? null : Math.max(0, Math.floor(Number(lowRaw) || 0)),
-        soldOut: ["1", "true", "はい", "売り切れ", "○"].includes(get(row, "soldOut").toLowerCase())
+        name, price: Math.round(priceVal),
+        category: category || undefined,
+        stock: stockVal === undefined ? undefined : Math.floor(stockVal),
+        barcode: barcode || undefined,
+        taxRate: taxVal === undefined ? undefined : taxVal,
+        memberPrice: memberVal === undefined ? undefined : Math.round(memberVal),
+        lowStockThreshold: lowVal === undefined ? undefined : Math.floor(lowVal),
+        soldOut: soldOutRaw === "" ? undefined
+          : ["1", "true", "はい", "売り切れ", "○"].includes(soldOutRaw.toLowerCase())
       });
     });
-    if (!csvItems.length) return alert("取り込める商品がありませんでした");
-    if (!confirm(`${csvItems.length}件の商品を取り込みますか？\n同じバーコード、または同じ商品名＋カテゴリの商品は上書きされます。${errors.length ? `\n読み取れなかった行: ${errors.join(", ")}` : ""}`)) return;
+    if (!csvItems.length) {
+      return alert(`取り込める商品がありませんでした${errors.length ? `（読み取れなかった行: ${errors.join(", ")}）` : ""}`);
+    }
+    if (!confirm(`${csvItems.length}件の商品を取り込みますか？\n同じバーコード、または同じ商品名＋カテゴリの商品は上書きされます（空欄の項目は既存の値を残します）。${errors.length ? `\n読み取れなかった行: ${errors.join(", ")}` : ""}`)) return;
     const v83Snap = v83StoreSnapshot();
     if (!Array.isArray(storeData.categories)) storeData.categories = [];
+    if (!Array.isArray(storeData.products)) storeData.products = [];
     let added = 0, updated = 0;
-    csvItems.forEach(item => {
-      if (!storeData.categories.some(c =>
-        String((typeof c === "string" ? c : c?.name) ?? "").trim() === item.category)) {
-        storeData.categories.push(item.category);
+    const conflictLines = [];
+    csvItems.forEach((item, itemIdx) => {
+      const byBarcode = item.barcode
+        ? storeData.products.find(p => p.barcode && String(p.barcode) === item.barcode)
+        : null;
+      const byNameCat = item.category
+        ? storeData.products.find(p =>
+            p.name === item.name
+            && String(p.category || "").trim() === item.category)
+        : null;
+      const byNameOnly = !item.category && !byBarcode
+        ? storeData.products.filter(p => p.name === item.name)
+        : [];
+      if (byBarcode && byNameCat && byBarcode !== byNameCat) {
+        conflictLines.push(item.name);
+        return;
       }
-      const existing = storeData.products.find(p =>
-        (item.barcode && p.barcode && String(p.barcode) === item.barcode)
-        || (p.name === item.name && (p.category || "一般") === item.category));
+      const existing = byBarcode || byNameCat
+        || (byNameOnly.length === 1 ? byNameOnly[0] : null);
       if (existing) {
-        Object.assign(existing, item);
+        Object.entries(item).forEach(([k, v]) => {
+          if (v !== undefined) existing[k] = v;
+        });
+        if (item.stock !== undefined) {
+          v76AbsoluteStockIds.set(String(existing.id), item.stock);
+        }
         updated++;
       } else {
-        storeData.products.push({
-          id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
-          options: [], ...item
-        });
+        const created = {
+          id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+          options: [],
+          name: item.name, price: item.price,
+          category: item.category || v94DefaultCategory(),
+          stock: item.stock ?? 0,
+          barcode: item.barcode || "",
+          taxRate: item.taxRate ?? 10,
+          memberPrice: item.memberPrice ?? null,
+          lowStockThreshold: item.lowStockThreshold ?? null,
+          soldOut: Boolean(item.soldOut)
+        };
+        storeData.products.push(created);
         added++;
+      }
+      const finalCategory = existing
+        ? String(existing.category || "").trim()
+        : storeData.products[storeData.products.length - 1].category;
+      if (finalCategory && !storeData.categories.some(c =>
+        String((typeof c === "string" ? c : c?.name) ?? "").trim() === finalCategory)) {
+        storeData.categories.push(finalCategory);
       }
     });
     if (v83RevertStoreIfOverpaid(v83Snap)) {
@@ -13056,15 +13663,25 @@ tr.prod-drag-over {
       renderAdminInventory();
       return;
     }
-    await saveStoreData();
+    let v95SaveResult;
+    try {
+      v95SaveResult = await saveStoreData();
+    } catch (v95Err) {
+      console.error("[importProductsCsv]", v95Err);
+      renderAdminProducts();
+      renderAdminInventory();
+      return alert("CSV取込を保存できませんでした。通信状態を確認してください。");
+    }
     renderAdminProducts();
     renderAdminInventory();
     writeAuditLog("product_csv_import", `追加${added}件 更新${updated}件`);
-    alert(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）`);
+    alert(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）${conflictLines.length ? `\nバーコードと商品名が別商品を指すため取り込まなかった商品: ${conflictLines.join(", ")}` : ""}${v95PendingNote(v95SaveResult)}`);
   };
 
   window.editProduct = (idx) => {
     const p = storeData.products[idx];
+    if (!p) return;
+    v95EditProductSnapshot = JSON.parse(JSON.stringify(p));
     document.getElementById("edit-prod-id").value = p.id;
     document.getElementById("prod-name").value = p.name;
     document.getElementById("prod-price").value = p.price;
@@ -13077,6 +13694,16 @@ tr.prod-drag-over {
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = p.lowStockThreshold ?? "";
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = Boolean(p.soldOut);
     setProductTaxFormValue(p.taxRate);
+    const v96FormDetails = document.getElementById("prod-form-details");
+    if (v96FormDetails) {
+      v96FormDetails.open = true;
+      if (v96FormDetails.scrollIntoView) {
+        try {
+          v96FormDetails.scrollIntoView(
+            { behavior: "smooth", block: "start" });
+        } catch (_) {}
+      }
+    }
   };
 
   window.deleteProduct = async (idx) => {
@@ -13126,18 +13753,29 @@ tr.prod-drag-over {
     console.log("[updateProductStockFromInventory] productId:", productId);
     const inputEl = document.getElementById(`inv-input-${productId}`);
     if (!inputEl) return;
+    if (String(inputEl.value).trim() === "") {
+      return alert("0以上の数値を入力してください");
+    }
     const nextStock = Number(inputEl.value);
-    if (!Number.isFinite(nextStock) || nextStock < 0) return alert("0以上の数値を入力してください");
+    if (!Number.isFinite(nextStock) || nextStock < 0 || nextStock > 100000000) return alert("0以上の数値を入力してください");
 
     const prod = storeData.products.find(p => p.id === productId);
     if (!prod) return;
     prod.stock = Math.floor(nextStock);
-    v76AbsoluteStockIds.add(String(productId));
+    v76AbsoluteStockIds.set(String(productId), prod.stock);
 
-    await saveStoreData();
+    let v95SaveResult;
+    try {
+      v95SaveResult = await saveStoreData();
+    } catch (v95Err) {
+      console.error("[updateProductStockFromInventory]", v95Err);
+      renderAdminInventory();
+      return alert("在庫を保存できませんでした。通信状態を確認してください。");
+    }
     renderAdminInventory();
     renderAdminProducts();
-    alert(`${prod.name} の在庫を ${prod.stock} に更新しました。`);
+    const v95SavedProd = (storeData.products || []).find(p => p.id === productId);
+    alert(`${prod.name} の在庫を ${v95SavedProd ? v95SavedProd.stock : prod.stock} に更新しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   // 初期化タブ操作（モーダルを開かず管理画面内で完結）
@@ -13356,9 +13994,13 @@ tr.prod-drag-over {
   };
 
   window.deleteAllSalesData = async () => {
+    if (!confirmMemberDataChange("販売履歴の全削除")) return;
     if (v83BlockIfPaid("販売履歴をすべて削除する")) return;
     if (!confirm("すべての販売履歴を削除しますか？この操作は元に戻せません。")) return;
+    const v95QueueCount = loadPosOfflineQueue().length;
+    if (v95QueueCount > 0 && !confirm(`未送信データが${v95QueueCount}件あります。削除後に同期されると販売履歴が復活するため、未送信データも一緒に削除しますか？`)) return;
     await deleteAllSalesDocuments();
+    if (v95QueueCount > 0) savePosOfflineQueue([]);
     await renderAdminSales();
     alert("すべての販売履歴を削除しました。");
   };
@@ -13403,6 +14045,14 @@ tr.prod-drag-over {
 
   window.downloadBackupFile = async () => {
     const type = document.getElementById("backup-type-select")?.value || "all";
+    if (!["all", "products_only", "members_only"].includes(type)) {
+      return alert("バックアップの種類を選択してください。");
+    }
+    const v95QueueCount = loadPosOfflineQueue().length;
+    if ((v95QueueCount > 0 || v75bStoreSavePending)
+      && !confirm(`未送信データが${v95QueueCount}件あります。このまま取得すると、未送信分の会計・在庫がバックアップに含まれない場合があります。続けますか？`)) {
+      return;
+    }
     const payload = {
       app: "rapiregi",
       version: 2,
@@ -13412,9 +14062,14 @@ tr.prod-drag-over {
     };
     try {
       if (type === "all" || type === "products_only") {
-        payload.storeSettings = sanitizeStoreDataForBackup(storeData);
-        payload.products = Array.isArray(storeData.products) ? storeData.products : [];
-        payload.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
+        // Deep copies: settings/products must be the state at export
+        // time, not whatever local state is when JSON is written.
+        payload.storeSettings = JSON.parse(JSON.stringify(
+          sanitizeStoreDataForBackup(storeData)));
+        payload.products = JSON.parse(JSON.stringify(
+          Array.isArray(storeData.products) ? storeData.products : []));
+        payload.categories = JSON.parse(JSON.stringify(
+          Array.isArray(storeData.categories) ? storeData.categories : []));
       }
       if (type === "all") {
         payload.sales = await fetchCollectionForBackup("sales");
@@ -13441,7 +14096,10 @@ tr.prod-drag-over {
     writeAuditLog("backup_download", type);
   };
 
+  let v95BackupImportBusy = false;
   window.importBackupFile = async () => {
+    if (v95BackupImportBusy) return;
+    if (!confirmMemberDataChange("バックアップの取込")) return;
     if (v83BlockIfPaid("バックアップを取り込む")) return;
     const fileInput = document.getElementById("backup-file-input");
     const file = fileInput?.files?.[0];
@@ -13462,15 +14120,23 @@ tr.prod-drag-over {
       Array.isArray(data.members) ? `会員${data.members.length}件` : "",
       Array.isArray(data.auditLogs) ? `操作履歴${data.auditLogs.length}件` : ""
     ].filter(Boolean).join(" / ");
+    const v95StoreMismatch = data.storeId && storeId
+      && String(data.storeId) !== String(storeId);
     if (!confirm(`バックアップを取り込みますか？
 ${counts}
-既存データは消さず、同じIDのものは取り込みません。`)) return;
+既存データは消さず、同じIDのものは取り込みません。設定はバックアップの内容で上書きされます（残高6か月失効の設定は現在のまま変わりません）。${v95StoreMismatch ? "\n注意: このバックアップは別の店舗のものです。会員残高などがこの店舗にも入ります。" : ""}`)) return;
+    v95BackupImportBusy = true;
+    const v95ImportCounts = { products: 0, sales: 0, orders: 0, auditLogs: 0, members: 0 };
+    try {
 
     if (data.storeSettings && typeof data.storeSettings === "object") {
       const keepKeys = [
         "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
         "staffPass", "mobileOrderQrToken", "staffQrSettings",
-        "permissionsEnabled", "staffRoles"
+        "permissionsEnabled", "staffRoles",
+        // The 6-month expiry switch has a deliberate three-step
+        // confirmation; a backup file must not flip it silently.
+        "balanceExpiryEnabled", "balanceExpiryEnabledAt"
       ];
       const merged = { ...storeData };
       for (const [k, v] of Object.entries(data.storeSettings)) {
@@ -13503,9 +14169,20 @@ ${counts}
         if (!p || typeof p !== "object" || !p.name) continue;
         if (p.id && usedIds.has(String(p.id))) continue;
         const copy = { ...p };
-        if (!copy.id) copy.id = `prod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        if (!copy.id) {
+          copy.id = `prod_import_${v75aHashText(JSON.stringify(copy))}`;
+          if (usedIds.has(String(copy.id))) continue;
+        }
+        // Reject broken numeric fields instead of importing them.
+        copy.price = Math.max(0, Math.round(Number(copy.price) || 0));
+        copy.stock = Math.max(0, Math.floor(Number(copy.stock) || 0));
+        copy.taxRate = Math.min(100, Math.max(0, Number(copy.taxRate ?? 10) || 0));
+        if (copy.memberPrice != null) {
+          copy.memberPrice = Math.max(0, Math.round(Number(copy.memberPrice) || 0));
+        }
         usedIds.add(String(copy.id));
         storeData.products.push(copy);
+        v95ImportCounts.products++;
       }
     }
     const importCollection = async (name, rows) => {
@@ -13519,16 +14196,19 @@ ${counts}
         let docId = String(copy.id || "");
         delete copy.id;
         if (docId && usedIds.has(docId)) continue;
-        if (!docId) docId = `${name}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        // Deterministic id for id-less rows: re-importing the same
+        // file must not duplicate sales/orders.
+        if (!docId) docId = `${name}_import_${v75aHashText(JSON.stringify(copy))}`;
+        if (usedIds.has(docId)) continue;
         usedIds.add(docId);
         await setDoc(doc(db, "stores", storeId, name, docId), copy);
         added++;
       }
       return added;
     };
-    await importCollection("sales", data.sales);
-    await importCollection("orders", data.orders);
-    await importCollection("auditLogs", data.auditLogs);
+    v95ImportCounts.sales = await importCollection("sales", data.sales);
+    v95ImportCounts.orders = await importCollection("orders", data.orders);
+    v95ImportCounts.auditLogs = await importCollection("auditLogs", data.auditLogs);
 
     if (Array.isArray(data.members) && storeId) {
       const existingSnap = await getDocs(collection(db, "stores", storeId, "members"));
@@ -13560,6 +14240,14 @@ ${counts}
         delete copy.gender;
         delete copy.birthdate;
         delete copy.qrToken;
+        // Clamp broken money fields: a negative reservation would
+        // let the member spend more than the balance.
+        copy.balance = Math.max(0, Math.round(Number(copy.balance) || 0));
+        copy.points = Math.max(0, Math.round(Number(copy.points) || 0));
+        copy.reservedBalance = Math.min(copy.balance,
+          Math.max(0, Math.round(Number(copy.reservedBalance) || 0)));
+        copy.reservedPoints = Math.min(copy.points,
+          Math.max(0, Math.round(Number(copy.reservedPoints) || 0)));
         copy.importedAt = new Date().toISOString();
         usedMemberIds.add(docId);
         usedCodes.add(String(copy.memberCode));
@@ -13573,11 +14261,12 @@ ${counts}
           await setDoc(doc(db, "stores", storeId, "members", docId, "logs", logId), logCopy);
         }
         await syncMemberQrLookup({ id: docId, ...copy, qrToken: profile.qrToken });
+        v95ImportCounts.members++;
       }
     }
 
     resetAutoDiscountForm();
-    await saveStoreData();
+    const v95SaveResult = await saveStoreData();
     renderAdminDiscounts();
     renderCart();
     updateCheckoutDisplay();
@@ -13587,12 +14276,21 @@ ${counts}
     if (typeof renderAdminSales === "function") await renderAdminSales();
     fileInput.value = "";
     writeAuditLog("backup_import", counts);
-    alert("バックアップを取り込みました。");
+    alert(`バックアップを取り込みました。（追加: 商品${v95ImportCounts.products}件 / 販売履歴${v95ImportCounts.sales}件 / 注文${v95ImportCounts.orders}件 / 会員${v95ImportCounts.members}件 / 操作履歴${v95ImportCounts.auditLogs}件。同じID・会員番号のものは取り込んでいません）${v95ImportCounts.members ? "\n取り込んだ会員のQRコードは再発行が必要です。" : ""}${v95PendingNote(v95SaveResult)}`);
+    } catch (v95Err) {
+      console.error("[importBackupFile]", v95Err);
+      alert(`バックアップの取込が途中で失敗しました。取り込み済みの分（商品${v95ImportCounts.products}件 / 販売履歴${v95ImportCounts.sales}件 / 注文${v95ImportCounts.orders}件 / 会員${v95ImportCounts.members}件）は残っています。通信状態を確認して、同じファイルをもう一度取り込んでください（取り込み済みのものは重複しません）。`);
+    } finally {
+      v95BackupImportBusy = false;
+    }
   };
 
   window.resetAllStoreData = async () => {
+    if (!confirmMemberDataChange("全データの初期化")) return;
     if (v83BlockIfPaid("全データを初期化する")) return;
     if (!confirm("全データを初期化しますか？設定・商品・販売履歴・注文・会員・操作履歴がすべて消えます。この操作は元に戻せません。")) return;
+    const v95QueueCount = loadPosOfflineQueue().length;
+    if (v95QueueCount > 0 && !confirm(`未送信データが${v95QueueCount}件あります。初期化後に同期されると販売履歴が復活するため、未送信データも一緒に削除しますか？`)) return;
     try {
       // Fetch every collection first: if any read fails, nothing has
       // been deleted yet and the reset can be retried cleanly.
@@ -13625,6 +14323,7 @@ ${counts}
           .catch(() => {});
       }
       v76ClearPendingStore();
+      savePosOfflineQueue([]);
       storeData = createDefaultStoreData();
       setDeviceCurrentCashier("");
       const { currentCashier, ...sharedStoreData } = storeData;
@@ -14077,9 +14776,13 @@ ${counts}
 
   window.addPresetDiscount = async () => {
     const name = document.getElementById("preset-disc-name").value.trim();
-    const value = Number(document.getElementById("preset-disc-val").value);
+    const v95PresetRaw = document.getElementById("preset-disc-val").value;
+    const value = Number(v95PresetRaw);
     const type = document.getElementById("preset-disc-type").value;
-    if (!name || value <= 0) return alert("正しく入力してください");
+    if (!name || String(v95PresetRaw).trim() === "" || !Number.isFinite(value)
+      || value <= 0 || (type === "percent" && value > 100)) {
+      return alert("正しく入力してください（%は100以下）");
+    }
     storeData.presetDiscounts.push({ name, value, type });
     document.getElementById("preset-disc-name").value = "";
     document.getElementById("preset-disc-val").value = "";
@@ -14088,7 +14791,11 @@ ${counts}
   };
 
   window.deletePresetDiscount = async (idx) => {
+    if (!storeData.presetDiscounts?.[idx]) return;
     storeData.presetDiscounts.splice(idx, 1);
+    // Re-render before awaiting so a double tap cannot delete the
+    // next row through the stale index.
+    renderAdminDiscounts();
     await saveStoreData();
     renderAdminDiscounts();
   };
@@ -14290,7 +14997,9 @@ ${counts}
       && storeData.autoDiscounts?.[idx]?.id === editingAutoDiscountId) {
       resetAutoDiscountForm();
     }
+    if (!storeData.autoDiscounts?.[idx]) return;
     storeData.autoDiscounts.splice(idx, 1);
+    renderAdminDiscounts();
     if (v83RevertStoreIfOverpaid(v83Snap)) {
       renderAdminDiscounts();
       return;
@@ -14380,6 +15089,11 @@ ${counts}
   window.addPaymentMethod = async () => {
     const val = document.getElementById("new-pay-method").value.trim();
     if (!val) return;
+    // Standard names are settled as cash / member balance / points;
+    // a custom method with the same name would be miscounted.
+    if (["現金", "カード残高利用", "ポイント利用"].includes(val)) {
+      return alert("その名前は標準の支払い方法のため追加できません");
+    }
     if (!storeData.paymentMethods.includes(val)) {
       storeData.paymentMethods.push(val);
     }
@@ -14395,10 +15109,12 @@ ${counts}
 
   window.deletePaymentMethod = async (idx) => {
     const removed = storeData.paymentMethods[idx];
+    if (!removed) return;
     storeData.paymentMethods.splice(idx, 1);
     if (Array.isArray(storeData.selfCheckoutPaymentMethods) && removed) {
       storeData.selfCheckoutPaymentMethods = storeData.selfCheckoutPaymentMethods.filter(m => m !== removed);
     }
+    renderAdminPayments();
     await saveStoreData();
     renderAdminPayments();
   };
@@ -14457,8 +15173,10 @@ ${counts}
   }
 
   let v75dOrdersFetchFailed = false;
+  let v95SalesFetchFailed = false;
   async function v75dRefreshSalesForOutput() {
     await renderAdminSales();
+    if (v95SalesFetchFailed) throw new Error("販売履歴を取得できませんでした");
     if (v75dOrdersFetchFailed) throw new Error("予約注文を取得できませんでした");
     const v75dHasFilter = Boolean(
       document.getElementById("sales-filter-start")?.value
@@ -14472,8 +15190,17 @@ ${counts}
 
   async function renderAdminSales() {
     v75dOrdersFetchFailed = false;
+    v95SalesFetchFailed = false;
     const [salesSnap, ordersSnap] = await Promise.all([
-      getDocs(query(collection(db, "stores", storeId, "sales"), orderBy("createdAt", "desc"))),
+      // No orderBy: Firestore excludes documents missing createdAt,
+      // which would hide legacy/imported sales from history/Excel.
+      // Sorting happens client-side below. A fetch failure must not
+      // stop the whole admin modal from opening.
+      getDocs(collection(db, "stores", storeId, "sales")).catch(e => {
+        console.error("[renderAdminSales sales]", e);
+        v95SalesFetchFailed = true;
+        return { docs: [] };
+      }),
       getDocs(collection(db, "stores", storeId, "orders")).catch(e => {
         console.error("[renderAdminSales orders]", e);
         v75dOrdersFetchFailed = true;
@@ -14488,14 +15215,32 @@ ${counts}
       .filter(order =>
         ["pending", "preparing", "ready"].includes(order.status)
         && ["paid", "partial"].includes(order.paymentStatus)
-        && Number(order.totalAmount || 0) > 0
         && !order.saleTransactionId
         && !confirmedOrderIds.has(order.id))
       .map(reservationSaleFromOrder);
     loadedSales = [...confirmedSales, ...reservationSales]
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     filteredSales = [...loadedSales];
-    renderSalesTable(filteredSales);
+    // Keep an active filter applied across re-renders (admin reopen,
+    // refund, settlement toggle) instead of silently showing all.
+    const v95HasFilter = Boolean(
+      document.getElementById("sales-filter-start")?.value
+      || document.getElementById("sales-filter-end")?.value
+      || document.getElementById("sales-filter-txid")?.value
+      || document.getElementById("sales-filter-member")?.value);
+    if (v95HasFilter && typeof window.applySalesFilter === "function") {
+      window.applySalesFilter();
+    } else {
+      renderSalesTable(filteredSales);
+    }
+    if (v95SalesFetchFailed || v75dOrdersFetchFailed) {
+      const v95Summary = document.getElementById("sales-summary");
+      if (v95Summary) {
+        v95Summary.textContent += v95SalesFetchFailed
+          ? " / 販売履歴を取得できませんでした"
+          : " / 予約注文を取得できませんでした（予約は表示されていません）";
+      }
+    }
   }
 
   window.openSaleMember = async (idx, allocIdx = null) => {
@@ -14629,12 +15374,12 @@ ${counts}
 
     const cashlessList = getCashlessPayments(sale);
     const cashlessDetailHtml = cashlessList.length > 0
-      ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${((sale.refunded ? -1 : 1) * Math.round(Number(p.amount || 0))).toLocaleString()}</li>`).join("")
+      ? cashlessList.map(p => `<li>${escapeHtml(p.method)}: ¥${(((sale.refunded && !sale.isResetRefund) ? -1 : 1) * Math.round(Number(p.amount || 0))).toLocaleString()}</li>`).join("")
       : "<li>該当なし</li>";
     const settlementStatus = formatCashlessSettlementStatus(sale);
     const canToggleSettlement = !sale.refunded && !sale.isReservationSale && cashlessList.some(p => p.method !== "カード残高利用" && p.method !== "ポイント利用");
     const settlementBtnHtml = canToggleSettlement
-      ? `<button type="button" style="margin-left: 8px; padding: 2px 8px; font-size: 12px;" onclick="toggleCashlessSettlement(${idx}); openSaleDetailModal(${idx});">入金状態切替</button>`
+      ? `<button type="button" style="margin-left: 8px; padding: 2px 8px; font-size: 12px;" onclick="toggleCashlessSettlement(${idx})">入金状態切替</button>`
       : "";
 
     document.getElementById("sale-detail-body").innerHTML = `
@@ -14702,7 +15447,7 @@ ${counts}
     const txQuery = (document.getElementById("sales-filter-txid")?.value || "").trim().toLowerCase();
     const memberQuery = (document.getElementById("sales-filter-member")?.value || "").trim().toLowerCase();
     const startTime = startVal ? new Date(startVal).getTime() : -Infinity;
-    const endTime = endVal ? new Date(endVal).getTime() : Infinity;
+    const endTime = endVal ? new Date(endVal).getTime() + 59999 : Infinity;
 
     filteredSales = loadedSales.filter(s => {
       const t = new Date(s.createdAt).getTime();
@@ -14801,10 +15546,12 @@ ${counts}
     return sale.payments.filter(p => p && p.method && p.method !== "現金" && Math.round(Number(p.amount || 0)) > 0);
   }
 
-  function formatCashlessBreakdownText(sale) {
+  function formatCashlessBreakdownText(sale, signOverride) {
     const list = getCashlessPayments(sale);
     if (list.length === 0) return "-";
-    const sign = sale.refunded ? -1 : 1;
+    const sign = signOverride !== undefined
+      ? signOverride
+      : (sale.refunded && !sale.isResetRefund ? -1 : 1);
     return list.map(p => `${p.method}: ¥${(sign * Math.round(Number(p.amount || 0))).toLocaleString()}`).join(" / ");
   }
 
@@ -14823,15 +15570,29 @@ ${counts}
 
   window.toggleCashlessSettlement = async (idx) => {
     const sale = loadedSales[idx];
-    if (!sale || !sale.id) return;
+    if (!sale || !sale.id || sale.isOrderOnlySale || sale.isReservationSale) return;
+    if (!confirmMemberDataChange("入金状態の切替")) return;
+    const v95SaleId = sale.id;
     const current = formatCashlessSettlementStatus(sale);
     const nextStatus = current === "入金確認済" ? "unconfirmed" : "settled";
-    await updateDoc(doc(db, "stores", storeId, "sales", sale.id), {
-      cashlessSettlementStatus: nextStatus
-    });
+    try {
+      await updateDoc(doc(db, "stores", storeId, "sales", v95SaleId), {
+        cashlessSettlementStatus: nextStatus
+      });
+    } catch (v95Err) {
+      console.error("[toggleCashlessSettlement]", v95Err);
+      return alert("入金状態を切り替えられませんでした。通信状態を確認してください。");
+    }
     sale.cashlessSettlementStatus = nextStatus;
     if (typeof renderAdminSales === "function") {
       await renderAdminSales();
+    }
+    // Reopen the same sale by id: indexes shift when another
+    // terminal's sale lands at the top during the update.
+    const v95NewIdx = loadedSales.findIndex(s => s.id === v95SaleId);
+    if (v95NewIdx >= 0
+      && !document.getElementById("sale-detail-modal")?.classList.contains("hidden")) {
+      window.openSaleDetailModal(v95NewIdx);
     }
   };
 
@@ -14918,6 +15679,9 @@ ${counts}
   }
 
   window.exportSalesToExcel = async () => {
+    if (typeof XLSX === "undefined") {
+      return alert("Excel出力の部品を読み込めませんでした。通信状態を確認して画面を再読み込みしてください。");
+    }
     const hasSalesFilter = Boolean(
       document.getElementById("sales-filter-start").value
       || document.getElementById("sales-filter-end").value
@@ -14932,14 +15696,30 @@ ${counts}
     const v76StartVal = document.getElementById("sales-filter-start").value;
     const v76EndVal = document.getElementById("sales-filter-end").value;
     const v76PeriodStart = v76StartVal ? new Date(v76StartVal).getTime() : -Infinity;
-    const v76PeriodEnd = v76EndVal ? new Date(v76EndVal).getTime() : Infinity;
+    const v76PeriodEnd = v76EndVal ? new Date(v76EndVal).getTime() + 59999 : Infinity;
     let sourceRows = hasSalesFilter ? filteredSales : loadedSales;
     if (v76StartVal || v76EndVal) {
       // Include sales refunded inside the period even when created
       // before it, so the refund is not lost from the totals.
       const v76SeenIds = new Set(sourceRows.map(s => s.id));
+      const v95TxQuery = (document.getElementById("sales-filter-txid")?.value || "").trim().toLowerCase();
+      const v95MemberQuery = (document.getElementById("sales-filter-member")?.value || "").trim().toLowerCase();
       loadedSales.forEach(s => {
         if (v76SeenIds.has(s.id) || !s.refunded || !s.refundedAt) return;
+        // Refunds pulled in by period must still obey the
+        // transaction/member filters.
+        if (v95TxQuery
+          && !String(s.transactionId || "").toLowerCase().includes(v95TxQuery)
+          && !(s.orderCodes || []).join(" ").toLowerCase().includes(v95TxQuery)) return;
+        if (v95MemberQuery) {
+          const v95MemberText = [s.memberName, s.memberCode, s.memberId,
+            ...(Array.isArray(s.memberAllocations)
+              ? s.memberAllocations.flatMap(a => [a.memberName, a.memberCode, a.memberId]) : []),
+            ...(Array.isArray(s.payments)
+              ? s.payments.flatMap(p => [p.memberName, p.memberCode, p.memberId]) : [])]
+            .filter(Boolean).join(" ").toLowerCase();
+          if (!v95MemberText.includes(v95MemberQuery)) return;
+        }
         const v76RefundTime = new Date(s.refundedAt).getTime();
         if (v76RefundTime >= v76PeriodStart && v76RefundTime <= v76PeriodEnd) {
           sourceRows = [...sourceRows, s];
@@ -14994,7 +15774,7 @@ ${counts}
       });
       row["過払い払い戻し額"] = Math.round(Number(s.overpaymentRefundTotal || 0)) * sign;
       row["支払方法"] = s.paymentMethod || "";
-      row["キャッシュレス内訳"] = formatCashlessBreakdownText(s);
+      row["キャッシュレス内訳"] = formatCashlessBreakdownText(s, sign);
       row["状態"] = saleStatusLabel(s);
       return row;
     });
@@ -15692,6 +16472,7 @@ ${counts}
   window.refundSale = async (idx) => {
     const sale = loadedSales[idx];
     if (!sale) return;
+    if (!confirmMemberDataChange("販売履歴の払い戻し")) return;
     const v80RefundAllocs = (Array.isArray(sale.memberAllocations) && sale.memberAllocations.length)
       ? sale.memberAllocations
       : (sale.memberCode ? [{
@@ -15761,6 +16542,10 @@ ${counts}
     syncRevenueStampSettingsUI();
     const passInput = document.getElementById("ops-staff-pass");
     if (passInput) passInput.value = storeData.staffPass || "";
+    v95SnapshotForm("store", ["set-store-name", "set-store-address",
+      "set-store-phone", "set-invoice-no", "set-receipt-footer",
+      "set-revenue-stamp-enabled", "set-receipt-discount-names",
+      "set-revenue-stamp-mode", "set-revenue-stamp-office"]);
   }
 
   window.saveSelfCheckoutPasscode = async () => {
@@ -15867,9 +16652,18 @@ ${counts}
     if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
     if (byId("set-balance-expiry-enabled")) byId("set-balance-expiry-enabled").checked = Boolean(storeData.balanceExpiryEnabled);
     renderBalanceLegalWarning();
+    v95SnapshotForm("memberCard", ["set-point-rate",
+      "set-point-card-enabled", "set-balance-card-enabled",
+      "feature-point-expiry-days", "set-balance-expiry-enabled"]);
   }
+  let v95MemberCardSaveBusy = false;
   window.saveMemberCardSettings = async () => {
-    const wantExpiry = Boolean(byId("set-balance-expiry-enabled")?.checked);
+    if (v95MemberCardSaveBusy) return;
+    // An untouched expiry checkbox in a stale form must not flip the
+    // setting another terminal just changed.
+    const wantExpiry = v95FormChanged("memberCard", "set-balance-expiry-enabled")
+      ? Boolean(byId("set-balance-expiry-enabled")?.checked)
+      : Boolean(storeData.balanceExpiryEnabled);
     if (wantExpiry && !storeData.balanceExpiryEnabled) {
       const ok1 = confirm("残高をチャージから6か月で失効させる設定をONにします。\n\n・既存の残高も、ONにした日から6か月後に失効します\n・失効した残高は元に戻せません\n・お客様への事前の案内が必要です\n\n本当にONにしますか？");
       if (!ok1) { renderMemberCardSettings(); return; }
@@ -15883,11 +16677,40 @@ ${counts}
         renderMemberCardSettings(); return;
       }
     }
-    const rateVal = Number(byId("set-point-rate")?.value);
-    storeData.pointRatePercent = Number.isFinite(rateVal) && rateVal >= 0 ? Math.min(100, rateVal) : 1;
-    storeData.pointCardEnabled = Boolean(byId("set-point-card-enabled")?.checked);
-    storeData.balanceCardEnabled = Boolean(byId("set-balance-card-enabled")?.checked);
-    storeData.pointExpiryDays = Math.max(0, Math.floor(Number(byId("feature-point-expiry-days")?.value || 0)));
+    const v95RateRaw = byId("set-point-rate")?.value;
+    const rateVal = Number(v95RateRaw);
+    if (v95FormChanged("memberCard", "set-point-rate")
+      && (String(v95RateRaw ?? "").trim() === "" || !Number.isFinite(rateVal)
+        || rateVal < 0 || rateVal > 100)) {
+      return alert("ポイント付与率は0〜100%で入力してください");
+    }
+    const v95PointExpiryRaw = byId("feature-point-expiry-days")?.value;
+    if (v95FormChanged("memberCard", "feature-point-expiry-days")
+      && (String(v95PointExpiryRaw ?? "").trim() === ""
+        || !Number.isFinite(Number(v95PointExpiryRaw))
+        || Number(v95PointExpiryRaw) < 0 || Number(v95PointExpiryRaw) > 36500)) {
+      return alert("ポイント有効期限（日数）を正しく入力してください");
+    }
+    v95MemberCardSaveBusy = true;
+    const v95PrevCardSettings = {
+      pointRatePercent: storeData.pointRatePercent,
+      pointCardEnabled: storeData.pointCardEnabled,
+      balanceCardEnabled: storeData.balanceCardEnabled,
+      pointExpiryDays: storeData.pointExpiryDays
+    };
+    try {
+    if (v95FormChanged("memberCard", "set-point-rate")) {
+      storeData.pointRatePercent = rateVal;
+    }
+    if (v95FormChanged("memberCard", "set-point-card-enabled")) {
+      storeData.pointCardEnabled = Boolean(byId("set-point-card-enabled")?.checked);
+    }
+    if (v95FormChanged("memberCard", "set-balance-card-enabled")) {
+      storeData.balanceCardEnabled = Boolean(byId("set-balance-card-enabled")?.checked);
+    }
+    if (v95FormChanged("memberCard", "feature-point-expiry-days")) {
+      storeData.pointExpiryDays = Math.floor(Number(v95PointExpiryRaw));
+    }
     const expiryChanged = wantExpiry !== Boolean(storeData.balanceExpiryEnabled);
     if (wantExpiry && expiryChanged) {
       // Existing balance expires 6 months from today, including lots
@@ -15908,13 +16731,21 @@ ${counts}
         storeData.balanceExpiryEnabledAt = v76EnabledAt.toISOString();
       } catch (v76Err) {
         console.error("[balance expiry re-ON]", v76Err);
+        Object.assign(storeData, v95PrevCardSettings);
         alert("既存残高の期限を更新できませんでした。設定は変更されませんでした。通信状況を確認してください。");
         renderMemberCardSettings();
         return;
       }
     }
     storeData.balanceExpiryEnabled = wantExpiry;
-    await saveStoreData();
+    let v95SaveResult;
+    try {
+      v95SaveResult = await saveStoreData();
+    } catch (v95Err) {
+      console.error("[saveMemberCardSettings]", v95Err);
+      renderMemberCardSettings();
+      return alert("会員カード設定を保存できませんでした。通信状態を確認してください。");
+    }
     if (expiryChanged) {
       writeAuditLog("member_balance_expiry_settings", wantExpiry
         ? "残高6か月失効をONにした（既存残高はON日から6か月後に失効）"
@@ -15925,23 +16756,41 @@ ${counts}
     renderManagedMember();
     syncFeatureUi();
     writeAuditLog("member_card_settings", `ポイント:${storeData.pointCardEnabled} 残高:${storeData.balanceCardEnabled} 付与率:${storeData.pointRatePercent}%`);
-    alert("会員カード設定を保存しました。");
+    alert(`会員カード設定を保存しました。${v95PendingNote(v95SaveResult)}`);
+    } finally {
+      v95MemberCardSaveBusy = false;
+    }
   };
 
   window.saveStoreSettings = async () => {
-    storeData.name = document.getElementById("set-store-name").value.trim();
-    storeData.address = document.getElementById("set-store-address").value.trim();
-    storeData.phone = document.getElementById("set-store-phone").value.trim();
-    storeData.invoiceNo = document.getElementById("set-invoice-no").value.trim();
-    storeData.receiptFooter = document.getElementById("set-receipt-footer").value.trim();
-    storeData.revenueStampEnabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
-    storeData.receiptDiscountNamesEnabled = Boolean(document.getElementById("set-receipt-discount-names")?.checked);
-    storeData.revenueStampMode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
-    storeData.revenueStampOffice = (document.getElementById("set-revenue-stamp-office")?.value || "").trim();
+    const v95Values = {
+      name: ["set-store-name", document.getElementById("set-store-name").value.trim()],
+      address: ["set-store-address", document.getElementById("set-store-address").value.trim()],
+      phone: ["set-store-phone", document.getElementById("set-store-phone").value.trim()],
+      invoiceNo: ["set-invoice-no", document.getElementById("set-invoice-no").value.trim()],
+      receiptFooter: ["set-receipt-footer", document.getElementById("set-receipt-footer").value.trim()],
+      revenueStampEnabled: ["set-revenue-stamp-enabled", Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked)],
+      receiptDiscountNamesEnabled: ["set-receipt-discount-names", Boolean(document.getElementById("set-receipt-discount-names")?.checked)],
+      revenueStampMode: ["set-revenue-stamp-mode", document.getElementById("set-revenue-stamp-mode")?.value || "box"],
+      revenueStampOffice: ["set-revenue-stamp-office", (document.getElementById("set-revenue-stamp-office")?.value || "").trim()]
+    };
+    if (v95FormChanged("store", "set-store-name") && !v95Values.name[1]) {
+      return alert("店舗名を入力してください");
+    }
+    Object.entries(v95Values).forEach(([v95Key, [v95Id, v95Val]]) => {
+      if (v95FormChanged("store", v95Id)) storeData[v95Key] = v95Val;
+    });
     renderMemberCheckoutStatus();
-    await saveStoreData();
+    let v95SaveResult;
+    try {
+      v95SaveResult = await saveStoreData();
+    } catch (v95Err) {
+      console.error("[saveStoreSettings]", v95Err);
+      return alert("店舗設定を保存できませんでした。通信状態を確認してください。");
+    }
+    v95SnapshotForm("store", Object.values(v95Values).map(([v95Id]) => v95Id));
     writeAuditLog("store_settings", "店舗・レシート設定を保存");
-    alert("店舗設定を保存しました。");
+    alert(`店舗設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   // =========================================================================
@@ -16843,6 +17692,18 @@ ${counts}
       sum + Math.round(Number(o.priceDelta || 0)) * Math.max(0, Math.floor(Number(o.qty ?? 1)) || 0), 0);
   }
 
+  function v96UpdateOptionSummaryLabel() {
+    const label = byId("prod-option-summary-label");
+    if (!label) return;
+    const list = byId("prod-option-editor-list");
+    const count = list
+      ? [...list.querySelectorAll('[data-option-field="name"]')]
+        .filter(input => input.value.trim()).length
+      : 0;
+    label.textContent = count
+      ? `商品オプション（${count}件）` : "商品オプション";
+  }
+
   function createProductOptionRow(option = {}, focusName = false) {
     const list = byId("prod-option-editor-list");
     if (!list) return;
@@ -16856,6 +17717,7 @@ ${counts}
     nameInput.placeholder = "例：追加トッピング";
     nameInput.value = definition.name;
     nameInput.setAttribute("aria-label", "オプション名");
+    nameInput.addEventListener("input", v96UpdateOptionSummaryLabel);
 
     const priceInput = document.createElement("input");
     priceInput.type = "number";
@@ -16891,10 +17753,12 @@ ${counts}
     deleteBtn.onclick = () => {
       row.remove();
       if (!list.children.length) createProductOptionRow();
+      v96UpdateOptionSummaryLabel();
     };
     actions.append(duplicateBtn, deleteBtn);
     row.append(nameInput, priceInput, maxInput, actions);
     list.appendChild(row);
+    v96UpdateOptionSummaryLabel();
     if (focusName) nameInput.focus();
   }
   window.addProductOptionRow = (option, focusName) => createProductOptionRow(option || {}, Boolean(focusName));
@@ -16924,7 +17788,7 @@ ${counts}
       const raw = collectProductOptionRow(row);
       if (!raw) continue;
       if (!raw.name) return { options: [], error: "オプション名を入力してください。金額だけの行は保存できません。" };
-      if (!Number.isFinite(raw.priceDelta)) return { options: [], error: `オプション「${raw.name}」の金額を正しく入力してください。` };
+      if (!Number.isFinite(raw.priceDelta) || Math.abs(raw.priceDelta) > 100000000) return { options: [], error: `オプション「${raw.name}」の金額を正しく入力してください。` };
       if (!Number.isFinite(raw.maxQty) || raw.maxQty < 1 || raw.maxQty > 99) {
         return { options: [], error: `オプション「${raw.name}」の上限個数は1〜99で入力してください。` };
       }
@@ -18271,7 +19135,9 @@ ${counts}
   }
 
   async function restoreOrderStock(order) {
-    if (!storeData.stockEnabled || !order.stockDeducted) return;
+    // stockDeducted means it was taken while ON; turning management
+    // OFF in between must not strand the deducted stock.
+    if (!order.stockDeducted) return;
     (order.items || []).forEach(item => {
       const product = storeData.products.find(p => p.id === item.productId);
       if (product) product.stock = Number(product.stock || 0) + Number(item.qty || 0);
@@ -18471,6 +19337,7 @@ ${counts}
   }
 
   async function cancelOrderById(orderId) {
+    if (!confirmMemberDataChange("注文のキャンセル・払い戻し")) return;
     const snap = await getDoc(doc(db, "stores", storeId, "orders", orderId));
     if (!snap.exists()) return alert("注文が見つかりません");
     const order = { id: snap.id, ...snap.data() };
@@ -19391,29 +20258,57 @@ ${counts}
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     syncFeatureUi();
+    v95SnapshotForm("feature", ["feature-mobile-member-payment",
+      "feature-call-display", "feature-pickup-time",
+      "feature-mobile-accepting", "feature-wait-minutes",
+      "feature-order-expiry", "feature-order-note-examples",
+      "feature-product-note-examples"]);
   }
 
   window.saveFeatureSettings = async () => {
-    storeData.mobileMemberPaymentEnabled = Boolean(byId("feature-mobile-member-payment")?.checked);
-    storeData.orderCallDisplayEnabled = Boolean(byId("feature-call-display")?.checked);
-    storeData.productOptionsEnabled = true;
-    storeData.pickupTimeEnabled = Boolean(byId("feature-pickup-time")?.checked);
-    storeData.memberWalletEnabled = false;
-    storeData.auditLogEnabled = true;
-    storeData.mobileOrderAccepting = Boolean(byId("feature-mobile-accepting")?.checked);
-    storeData.estimatedWaitMinutes = Math.max(0, Math.floor(Number(byId("feature-wait-minutes")?.value || 0)));
-    storeData.orderExpiryMinutes = Math.max(0, Math.floor(Number(byId("feature-order-expiry")?.value || 0)));
+    const v95WaitRaw = byId("feature-wait-minutes")?.value;
+    const v95ExpiryRaw = byId("feature-order-expiry")?.value;
+    for (const [v95Id, v95Raw, v95Label] of [
+      ["feature-wait-minutes", v95WaitRaw, "待ち時間"],
+      ["feature-order-expiry", v95ExpiryRaw, "注文有効期限"]]) {
+      if (v95FormChanged("feature", v95Id)
+        && (String(v95Raw ?? "").trim() === ""
+          || !Number.isFinite(Number(v95Raw))
+          || Number(v95Raw) < 0 || Number(v95Raw) > 100000)) {
+        return alert(`${v95Label}を正しく入力してください`);
+      }
+    }
     const normalizeExamples = (value) => String(value || "").split(/\r?\n/)
       .map(line => line.trim().slice(0, 80)).filter(Boolean).slice(0, 10).join("\n");
-    storeData.orderNoteExamples = normalizeExamples(byId("feature-order-note-examples")?.value);
-    storeData.productNoteExamples = normalizeExamples(byId("feature-product-note-examples")?.value);
+    const v95Values = {
+      mobileMemberPaymentEnabled: ["feature-mobile-member-payment", Boolean(byId("feature-mobile-member-payment")?.checked)],
+      orderCallDisplayEnabled: ["feature-call-display", Boolean(byId("feature-call-display")?.checked)],
+      pickupTimeEnabled: ["feature-pickup-time", Boolean(byId("feature-pickup-time")?.checked)],
+      mobileOrderAccepting: ["feature-mobile-accepting", Boolean(byId("feature-mobile-accepting")?.checked)],
+      estimatedWaitMinutes: ["feature-wait-minutes", Math.floor(Number(v95WaitRaw))],
+      orderExpiryMinutes: ["feature-order-expiry", Math.floor(Number(v95ExpiryRaw))],
+      orderNoteExamples: ["feature-order-note-examples", normalizeExamples(byId("feature-order-note-examples")?.value)],
+      productNoteExamples: ["feature-product-note-examples", normalizeExamples(byId("feature-product-note-examples")?.value)]
+    };
+    Object.entries(v95Values).forEach(([v95Key, [v95Id, v95Val]]) => {
+      if (v95FormChanged("feature", v95Id)) storeData[v95Key] = v95Val;
+    });
+    storeData.productOptionsEnabled = true;
+    storeData.memberWalletEnabled = false;
+    storeData.auditLogEnabled = true;
     storeData.displayToken = "";
-    await saveStoreData();
+    let v95SaveResult;
+    try {
+      v95SaveResult = await saveStoreData();
+    } catch (v95Err) {
+      console.error("[saveFeatureSettings]", v95Err);
+      return alert("機能設定を保存できませんでした。通信状態を確認してください。");
+    }
     renderAdminMobileQrTab();
     renderFeatureSettings();
     startOrderBoardListener();
     writeAuditLog("feature_settings", `会員QR払い:${storeData.mobileMemberPaymentEnabled} 呼び出し:${storeData.orderCallDisplayEnabled} 注文ボード:${storeData.orderBoardEnabled}`);
-    alert("機能設定を保存しました。");
+    alert(`機能設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   window.toggleOrderBoardEnabled = async () => {
@@ -19522,6 +20417,7 @@ ${counts}
         sale_cancel: "キャンセル", sale_refund: "払い戻し",
         overpayment_refund: "過払い払い戻し",
         category_rename: "カテゴリ名変更",
+        category_reorder: "カテゴリ並び替え",
         bulk_tax_rate_change: "税率一括変更",
         self_checkout_passcode_settings: "セルフレジパスコード設定",
         staff_add: "担当者追加", staff_delete: "担当者削除", staff_edit: "担当者編集",
@@ -19631,9 +20527,11 @@ ${counts}
     return v75eResult;
   }
 
+  let v95ReportSeq = 0;
   async function renderReportTab() {
     const body = byId("report-body");
     if (!body) return;
+    const v95Seq = ++v95ReportSeq;
     const dateInput = byId("report-date");
     if (dateInput && !dateInput.value) dateInput.value = localDateKey(new Date());
     try {
@@ -19647,6 +20545,7 @@ ${counts}
       body.dataset.reportCounted = "";
       return;
     }
+    if (v95Seq !== v95ReportSeq) return; // a newer run owns the screen
     const targetDate = dateInput?.value || localDateKey(new Date());
     const sales = loadedSales.filter(s =>
       !s.isReservationSale
@@ -19714,9 +20613,16 @@ ${counts}
       });
     });
     const v75eMemberCash = await v75eFetchMemberCashForDate(targetDate);
+    if (v95Seq !== v95ReportSeq) return;
     cashExpected += v75eMemberCash.charge - v75eMemberCash.refund;
     const countedRaw = byId("report-cash-counted")?.value;
-    const counted = countedRaw === "" || countedRaw == null ? null : Math.round(Number(countedRaw || 0));
+    const v95CountedNum = countedRaw === "" || countedRaw == null
+      ? null : Number(countedRaw);
+    const counted = v95CountedNum === null ? null
+      : (Number.isFinite(v95CountedNum) && v95CountedNum >= 0
+        ? Math.round(v95CountedNum) : null);
+    const v95CountedInvalid = v95CountedNum !== null && counted === null;
+    const v95QueueCount = loadPosOfflineQueue().length;
     const hourly = Array.from({ length: 24 }, () => 0);
     netSalesRows.forEach(s => { hourly[new Date(s.createdAt).getHours()] += Math.round(Number(s.grandTotal || 0)); });
     v76CrossDayRefunds.forEach(s => { hourly[new Date(s.refundedAt).getHours()] -= Math.round(Number(s.grandTotal || 0)); });
@@ -19770,6 +20676,8 @@ ${counts}
           ${v75eMemberCash.charge ? `<div style="display:flex; justify-content:space-between;"><span>残高チャージ（現金）</span><strong>${yen(v75eMemberCash.charge)}</strong></div>` : ""}
           ${v75eMemberCash.refund ? `<div style="display:flex; justify-content:space-between;"><span>残高払い戻し（現金）</span><strong>-${yen(v75eMemberCash.refund)}</strong></div>` : ""}
           ${v75eMemberCash.unknown ? '<p class="feature-muted">チャージ・残高払い戻しの現金分を取得できませんでした（現金あるべき額に含まれていません）</p>' : ""}
+          ${v95CountedInvalid ? '<p class="feature-muted">数えた現金の入力が正しくないため、現金過不足を表示していません</p>' : ""}
+          ${v95QueueCount ? `<p class="feature-muted">未送信データが${v95QueueCount}件あります（現金あるべき額に含まれていません）</p>` : ""}
           <hr style="margin:10px 0;">
           <div>会員残高利用 ${yen(balanceUsed)} / ポイント利用 ${pointsUsed.toLocaleString()} pt / 付与 ${earnedPoints.toLocaleString()} pt</div>
         </section>
