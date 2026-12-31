@@ -485,6 +485,7 @@
   .v96-category-row {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
     padding: 8px 10px;
     background: var(--bg);
@@ -1386,6 +1387,9 @@
         <input type="number" id="prod-member-price" placeholder="会員価格（任意）">
         <input type="number" id="prod-low-stock" placeholder="在庫警告数（任意）">
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-staff-call-required" style="width:auto;"> セルフレジでは店員呼び出し必須</label>
+        <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-hidden-from-self" style="width:auto;"> セルフレジ・モバイル注文では表示しない</label>
+        <textarea id="prod-notice-text" rows="2" maxlength="500" placeholder="選択時にモーダルで表示する文字（任意）" style="grid-column:1/-1;"></textarea>
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
       </div>
         </div>
@@ -1397,6 +1401,13 @@
         <input type="text" id="cat-rename-new" placeholder="新しいカテゴリ名" style="flex:1; min-width:160px;">
         <button type="button" class="primary" onclick="renameCategory()">カテゴリ名を変更</button>
         <button type="button" onclick="closeCategoryRenameEditor()">キャンセル</button>
+      </div>
+      <div id="cat-extract-editor" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px;">
+        <span id="cat-extract-target-label" style="font-weight:bold;"></span>
+        <input type="text" id="cat-extract-new" placeholder="新しいカテゴリ名" style="flex:1; min-width:160px;">
+        <span id="cat-extract-count" class="feature-muted"></span>
+        <button type="button" class="primary" onclick="extractNoBarcodeCategory()">バーコードなしを新カテゴリへ</button>
+        <button type="button" onclick="closeCategoryExtractEditor()">キャンセル</button>
       </div>
       <details id="prod-bulk-details" class="v96-admin-details">
         <summary>一括操作</summary>
@@ -2003,6 +2014,17 @@
   </div>
 </div>
 
+<!-- v97: 商品選択時の表示文字 -->
+<div id="product-notice-modal" class="modal-overlay hidden" style="z-index:3400;">
+  <div class="modal-content" style="max-width:440px;">
+    <div class="modal-header">
+      <h2 id="product-notice-title"></h2>
+    </div>
+    <p id="product-notice-text" style="white-space:pre-wrap; font-size:17px; line-height:1.6;"></p>
+    <button type="button" class="primary" style="width:100%; padding:14px; font-size:17px;" onclick="closeProductNoticeModal()">閉じる</button>
+  </div>
+</div>
+
 <!-- ==================== 6. 印刷用レシート・領収書・払い戻し伝票領域 ==================== -->
 <div id="print-area"></div>
 
@@ -2125,7 +2147,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v96";
+  const APP_VERSION = "v97";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -4892,8 +4914,114 @@
     return Math.floor((amountInt * t) / (1000 + t));
   }
 
+  // v97: 店員呼び出し必須・選択時モーダル文字・セルフ/モバイル非表示。
+  // Hidden state lives on the product (hiddenFromSelf) or on the
+  // category entry ({ name, hiddenFromSelf }); products/categories
+  // are already in the public mirror, so mobile ordering sees it.
+  function v97CategoryNameOf(product) {
+    return String(product?.category || "").trim() || "未分類";
+  }
+  function v97CategoryHiddenFromSelf(category) {
+    const name = String(category || "").trim();
+    if (!name || name === "未分類") return false;
+    return (storeData.categories || []).some(entry =>
+      entry && typeof entry === "object"
+      && String(entry.name || "").trim() === name
+      && entry.hiddenFromSelf);
+  }
+  function v97ProductHiddenFromSelf(product) {
+    return Boolean(product?.hiddenFromSelf)
+      || v97CategoryHiddenFromSelf(v97CategoryNameOf(product));
+  }
+  // Tabs for the customer side: hidden categories, and categories
+  // whose products are all hidden, do not appear.
+  function v97VisibleTabCategories() {
+    return v96TabCategories().filter(cat => {
+      if (cat === "すべて") return true;
+      if (v97CategoryHiddenFromSelf(cat)) return false;
+      return (storeData.products || []).some(p =>
+        v97CategoryNameOf(p) === cat && !v97ProductHiddenFromSelf(p));
+    });
+  }
+  function v97SelfCustomerOperating() {
+    return Boolean(isSelfCheckout && !staffOperating
+      && !v84RemoteCommandExecuting && !isRefundMode);
+  }
+  let v97PendingNoticeAction = null;
+  let v97AddGateBypassId = "";
+  function v97ShowProductNotice(product, afterClose) {
+    const text = String(product?.noticeText || "").trim();
+    if (!text) {
+      if (afterClose) afterClose();
+      return;
+    }
+    v97PendingNoticeAction = afterClose || null;
+    document.getElementById("product-notice-title").textContent =
+      product.name || "";
+    document.getElementById("product-notice-text").textContent = text;
+    document.getElementById("product-notice-modal")
+      .classList.remove("hidden");
+  }
+  window.closeProductNoticeModal = () => {
+    document.getElementById("product-notice-modal")
+      ?.classList.add("hidden");
+    const action = v97PendingNoticeAction;
+    v97PendingNoticeAction = null;
+    if (action) action();
+  };
+  // Gate for a customer selecting a product on the self checkout or
+  // mobile ordering. Returns true when intercepted: hidden products
+  // never enter the cart, notice text shows first, and a staff-call
+  // product is not added until staff add it after the call (monitor
+  // operation or unlocking to staff mode). Mobile ordering accepts
+  // the order and flags the item for staff confirmation at pickup.
+  function v97GateProductSelection(product, proceed) {
+    const selfCustomer = v97SelfCustomerOperating();
+    if (!selfCustomer && !isCustomerOrderMode) return false;
+    if (v97ProductHiddenFromSelf(product)) {
+      if (selfCustomer) {
+        alert("この商品はセルフレジでは購入できません。店員を呼び出します。");
+        window.triggerStaffCall();
+      } else {
+        alert("この商品はモバイル注文では購入できません。");
+      }
+      return true;
+    }
+    const afterNotice = () => {
+      if (selfCustomer && product?.staffCallRequired) {
+        alert("この商品は店員の確認が必要です。店員を呼び出します。");
+        window.triggerStaffCall();
+        return;
+      }
+      if (isCustomerOrderMode && product?.staffCallRequired
+          && !custCart.some(item => item.productId === product.id)) {
+        alert("この商品は受け取り時に店員が確認します。");
+      }
+      if (proceed) {
+        // The add that follows (possibly after the options modal)
+        // must not re-run the gate and show the notice twice.
+        v97AddGateBypassId = String(product?.id || "");
+        proceed();
+      }
+    };
+    if (String(product?.noticeText || "").trim()) {
+      v97ShowProductNotice(product, afterNotice);
+      return true;
+    }
+    if (product?.staffCallRequired) {
+      afterNotice();
+      return true;
+    }
+    return false;
+  }
+  window.v97GateProductSelection = v97GateProductSelection;
+  window.v97ProductHiddenFromSelf = v97ProductHiddenFromSelf;
+  window.v97CategoryHiddenFromSelf = v97CategoryHiddenFromSelf;
+
   function renderCategories() {
-    const cats = v96TabCategories();
+    const cats = isSelfCheckout
+      ? v97VisibleTabCategories() : v96TabCategories();
+    if (!cats.includes(selectedCategory)) selectedCategory = "すべて";
     const container = document.getElementById("category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -4913,9 +5041,12 @@
   function renderProducts() {
     const grid = document.getElementById("product-grid");
     grid.innerHTML = "";
-    const filtered = selectedCategory === "すべて"
+    const v97BaseFiltered = selectedCategory === "すべて"
       ? storeData.products
       : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === selectedCategory);
+    const filtered = isSelfCheckout
+      ? v97BaseFiltered.filter(p => !v97ProductHiddenFromSelf(p))
+      : v97BaseFiltered;
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -4934,11 +5065,14 @@
       `;
       btn.onclick = () => {
         if (soldOut && !isRefundMode) return alert("売り切れです");
-        if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
-          openProductOptions(p, "pos");
-        } else {
-          addToCart(p);
-        }
+        const v97Proceed = () => {
+          if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
+            openProductOptions(p, "pos");
+          } else {
+            addToCart(p);
+          }
+        };
+        if (!v97GateProductSelection(p, v97Proceed)) v97Proceed();
       };
       grid.appendChild(btn);
     });
@@ -4946,6 +5080,16 @@
 
   function addToCart(product, selectedOptions = [], note = "", qtyToAdd = 1) {
     if (v83BlockIfMoneyBusy()) return;
+    if (v97AddGateBypassId === String(product?.id || "")) {
+      v97AddGateBypassId = "";
+    } else if (v97SelfCustomerOperating()
+        && (product?.staffCallRequired
+          || v97ProductHiddenFromSelf(product)
+          || String(product?.noticeText || "").trim())) {
+      v97GateProductSelection(product,
+        () => addToCart(product, selectedOptions, note, qtyToAdd));
+      return;
+    }
     const v81Before = v81CartSnapshot();
     if (!isRefundMode && product.soldOut) return alert("売り切れです");
     if (!isRefundMode && storeData.stockEnabled && product.stock <= 0) {
@@ -4993,6 +5137,11 @@
     if (!item) return;
     const v81Before = v81CartSnapshot();
     const prod = storeData.products.find(p => p.id === item.productId);
+    if (delta > 0 && prod && v97SelfCustomerOperating()
+        && (prod.staffCallRequired || v97ProductHiddenFromSelf(prod))) {
+      v97GateProductSelection(prod, null);
+      return;
+    }
     const nextQty = item.qty + delta;
     if (nextQty <= 0) {
       cart.splice(index, 1);
@@ -11847,7 +11996,8 @@
   }
 
   function renderCustCategories() {
-    const cats = v96TabCategories();
+    const cats = v97VisibleTabCategories();
+    if (!cats.includes(custSelectedCategory)) custSelectedCategory = "すべて";
     const container = document.getElementById("cust-category-tabs");
     container.innerHTML = "";
     cats.forEach(c => {
@@ -11867,9 +12017,10 @@
   function renderCustProducts() {
     const grid = document.getElementById("cust-product-grid");
     grid.innerHTML = "";
-    const filtered = custSelectedCategory === "すべて"
+    const filtered = (custSelectedCategory === "すべて"
       ? storeData.products
-      : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === custSelectedCategory);
+      : storeData.products.filter(p => (String(p.category || "").trim() || "未分類") === custSelectedCategory))
+      .filter(p => !v97ProductHiddenFromSelf(p));
 
     filtered.forEach(p => {
       const btn = document.createElement("button");
@@ -11888,11 +12039,14 @@
       btn.onclick = () => {
         if (soldOut) return alert("売り切れです");
         if (!storeData.mobileOrderAccepting) return alert("現在モバイル注文の受付を停止しています");
-        if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
-          openProductOptions(p, "customer");
-        } else {
-          addToCustomerCart(p);
-        }
+        const v97Proceed = () => {
+          if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
+            openProductOptions(p, "customer");
+          } else {
+            addToCustomerCart(p);
+          }
+        };
+        if (!v97GateProductSelection(p, v97Proceed)) v97Proceed();
       };
       grid.appendChild(btn);
     });
@@ -12932,7 +13086,7 @@
       tr.dataset.prodIdx = String(idx);
       tr.innerHTML = `
         <td><span class="prod-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span></td>
-        <td>${escapeHtml(p.name)}${Array.isArray(p.options) && p.options.length ? `<br><small class="feature-muted">オプション ${p.options.length}件</small>` : ""}</td>
+        <td>${escapeHtml(p.name)}${Array.isArray(p.options) && p.options.length ? `<br><small class="feature-muted">オプション ${p.options.length}件</small>` : ""}${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).length ? `<br><small class="feature-muted">${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).join(" / ")}</small>` : ""}</td>
         <td>${escapeHtml(p.category || "")}</td>
         <td>¥${Number(p.price || 0).toLocaleString()}</td>
         <td>${rate}%</td>
@@ -12999,14 +13153,18 @@
       const count = v93CategoryProductCount(cat);
       const draggable = cat !== "未分類";
       const encoded = encodeURIComponent(cat);
+      const v97Hidden = v97CategoryHiddenFromSelf(cat);
       return `<div class="v96-category-row" data-cat="${escapeHtml(cat)}">
         ${draggable
           ? '<span class="prod-drag-handle v96-cat-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span>'
           : '<span class="prod-drag-handle" style="visibility:hidden;" aria-hidden="true">≡</span>'}
         <span class="v96-category-name">${escapeHtml(cat)}</span>
         <span class="v96-category-count">${count}件</span>
+        ${v97Hidden ? '<span class="v96-category-count" style="color:var(--red);">セルフ非表示中</span>' : ""}
         <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openCategoryRenameEditor(decodeURIComponent('${encoded}'))">名前変更</button>
         <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openCategoryTaxEditor(decodeURIComponent('${encoded}'))">税率変更</button>
+        ${cat !== "未分類" ? `<button type="button" style="padding:4px 8px; font-size:12px;" onclick="toggleCategoryHiddenFromSelf(decodeURIComponent('${encoded}'))">${v97Hidden ? "表示に戻す" : "セルフ非表示"}</button>` : ""}
+        <button type="button" style="padding:4px 8px; font-size:12px;" onclick="openCategoryExtractEditor(decodeURIComponent('${encoded}'))">バーコードなし抽出</button>
       </div>`;
     }).join("")
       || '<div class="v96-category-row"><span class="feature-muted">カテゴリがありません</span></div>';
@@ -13072,6 +13230,154 @@
       ?.classList.add("hidden");
     const input = document.getElementById("cat-rename-new");
     if (input) input.value = "";
+  };
+
+  // Materialise the full category order (like reorder) so toggling
+  // hidden or inserting an extracted category does not move other
+  // categories; entries keep their object form and flags.
+  function v97MaterialisedCategoryEntries() {
+    const entryByName = new Map();
+    (storeData.categories || []).forEach(c => {
+      const name = String(
+        (typeof c === "string" ? c : c?.name) ?? "").trim();
+      if (name && !entryByName.has(name)) entryByName.set(name, c);
+    });
+    return v96PanelCategoryNames()
+      .filter(cat => cat !== "未分類")
+      .map(name => entryByName.get(name) ?? name);
+  }
+
+  window.toggleCategoryHiddenFromSelf = async (cat) => {
+    if (v94CategoryTaxBusy) return;
+    v94CategoryTaxBusy = true;
+    try {
+      const entries = v97MaterialisedCategoryEntries();
+      const idx = entries.findIndex(entry =>
+        String((typeof entry === "string" ? entry : entry?.name) ?? "")
+          .trim() === cat);
+      const wasHidden = v97CategoryHiddenFromSelf(cat);
+      const nextEntry = wasHidden
+        ? cat
+        : { name: cat, hiddenFromSelf: true };
+      if (idx >= 0) entries[idx] = nextEntry;
+      else entries.push(nextEntry);
+      storeData.categories = entries;
+      let saveFailed = false;
+      try {
+        await saveStoreData();
+      } catch (err) {
+        saveFailed = true;
+        console.error("[toggleCategoryHiddenFromSelf]", err);
+      }
+      if (!saveFailed) {
+        writeAuditLog("category_hidden_from_self",
+          `${cat}（${wasHidden ? "表示に戻す" : "セルフ非表示"}）`);
+      }
+      renderAdminProducts();
+      renderCategories();
+      renderProducts();
+      renderCustCategories();
+      renderCustProducts();
+      if (saveFailed) {
+        alert("カテゴリの表示設定を保存できませんでした。通信状態を確認してください。");
+      }
+    } finally {
+      v94CategoryTaxBusy = false;
+    }
+  };
+
+  let v97ExtractTarget = "";
+  function v97NoBarcodeProducts(cat) {
+    return (storeData.products || []).filter(p =>
+      (cat === "未分類"
+        ? v94IsUncategorizedProduct(p)
+        : String(p.category || "").trim() === cat)
+      && !String(p.barcode || "").trim());
+  }
+  window.v97NoBarcodeProducts = v97NoBarcodeProducts;
+
+  window.openCategoryExtractEditor = (cat) => {
+    const targets = v97NoBarcodeProducts(cat);
+    if (!targets.length) {
+      return alert(`「${cat}」にバーコードなしの商品はありません。`);
+    }
+    v97ExtractTarget = cat;
+    const editor = document.getElementById("cat-extract-editor");
+    const label = document.getElementById("cat-extract-target-label");
+    const input = document.getElementById("cat-extract-new");
+    const countEl = document.getElementById("cat-extract-count");
+    if (!editor || !input) return;
+    if (label) label.textContent = `「${cat}」のバーコードなしを抽出`;
+    input.value = `${cat}（バーコードなし）`;
+    if (countEl) countEl.textContent = `対象 ${targets.length}件`;
+    editor.classList.remove("hidden");
+    input.focus();
+    if (input.select) input.select();
+  };
+
+  window.closeCategoryExtractEditor = () => {
+    v97ExtractTarget = "";
+    document.getElementById("cat-extract-editor")
+      ?.classList.add("hidden");
+    const input = document.getElementById("cat-extract-new");
+    if (input) input.value = "";
+  };
+
+  window.extractNoBarcodeCategory = async () => {
+    if (v94CategoryTaxBusy) return;
+    v94CategoryTaxBusy = true;
+    try {
+      const cat = v97ExtractTarget;
+      const newName = (document.getElementById("cat-extract-new")?.value || "").trim();
+      if (!cat) return alert("抽出するカテゴリを選択してください");
+      if (!newName) return alert("新しいカテゴリ名を入力してください");
+      if (newName === cat) return alert("現在のカテゴリ名と同じです");
+      if (v94ReservedCategoryNames.includes(newName)) {
+        return alert("その名前は使えません");
+      }
+      if (getAvailableCategories().includes(newName)) {
+        return alert(`カテゴリ「${newName}」は既にあります`);
+      }
+      const targets = v97NoBarcodeProducts(cat);
+      if (!targets.length) {
+        return alert(`「${cat}」にバーコードなしの商品はありません。`);
+      }
+      if (!confirm(`「${cat}」のバーコードなし商品 ${targets.length}件を、新しいカテゴリ「${newName}」へ移しますか？`)) return;
+      const entries = v97MaterialisedCategoryEntries();
+      // A category extracted from a hidden category stays hidden.
+      const newEntry = v97CategoryHiddenFromSelf(cat)
+        ? { name: newName, hiddenFromSelf: true } : newName;
+      const sourceIdx = entries.findIndex(entry =>
+        String((typeof entry === "string" ? entry : entry?.name) ?? "")
+          .trim() === cat);
+      if (sourceIdx >= 0) entries.splice(sourceIdx + 1, 0, newEntry);
+      else entries.push(newEntry);
+      storeData.categories = entries;
+      targets.forEach(p => { p.category = newName; });
+      let saveFailed = false;
+      try {
+        await saveStoreData();
+      } catch (err) {
+        saveFailed = true;
+        console.error("[extractNoBarcodeCategory]", err);
+      }
+      if (!saveFailed) {
+        writeAuditLog("category_extract_no_barcode",
+          `${cat} → ${newName}（${targets.length}件）`);
+      }
+      closeCategoryExtractEditor();
+      renderAdminProducts();
+      renderAdminInventory();
+      renderCategories();
+      renderProducts();
+      renderCustCategories();
+      renderCustProducts();
+      if (saveFailed) {
+        alert("バーコードなし抽出を保存できませんでした。通信状態を確認してください。");
+      }
+    } finally {
+      v94CategoryTaxBusy = false;
+    }
   };
 
   window.openCategoryTaxEditor = (cat) => {
@@ -13409,9 +13715,16 @@
       return alert("同じバーコードの商品が既にあります");
     }
     const soldOut = Boolean(document.getElementById("prod-sold-out")?.checked);
+    const staffCallRequired = Boolean(
+      document.getElementById("prod-staff-call-required")?.checked);
+    const hiddenFromSelf = Boolean(
+      document.getElementById("prod-hidden-from-self")?.checked);
+    const noticeText = String(
+      document.getElementById("prod-notice-text")?.value || "")
+      .trim().slice(0, 500);
     if (id) {
       const target = storeData.products.find(p => p.id === id);
-      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut };
+      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText };
       if (v95EditProductSnapshot && String(v95EditProductSnapshot.id) === String(id)) {
         // Only fields edited in this form overwrite; fields another
         // terminal changed while the form was open keep their value.
@@ -13432,7 +13745,7 @@
     } else {
       storeData.products.push({
         id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut
+        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText
       });
     }
     if (v83RevertStoreIfOverpaid(v83Snap)) {
@@ -13455,6 +13768,9 @@
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = "";
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = false;
+    if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = false;
+    if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
+    if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = "";
     setProductTaxFormValue(10);
 
     await saveStoreData();
@@ -13693,6 +14009,9 @@
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = p.memberPrice ?? "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = p.lowStockThreshold ?? "";
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = Boolean(p.soldOut);
+    if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = Boolean(p.staffCallRequired);
+    if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = Boolean(p.hiddenFromSelf);
+    if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = p.noticeText || "";
     setProductTaxFormValue(p.taxRate);
     const v96FormDetails = document.getElementById("prod-form-details");
     if (v96FormDetails) {
@@ -14158,7 +14477,9 @@ ${counts}
         const name = String((typeof c === "string" ? c : c?.name) ?? "").trim();
         if (name && !storeData.categories.some(existing =>
           String((typeof existing === "string" ? existing : existing?.name) ?? "").trim() === name)) {
-          storeData.categories.push(name);
+          // Keep object entries (e.g. hiddenFromSelf) as they were.
+          storeData.categories.push(
+            c && typeof c === "object" ? { ...c, name } : name);
         }
       }
     }
@@ -17277,10 +17598,15 @@ ${counts}
           } else if (product.soldOut
               || (storeData.stockEnabled && Number(product.stock || 0) <= 0)) {
             alert("売り切れです");
-          } else if (Array.isArray(product.options) && product.options.length) {
-            window.openProductOptions(product, "customer");
           } else {
-            addToCustomerCart(product);
+            const v97Proceed = () => {
+              if (Array.isArray(product.options) && product.options.length) {
+                window.openProductOptions(product, "customer");
+              } else {
+                addToCustomerCart(product);
+              }
+            };
+            if (!v97GateProductSelection(product, v97Proceed)) v97Proceed();
           }
         }
       } else if (target === "customer-member") {
@@ -17491,7 +17817,10 @@ ${counts}
       return;
     }
     if (id === "discount-modal") remoteDiscountTarget = null;
-    if (id === "product-options-modal") optionTarget = null;
+    if (id === "product-options-modal") {
+      optionTarget = null;
+      v97AddGateBypassId = "";
+    }
     if (id === "member-charge-modal") remoteChargeRegisterId = "";
     if (id === "order-lookup-modal") {
       remoteOrderRegisterId = "";
@@ -17915,6 +18244,15 @@ ${counts}
 
   function addToCustomerCart(product, selectedOptions = [], note = "", qtyToAdd = 1) {
     if (product.soldOut) return alert("売り切れです");
+    if (v97AddGateBypassId === String(product?.id || "")) {
+      v97AddGateBypassId = "";
+    } else if (v97ProductHiddenFromSelf(product)
+        || product?.staffCallRequired
+        || String(product?.noticeText || "").trim()) {
+      v97GateProductSelection(product,
+        () => addToCustomerCart(product, selectedOptions, note, qtyToAdd));
+      return;
+    }
     const options = normalizeSelectedOptions(product, selectedOptions);
     const lineKey = cartLineKey(product.id, options, note);
     const alreadyQty = custCart.filter(i => i.productId === product.id)
@@ -18547,6 +18885,9 @@ ${counts}
       const product = (store.products || []).find(p => p.id === item.productId);
       if (!product) throw new Error("販売終了した商品が含まれています");
       if (product.soldOut) throw new Error(`${product.name} は売り切れです`);
+      if (v97ProductHiddenFromSelf(product)) {
+        throw new Error(`${product.name} はモバイル注文では購入できません`);
+      }
       const qty = Math.max(1, Math.floor(Number(item.qty || 1)));
       qtyByProduct[product.id] = (qtyByProduct[product.id] || 0) + qty;
       if (store.stockEnabled && qtyByProduct[product.id] > Number(product.stock || 0)) {
@@ -18563,7 +18904,8 @@ ${counts}
         note: String(item.note || ""),
         lineKey: cartLineKey(product.id, options, item.note || ""),
         qty,
-        taxRate: normalizeTaxRate(product.taxRate)
+        taxRate: normalizeTaxRate(product.taxRate),
+        staffCheckRequired: Boolean(product.staffCallRequired)
       };
     });
     return {
@@ -19029,6 +19371,8 @@ ${counts}
           </div>
         </div>
         <div class="order-items">${items || "商品なし"}</div>
+        ${(order.items || []).some(i => i.staffCheckRequired)
+          ? '<div style="color:var(--red); font-weight:bold;">店員確認が必要な商品があります</div>' : ""}
         ${order.note ? `<div><strong>メモ:</strong> ${escapeHtml(order.note)}</div>` : ""}
         ${order.memberCode ? `<div class="feature-muted">会員: ${escapeHtml(order.memberName || "")} (${escapeHtml(order.memberCode)})</div>` : ""}
         <div class="feature-muted">
@@ -20418,6 +20762,8 @@ ${counts}
         overpayment_refund: "過払い払い戻し",
         category_rename: "カテゴリ名変更",
         category_reorder: "カテゴリ並び替え",
+        category_hidden_from_self: "カテゴリのセルフ表示設定",
+        category_extract_no_barcode: "バーコードなし抽出",
         bulk_tax_rate_change: "税率一括変更",
         self_checkout_passcode_settings: "セルフレジパスコード設定",
         staff_add: "担当者追加", staff_delete: "担当者削除", staff_edit: "担当者編集",
