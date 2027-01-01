@@ -1735,19 +1735,26 @@
         </label>
       </div>
       <div id="inventory-list-area">
-        <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">※在庫数が少ない商品が上に表示されます。在庫数は数値を入力して「更新」を押してください。在庫警告数は入力すると自動で保存されます（空欄は5個）。</p>
-        <section class="feature-panel" style="margin-bottom:12px;">
-          <h3>棚卸し</h3>
+        <details id="inv-stocktake-details" class="v96-admin-details" style="margin-top:0;">
+          <summary>棚卸し</summary>
+          <div class="v96-details-body">
           <div class="feature-actions">
             <button type="button" onclick="v103StartStocktake()">棚卸しを開始</button>
             <button type="button" class="primary hidden" id="v103-stocktake-apply" onclick="v103ApplyStocktake()">差異を確認して在庫に反映</button>
             <button type="button" class="hidden" id="v103-stocktake-cancel" onclick="v103CancelStocktake()">棚卸しをやめる</button>
           </div>
           <div id="v103-stocktake-area"></div>
-        </section>
-        <div id="low-stock-panel" class="feature-panel"></div>
-        <section class="feature-panel" style="margin-bottom:12px;">
-          <h3>廃棄・ロス記録</h3>
+          </div>
+        </details>
+        <details id="inv-low-stock-details" class="v96-admin-details">
+          <summary>在庫警告</summary>
+          <div class="v96-details-body">
+            <div id="low-stock-panel"></div>
+          </div>
+        </details>
+        <details id="inv-waste-details" class="v96-admin-details">
+          <summary>廃棄・ロス記録</summary>
+          <div class="v96-details-body">
           <div class="v107-subtitle" style="margin-top:0;">記録する</div>
           <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:end;">
             <label>商品<select id="v110-waste-product" style="width:auto; min-width:160px;"></select></label>
@@ -1765,14 +1772,20 @@
           <div id="v110-waste-summary"></div>
           <div class="v107-subtitle">最近の記録</div>
           <div id="v110-waste-list"></div>
-        </section>
-        <div class="v107-subtitle">在庫一覧</div>
-        <table>
-          <thead>
-            <tr><th>商品名</th><th>カテゴリ</th><th>現在の在庫</th><th>新しい在庫数</th><th>在庫警告数</th><th>操作</th></tr>
-          </thead>
-          <tbody id="admin-inventory-list"></tbody>
-        </table>
+          </div>
+        </details>
+        <details id="inv-list-details" class="v96-admin-details">
+          <summary>在庫一覧</summary>
+          <div class="v96-details-body">
+            <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">※在庫数が少ない商品が上に表示されます。在庫数は数値を入力して「更新」を押してください。在庫警告数は入力すると自動で保存されます（空欄は5個）。</p>
+            <table>
+              <thead>
+                <tr><th>商品名</th><th>カテゴリ</th><th>現在の在庫</th><th>新しい在庫数</th><th>在庫警告数</th><th>操作</th></tr>
+              </thead>
+              <tbody id="admin-inventory-list"></tbody>
+            </table>
+          </div>
+        </details>
       </div>
     </div>
 
@@ -1879,6 +1892,13 @@
           <div class="v107-subtitle" style="margin-top:0;">基本設定</div>
           <label><input type="checkbox" id="feature-mobile-member-payment" style="width:auto;"> お客様端末で会員QR払いを許可</label>
           <label><input type="checkbox" id="feature-call-display" style="width:auto;"> 呼び出し画面を使う</label>
+          <div class="v107-subtitle">注文ボード</div>
+          <label>表示・準備開始の単位 <select id="feature-order-board-unit" style="width:auto;">
+            <option value="order">注文ごと</option>
+            <option value="product">商品ごと</option>
+            <option value="category">カテゴリごと</option>
+            <option value="option">オプションごと</option>
+          </select></label>
           <div class="v107-subtitle">受け取り</div>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="0"></label>
@@ -2237,6 +2257,7 @@
       <div id="order-board-summary" class="feature-muted"></div>
     </div>
     <div class="feature-actions">
+      <label>担当カテゴリ <select id="order-board-staff-category" style="width:auto;" onchange="v111SetBoardStaffCategory(this.value)"><option value="">すべて</option></select></label>
       <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
       <button type="button" class="primary" onclick="closeOrderBoardToPos()">POSに戻る</button>
     </div>
@@ -2337,6 +2358,7 @@
       <button type="button" onclick="printCompletedReceipt()">レシート印刷</button>
       <button type="button" onclick="openReceiptInputFromComplete()">領収書印刷</button>
       <button type="button" id="complete-next-action-btn" class="primary" style="padding: 14px; font-size: 18px;" onclick="goToNextCheckout()">次の会計へ</button>
+      <button type="button" id="complete-board-return-btn" class="hidden" style="padding: 14px; font-size: 18px;" onclick="v111ReturnToOrderBoard()">注文ボードに戻る</button>
     </div>
   </div>
 </div>
@@ -2444,7 +2466,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v110";
+  const APP_VERSION = "v111";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2977,6 +2999,7 @@
       mobileMemberPaymentEnabled: true,
       orderCallDisplayEnabled: false,
       orderBoardEnabled: false,
+      orderBoardUnit: "order",
       productOptionsEnabled: true,
       pickupTimeEnabled: false,
       pickupSlotLimit: 0,
@@ -3013,6 +3036,17 @@
   let remoteChargeSending = false;
   const selfMonitorPendingMemberByDevice = {};
   let loadedOrderDocIds = [];
+  // v111: 注文ボードから読み込んだ会計かどうか（完了画面の戻るボタン用）
+  let v111LoadedFromOrderBoard = false;
+  window.v111SyncBoardReturnButton = (show) => {
+    const btn = document.getElementById("complete-board-return-btn");
+    if (btn) btn.classList.toggle("hidden",
+      !(show && v111LoadedFromOrderBoard && storeData.orderBoardEnabled));
+  };
+  window.v111ReturnToOrderBoard = async () => {
+    window.goToNextCheckout();
+    await window.openOrderBoard();
+  };
 
   // 会計ステート
   let selectedPayment = "現金";
@@ -5602,11 +5636,10 @@
       btn.className = "product-btn";
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
       if (soldOut && !isRefundMode) btn.classList.add("out-of-stock");
-      const rate = normalizeTaxRate(p.taxRate);
       const displayPrice = productUnitPrice(p, activeMember);
       btn.innerHTML = `
         ${v110ProductImageHtml(p)}
-        <div class="p-name">${escapeHtml(p.name)} <span style="font-size:11px; color:var(--dark-gray);">(${rate}%)</span>${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
+        <div class="p-name">${escapeHtml(p.name)}${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
         <div class="p-bottom">
           <span class="p-price">¥${Number(displayPrice || 0).toLocaleString()}${activeMember && p.memberPrice != null ? " 会員" : ""}</span>
           <span class="p-stock">残:${p.stock}</span>
@@ -7774,6 +7807,7 @@
       completeModal.classList.remove("hidden");
       completeModal.style.display = "flex";
     }
+    window.v111SyncBoardReturnButton(isLast && !splitBillAwaitingResidual);
     v80PersistPendingCheckout();
     publishCurrentCustomerDisplay();
   }
@@ -9170,6 +9204,7 @@
       completeModal.classList.remove("hidden");
       completeModal.style.display = "flex";
     }
+    window.v111SyncBoardReturnButton(true);
 
     let settlementMember = v76SettlementMemberSnapshot || activeMember;
     const settlementCouponCode = v76SettlementCouponSnapshot;
@@ -9759,6 +9794,8 @@
       return;
     }
     const wasChargeFlow = isChargeCompleteFlow;
+    v111LoadedFromOrderBoard = false;
+    window.v111SyncBoardReturnButton(false);
     lastCompletedSale = null;
     splitBillReceiptSale = null;
     splitBillAwaitingNextPerson = false;
@@ -21412,27 +21449,29 @@ ${counts}
     return `${minutes}分経過`;
   }
 
-  function orderCardHtml(order) {
+  function orderCardHtml(order, v111Opts = {}) {
     const expired = order.paymentStatus === "unpaid" && order.expiresAt
       && new Date(order.expiresAt).getTime() < Date.now();
-    const items = (order.items || []).map(i => `
+    const items = (v111Opts.items || order.items || []).map(i => `
       <div>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</div>`).join("");
     const actions = [];
-    if (order.status === "pending") actions.push(`<button type="button" data-order-action="prepare" data-order-id="${escapeHtml(order.id)}">準備開始</button>`);
-    if (order.status === "preparing") actions.push(`<button type="button" class="primary" data-order-action="call" data-order-id="${escapeHtml(order.id)}">呼び出す</button>`);
-    if (order.status === "ready") {
+    if (!v111Opts.hideActions && order.status === "pending") actions.push(`<button type="button" data-order-action="prepare" data-order-id="${escapeHtml(order.id)}">準備開始</button>`);
+    if (!v111Opts.hideActions && order.status === "preparing") actions.push(`<button type="button" class="primary" data-order-action="call" data-order-id="${escapeHtml(order.id)}">呼び出す</button>`);
+    if (!v111Opts.hideActions && order.status === "ready") {
       actions.push(`<button type="button" data-order-action="recall" data-order-id="${escapeHtml(order.id)}">再呼び出し</button>`);
       if (order.paymentStatus === "paid") {
         actions.push(`<button type="button" class="primary" data-order-action="handover" data-order-id="${escapeHtml(order.id)}">受け取り完了</button>`);
       }
     }
-    const loadDisabled = order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId;
-    actions.push(`<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${loadDisabled ? "disabled" : ""}>レジに読み込む</button>`);
-    const cancelLabel = ["paid", "partial"].includes(order.paymentStatus)
-      && !isReservedMemberPayment(order)
-      ? "払い戻し"
-      : "キャンセル";
-    actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${cancelLabel}</button>`);
+    if (!v111Opts.hideActions) {
+      const loadDisabled = order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId;
+      actions.push(`<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${loadDisabled ? "disabled" : ""}>レジに読み込む</button>`);
+      const cancelLabel = ["paid", "partial"].includes(order.paymentStatus)
+        && !isReservedMemberPayment(order)
+        ? "払い戻し"
+        : "キャンセル";
+      actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${cancelLabel}</button>`);
+    }
     return `
       <article class="order-card ${order.status === "ready" ? "ready" : ""}">
         <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
@@ -21455,26 +21494,185 @@ ${counts}
       </article>`;
   }
 
+  // v111: 注文ボードの単位と担当カテゴリ。
+  // 準備開始済みの単位は注文の boardPreparedUnits に記録し、
+  // 全商品がどれかの単位で準備開始済みになったら注文全体を
+  // 準備中にする（在庫引き・精算はその時点で一度だけ）。
+  let v111BoardStaffCategory = "";
+  try {
+    v111BoardStaffCategory = localStorage.getItem(
+      "rapireji_board_staff_category") || "";
+  } catch (_) {}
+  window.v111SetBoardStaffCategory = (value) => {
+    v111BoardStaffCategory = String(value || "");
+    try {
+      localStorage.setItem("rapireji_board_staff_category",
+        v111BoardStaffCategory);
+    } catch (_) {}
+    renderOrderBoard();
+  };
+  function v111OrderBoardUnit() {
+    return ["order", "product", "category", "option"]
+      .includes(storeData.orderBoardUnit)
+      ? storeData.orderBoardUnit : "order";
+  }
+  window.v111OrderBoardUnit = v111OrderBoardUnit;
+  function v111ItemCategory(item) {
+    const product = (storeData.products || [])
+      .find(p => p.id === item?.productId);
+    return String(product?.category || item?.category || "").trim()
+      || "未分類";
+  }
+  function v111ItemUnitKeys(item) {
+    return [
+      `product:${item?.productId || item?.name || ""}`,
+      `category:${v111ItemCategory(item)}`,
+      `option:${cartItemOptionText(item) || "オプションなし"}`
+    ];
+  }
+  function v111ItemPrepared(order, item) {
+    const done = new Set(Array.isArray(order?.boardPreparedUnits)
+      ? order.boardPreparedUnits : []);
+    return v111ItemUnitKeys(item).some(key => done.has(key));
+  }
+  function v111BoardUnitGroups(order) {
+    const unit = v111BoardStaffCategory ? "category" : v111OrderBoardUnit();
+    const groups = new Map();
+    (order.items || []).forEach(item => {
+      if (v111BoardStaffCategory
+          && v111ItemCategory(item) !== v111BoardStaffCategory) return;
+      let key, label;
+      if (unit === "product") {
+        key = `product:${item.productId || item.name || ""}`;
+        label = item.name || "";
+      } else if (unit === "category") {
+        label = v111ItemCategory(item);
+        key = `category:${label}`;
+      } else if (unit === "option") {
+        label = cartItemOptionText(item) || "オプションなし";
+        key = `option:${label}`;
+      } else {
+        key = "order";
+        label = "注文全体";
+      }
+      if (!groups.has(key)) groups.set(key, { key, label, items: [] });
+      groups.get(key).items.push(item);
+    });
+    return [...groups.values()];
+  }
+  window.v111BoardUnitGroups = v111BoardUnitGroups;
+  function v111UnitCardHtml(order, group, groupCount, doneCount) {
+    const done = group.items.every(item => v111ItemPrepared(order, item));
+    const items = group.items.map(i => `
+      <div>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</div>`).join("");
+    return `
+      <article class="order-card">
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
+          <div class="order-code-big">${escapeHtml(order.orderCode || "----")}</div>
+          <div style="text-align:right;">
+            <span class="feature-badge ${order.paymentStatus === "paid" ? "paid" : order.paymentStatus === "partial" ? "warn" : ""}">${escapeHtml(orderPaymentLabel(order))}</span>
+            <div class="feature-muted">${orderElapsedText(order)}</div>
+          </div>
+        </div>
+        <div><strong>${escapeHtml(group.label)}</strong></div>
+        <div class="order-items">${items || "商品なし"}</div>
+        ${group.items.some(i => i.staffCheckRequired)
+          ? '<div style="color:var(--red); font-weight:bold;">店員確認が必要な商品があります</div>' : ""}
+        ${order.note ? `<div><strong>メモ:</strong> ${escapeHtml(order.note)}</div>` : ""}
+        <div class="feature-muted">準備開始済み ${doneCount}/${groupCount}単位</div>
+        <div class="feature-actions" style="margin-top:10px;">${done
+          ? '<span class="feature-badge paid">準備開始済み</span>'
+          : `<button type="button" data-order-action="prepare-unit" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">準備開始</button>`}</div>
+      </article>`;
+  }
+  async function v111PrepareOrderUnit(order, unitKey, unitLabel) {
+    if (v75eOrderInFlight.has(order.id)) return;
+    v75eOrderInFlight.add(order.id);
+    try {
+      await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
+        boardPreparedUnits: arrayUnion(unitKey),
+        updatedAt: new Date().toISOString()
+      });
+      writeAuditLog("order_prepare",
+        `${order.orderCode} ${unitLabel || unitKey}`);
+      let fresh = order;
+      try {
+        const snap = await getDoc(
+          doc(db, "stores", storeId, "orders", order.id));
+        if (snap.exists()) fresh = { id: snap.id, ...snap.data() };
+      } catch (_) {}
+      const allDone = (fresh.items || []).length > 0
+        && (fresh.items || []).every(
+          item => v111ItemPrepared(fresh, item));
+      v75eOrderInFlight.delete(order.id);
+      if (fresh.status === "pending" && allDone) {
+        await prepareOrder(fresh);
+      } else {
+        await refreshOrderBoard();
+      }
+    } finally {
+      v75eOrderInFlight.delete(order.id);
+    }
+  }
+  window.v111PrepareOrderUnit = v111PrepareOrderUnit;
+
   function renderOrderBoard() {
+    const staffSelect = byId("order-board-staff-category");
+    if (staffSelect) {
+      const categories = [...new Set([
+        ...(storeData.categories || []),
+        ...(storeData.products || []).map(
+          p => String(p.category || "").trim() || "未分類")
+      ].filter(Boolean))];
+      if (v111BoardStaffCategory
+          && !categories.includes(v111BoardStaffCategory)) {
+        categories.push(v111BoardStaffCategory);
+      }
+      staffSelect.innerHTML = '<option value="">すべて</option>'
+        + categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}担当</option>`).join("");
+      staffSelect.value = v111BoardStaffCategory;
+    }
+    const boardOrders = v111BoardStaffCategory
+      ? orderBoardOrders.filter(o => (o.items || []).some(
+          item => v111ItemCategory(item) === v111BoardStaffCategory))
+      : orderBoardOrders;
     const groups = [
       ["pending", "受付"],
       ["preparing", "準備中"],
       ["ready", "呼び出し中"]
     ];
     const html = groups.map(([status, label]) => {
-      const orders = orderBoardOrders.filter(o => o.status === status);
+      const orders = boardOrders.filter(o => o.status === status);
       const itemCounts = {};
       orders.forEach(o => (o.items || []).forEach(i => {
+        if (v111BoardStaffCategory
+            && v111ItemCategory(i) !== v111BoardStaffCategory) return;
         itemCounts[i.name] = (itemCounts[i.name] || 0) + Number(i.qty || 0);
       }));
       const summary = Object.entries(itemCounts).map(([name, qty]) => `${name}×${qty}`).join(" / ");
+      const cards = status === "pending"
+          && (v111BoardStaffCategory || v111OrderBoardUnit() !== "order")
+        ? orders.flatMap(order => {
+            const unitGroups = v111BoardUnitGroups(order);
+            const doneCount = unitGroups.filter(group => group.items
+              .every(item => v111ItemPrepared(order, item))).length;
+            return unitGroups.map(group => v111UnitCardHtml(
+              order, group, unitGroups.length, doneCount));
+          }).join("")
+        : orders.map(order => v111BoardStaffCategory
+            ? orderCardHtml(order, {
+                items: (order.items || []).filter(item =>
+                  v111ItemCategory(item) === v111BoardStaffCategory),
+                hideActions: true
+              })
+            : orderCardHtml(order)).join("");
       return `<section class="order-column">
         <h3>${label}（${orders.length}件）</h3>
         ${summary ? `<p class="feature-muted">${escapeHtml(summary)}</p>` : ""}
-        ${orders.map(orderCardHtml).join("") || '<p class="feature-muted">注文はありません</p>'}
+        ${cards || '<p class="feature-muted">注文はありません</p>'}
       </section>`;
     }).join("");
-    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件`;
+    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件${v111BoardStaffCategory ? ` / ${v111BoardStaffCategory}担当のみ表示` : ""}`;
     const bodyEl = byId("order-board-body");
     if (bodyEl) bodyEl.innerHTML = html;
     const summaryEl = byId("order-board-summary");
@@ -21660,6 +21858,7 @@ ${counts}
       }
       if (v75eFresh.paymentStatus !== "paid") {
         if (!confirm("この注文は未払い／一部支払いです。レジに読み込んで会計しますか？")) return;
+        v111LoadedFromOrderBoard = true;
         window.closeOrderBoardToPos();
         await loadOrderIntoCart(v75eFresh.id, v75eFresh);
         return;
@@ -22473,6 +22672,9 @@ ${counts}
     try {
       if (btn.dataset.orderAction === "prepare") {
         await prepareOrder(order);
+      } else if (btn.dataset.orderAction === "prepare-unit") {
+        await v111PrepareOrderUnit(order, btn.dataset.unitKey,
+          btn.dataset.unitLabel);
       } else if (btn.dataset.orderAction === "call" || btn.dataset.orderAction === "recall") {
         await updateOrderStatus(order.id, {
           status: "ready",
@@ -22482,6 +22684,7 @@ ${counts}
       } else if (btn.dataset.orderAction === "handover") {
         await handoverOrder(order);
       } else if (btn.dataset.orderAction === "load") {
+        v111LoadedFromOrderBoard = true;
         window.closeOrderBoardToPos();
         await loadOrderIntoCart(order.id, order);
       } else if (btn.dataset.orderAction === "cancel") {
@@ -23320,6 +23523,7 @@ ${counts}
     if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 0;
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 0;
     if (byId("feature-pickup-slot-limit")) byId("feature-pickup-slot-limit").value = storeData.pickupSlotLimit ?? 0;
+    if (byId("feature-order-board-unit")) byId("feature-order-board-unit").value = ["order", "product", "category", "option"].includes(storeData.orderBoardUnit) ? storeData.orderBoardUnit : "order";
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     syncFeatureUi();
@@ -23327,6 +23531,7 @@ ${counts}
       "feature-call-display", "feature-pickup-time",
       "feature-wait-minutes",
       "feature-order-expiry", "feature-pickup-slot-limit",
+      "feature-order-board-unit",
       "feature-order-note-examples",
       "feature-product-note-examples"]);
   }
@@ -23360,6 +23565,7 @@ ${counts}
       estimatedWaitMinutes: ["feature-wait-minutes", Math.floor(Number(v95WaitRaw))],
       orderExpiryMinutes: ["feature-order-expiry", Math.floor(Number(v95ExpiryRaw))],
       pickupSlotLimit: ["feature-pickup-slot-limit", Math.floor(Number(v99SlotLimitRaw))],
+      orderBoardUnit: ["feature-order-board-unit", ["order", "product", "category", "option"].includes(byId("feature-order-board-unit")?.value) ? byId("feature-order-board-unit").value : "order"],
       orderNoteExamples: ["feature-order-note-examples", normalizeExamples(byId("feature-order-note-examples")?.value)],
       productNoteExamples: ["feature-product-note-examples", normalizeExamples(byId("feature-product-note-examples")?.value)]
     };
@@ -23475,14 +23681,14 @@ ${counts}
       .map(p => ({ p, threshold: p.lowStockThreshold ?? 5 }))
       .filter(({ p, threshold }) => p.soldOut || Number(p.stock || 0) < Number(threshold))
       .sort((a, b) => Number(a.p.stock || 0) - Number(b.p.stock || 0));
-    panel.innerHTML = `<h3>在庫警告・発注目安</h3>
+    panel.innerHTML = `
       <div class="feature-actions" style="margin-bottom:8px;">
         <button type="button" ${rows.length && storeData.stockEnabled ? "" : "disabled"} onclick="v110PrintOrderList()">発注リスト印刷</button>
         <button type="button" ${rows.length && storeData.stockEnabled ? "" : "disabled"} onclick="v110DownloadOrderListCsv()">発注リストCSV出力</button>
       </div>` + (rows.length
       ? rows.map(({ p, threshold }) => `<div style="display:flex; justify-content:space-between; border-bottom:1px solid #ccc; padding:6px 0;">
           <span>${escapeHtml(p.name)}${p.soldOut ? "（売り切れ）" : ""}</span>
-          <strong>残り ${Number(p.stock || 0)} / 目安 ${Math.max(0, Number(threshold) * 2 - Number(p.stock || 0))}個</strong>
+          <strong>残り ${Number(p.stock || 0)}個</strong>
         </div>`).join("")
       : '<p class="feature-muted">在庫警告はありません</p>');
   }
@@ -24661,8 +24867,7 @@ ${counts}
     }
   };
 
-  // 発注リスト: 在庫警告（警告数を下回る／売り切れ）の商品を対象に、
-  // 発注数目安は「警告数の2倍まで補充する数」（最低1個）。
+  // 発注リスト: 在庫警告（警告数を下回る／売り切れ）の商品を対象にする。
   function v110OrderListRows() {
     if (!storeData.stockEnabled) return [];
     return (storeData.products || [])
@@ -24674,8 +24879,7 @@ ${counts}
         category: p.category || "",
         barcode: p.barcode || "",
         stock: Number(p.stock || 0),
-        threshold,
-        suggested: Math.max(1, threshold * 2 - Number(p.stock || 0))
+        threshold
       }));
   }
   window.v110OrderListRows = v110OrderListRows;
@@ -24684,10 +24888,10 @@ ${counts}
       const t = String(v ?? "");
       return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
     };
-    const lines = ["商品名,カテゴリ,バーコード,現在の在庫,在庫警告数,発注数目安"];
+    const lines = ["商品名,カテゴリ,バーコード,現在の在庫,在庫警告数"];
     v110OrderListRows().forEach(r => {
-      lines.push([r.name, r.category, r.barcode, r.stock, r.threshold,
-        r.suggested].map(esc).join(","));
+      lines.push([r.name, r.category, r.barcode, r.stock, r.threshold]
+        .map(esc).join(","));
     });
     return "\uFEFF" + lines.join("\n");
   }
@@ -24711,9 +24915,7 @@ ${counts}
       <div class="receipt-center">${escapeHtml(storeData.name || "")}</div>
       <div class="receipt-center">${new Date().toLocaleString("ja-JP")}</div>
       <div class="receipt-line"></div>
-      ${rows.map(r => `<div class="receipt-row"><span>${escapeHtml(r.name)}${r.category ? `（${escapeHtml(r.category)}）` : ""}</span><span>残り${r.stock} / 発注目安 ${r.suggested}個</span></div>`).join("")}
-      <div class="receipt-line"></div>
-      <div>発注数目安は在庫警告数の2倍まで補充する数です。</div>`;
+      ${rows.map(r => `<div class="receipt-row"><span>${escapeHtml(r.name)}${r.category ? `（${escapeHtml(r.category)}）` : ""}</span><span>残り${r.stock}個</span></div>`).join("")}`;
     window.print();
     writeAuditLog("order_list", `印刷 ${rows.length}件`);
   };
@@ -25127,6 +25329,7 @@ ${counts}
       ids: ["feature-mobile-member-payment", "feature-call-display",
         "feature-pickup-time", "feature-wait-minutes",
         "feature-order-expiry", "feature-pickup-slot-limit",
+        "feature-order-board-unit",
         "feature-order-note-examples", "feature-product-note-examples"]
     },
     member: {
