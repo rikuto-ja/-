@@ -251,6 +251,16 @@
     opacity: 1;
     pointer-events: auto;
   }
+  /* v104: 在庫管理OFFでも設定は表示し、操作部分だけ灰色にする。 */
+  #inventory-list-area.stock-disabled,
+  .stock-setting-disabled {
+    opacity: 0.55;
+  }
+  #inventory-list-area.stock-disabled button,
+  #inventory-list-area.stock-disabled input,
+  input.stock-setting-disabled {
+    cursor: not-allowed;
+  }
 
   /* 右側：カート・会計エリア */
   .cart-area {
@@ -945,7 +955,7 @@
       <button type="button" id="offline-queue-sync-btn" class="hidden" onclick="syncPosOfflineQueue()">未送信同期 (0)</button>
       <button type="button" id="toggle-left-camera-btn" onclick="togglePosLeftCameraMode()">バーコード</button>
       <button type="button" onclick="openOrderLookupModal()">モバイル番号</button>
-      <button type="button" id="btn-held-carts" onclick="v103OpenHeldCarts()">保留(0)</button>
+      <button type="button" id="btn-held-carts" class="hidden" onclick="v103OpenHeldCarts()">保留(0)</button>
       <button type="button" onclick="openAdminModal()">メニュー</button>
     </div>
     <!-- セルフレジ時のヘッダーボタン -->
@@ -1925,6 +1935,7 @@
       <div id="member-detail-view" class="hidden">
         <div class="member-toolbar">
           <h3>会員詳細: <span id="member-detail-code"></span></h3>
+          <button type="button" id="member-sales-back-btn" class="hidden" onclick="returnToSalesFromMember()">戻る</button>
           <button type="button" data-member-action="show-search">会員検索へ戻る</button>
         </div>
         <div class="member-stat-grid">
@@ -1978,12 +1989,21 @@
       <div style="border:1px solid var(--border); border-radius:6px; padding:12px; margin-bottom:14px; background:var(--gray);">
         <div style="font-weight:bold; margin-bottom:8px;">バックアップダウンロード</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <select id="backup-type-select" style="width:auto; min-width:180px;">
+          <select id="backup-type-select" style="width:auto; min-width:180px;" onchange="v104ApplyBackupPreset(this.value)">
             <option value="all">全部（設定・商品・販売履歴・注文・会員・操作履歴）</option>
             <option value="products_only">商品と設定のみ</option>
             <option value="members_only">会員のみ</option>
+            <option value="custom">選択したデータ</option>
           </select>
           <button type="button" class="primary" onclick="downloadBackupFile()">バックアップをダウンロード</button>
+        </div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:10px;">
+          <label><input type="checkbox" id="backup-include-settings" checked onchange="v104SyncBackupPreset()"> 設定</label>
+          <label><input type="checkbox" id="backup-include-products" checked onchange="v104SyncBackupPreset()"> 商品・カテゴリ</label>
+          <label><input type="checkbox" id="backup-include-sales" checked onchange="v104SyncBackupPreset()"> 販売履歴</label>
+          <label><input type="checkbox" id="backup-include-orders" checked onchange="v104SyncBackupPreset()"> 注文</label>
+          <label><input type="checkbox" id="backup-include-members" checked onchange="v104SyncBackupPreset()"> 会員</label>
+          <label><input type="checkbox" id="backup-include-audit" checked onchange="v104SyncBackupPreset()"> 操作履歴</label>
         </div>
       </div>
 
@@ -1992,6 +2012,15 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
           <input type="file" id="backup-file-input" accept=".json,application/json" style="width:auto; max-width:100%;">
           <button type="button" onclick="importBackupFile()">読み込んで追加保存</button>
+        </div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:10px;">
+          <span>取り込むデータ:</span>
+          <label><input type="checkbox" id="backup-import-settings" checked> 設定</label>
+          <label><input type="checkbox" id="backup-import-products" checked> 商品・カテゴリ</label>
+          <label><input type="checkbox" id="backup-import-sales" checked> 販売履歴</label>
+          <label><input type="checkbox" id="backup-import-orders" checked> 注文</label>
+          <label><input type="checkbox" id="backup-import-members" checked> 会員</label>
+          <label><input type="checkbox" id="backup-import-audit" checked> 操作履歴</label>
         </div>
         <div style="font-size:12px; color:var(--dark-gray); margin-top:6px;">
           ※ 既存データは削除せず、読み込んだデータを追加（重複IDは自動調整）して保存します。
@@ -2296,7 +2325,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v103";
+  const APP_VERSION = "v104";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -4993,8 +5022,23 @@
     document.body.classList.toggle("stock-off", !enabled);
     const invChk = document.getElementById("inv-stock-enabled");
     if (invChk) invChk.checked = enabled;
+    // v104: 在庫管理OFFでも在庫タブの中身（棚卸し・在庫警告・在庫一覧）は
+    // 表示したまま、ボタン・入力欄を灰色で無効にする。
     const invArea = document.getElementById("inventory-list-area");
-    if (invArea) invArea.classList.toggle("hidden", !enabled);
+    if (invArea) {
+      invArea.classList.remove("hidden");
+      invArea.classList.toggle("stock-disabled", !enabled);
+      invArea.querySelectorAll("button, input, select, textarea")
+        .forEach(el => { el.disabled = !enabled; });
+    }
+    // 商品フォームの在庫数・在庫警告数も表示したまま灰色で無効にする。
+    for (const id of ["prod-stock", "prod-low-stock"]) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.disabled = !enabled;
+        el.classList.toggle("stock-setting-disabled", !enabled);
+      }
+    }
   }
 
   function updateSelfCheckoutButtonState() {
@@ -9809,10 +9853,36 @@
     renderMemberTable();
   }
 
+  // v104: 販売履歴から会員詳細へ飛んだ時に戻るための保持。
+  // { saleIdx, salesReturnKind } を持つ。会員検索・登録へ移ったら消す。
+  let v104MemberSalesReturn = null;
+  function v104SyncMemberSalesBack() {
+    document.getElementById("member-sales-back-btn")
+      ?.classList.toggle("hidden", !v104MemberSalesReturn);
+  }
+  window.returnToSalesFromMember = () => {
+    const back = v104MemberSalesReturn;
+    v104MemberSalesReturn = null;
+    v104SyncMemberSalesBack();
+    document.getElementById("admin-modal")?.classList.remove("hidden");
+    const salesBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-sales"]');
+    window.switchAdminTab("tab-sales", salesBtn, true);
+    // 会員→販売履歴→会員と来た場合は、販売履歴側の戻る先も戻す。
+    if (typeof v101SetSalesReturn === "function") {
+      v101SetSalesReturn(back?.salesReturnKind || null);
+    }
+    renderSalesTable(filteredSales);
+    if (back && Number.isInteger(back.saleIdx)
+        && loadedSales[back.saleIdx]) {
+      window.openSaleDetailModal(back.saleIdx);
+    }
+  };
   function showMemberView(view) {
     for (const name of ["search", "register", "detail"]) {
       byId(`member-${name}-view`).classList.toggle("hidden", name !== view);
     }
+    if (view !== "detail") v104MemberSalesReturn = null;
+    v104SyncMemberSalesBack();
   }
 
   async function loadMemberDirectory() {
@@ -12035,7 +12105,7 @@
           <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteBarcodeScanner('${d.id}')">バーコード・会員QR読取</button>
           <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteOrderLookup('${d.id}')">モバイル番号</button>
           <button type="button" ${completed ? "disabled" : ""} onclick="v103RemoteHold('${d.id}')">保留</button>
-          <button type="button" ${completed ? "disabled" : ""} onclick="v103RemoteHeldList('${d.id}')">保留(${(st.selfCheckout?.v103HeldCarts || []).length})</button>
+          ${(st.selfCheckout?.v103HeldCarts || []).length ? `<button type="button" ${completed ? "disabled" : ""} onclick="v103RemoteHeldList('${d.id}')">保留(${(st.selfCheckout?.v103HeldCarts || []).length})</button>` : ""}
         </div>` : ""}
         ${operating ? `<details ${selfMonitorProductsOpenByDevice[d.id] ? "open" : ""} ontoggle="toggleSelfMonitorProducts('${d.id}',this.open)" style="margin:6px 0;">
           <summary style="cursor:pointer; padding:8px 0; font-weight:bold;">商品ボタン</summary>
@@ -13148,6 +13218,15 @@
     const sectionEl = document.getElementById(normalizedId) || document.getElementById(tabId);
     if (!sectionEl) return;
     if (!keepSalesReturn) v101SetSalesReturn(null);
+    // v104: メニューで会員タブ以外へ移ったら、会員詳細の戻る先は消す。
+    // （販売履歴へ戻る経路は keepSalesReturn=true で来る。）
+    if (normalizedId !== "tab-members" && !keepSalesReturn
+        && typeof v104MemberSalesReturn !== "undefined") {
+      v104MemberSalesReturn = null;
+      if (typeof v104SyncMemberSalesBack === "function") {
+        v104SyncMemberSalesBack();
+      }
+    }
 
     document.querySelectorAll(".admin-section").forEach(el => el.classList.remove("active"));
     document.querySelectorAll(".admin-tab-group-buttons button").forEach(el => el.classList.remove("active"));
@@ -14748,8 +14827,7 @@
     const tbody = document.getElementById("admin-inventory-list");
     if (!tbody) return;
     tbody.innerHTML = "";
-    if (!storeData.stockEnabled) return;
-
+    // v104: OFFでも一覧は表示する（入力・更新は灰色で無効）。
     const sortedProducts = [...storeData.products].sort((a, b) => Number(a.stock || 0) - Number(b.stock || 0));
     sortedProducts.forEach((p) => {
       const tr = document.createElement("tr");
@@ -14757,14 +14835,16 @@
         <td>${escapeHtml(p.name)}</td>
         <td>${escapeHtml(p.category || "")}</td>
         <td style="font-weight:bold;">${p.stock}</td>
-        <td><input type="number" id="inv-input-${p.id}" value="${Number(p.stock || 0)}" min="0" style="width: 100px;"></td>
-        <td><button type="button" class="primary" style="padding:4px 10px; font-size:12px;" onclick="updateProductStockFromInventory('${p.id}')">更新</button></td>
+        <td><input type="number" id="inv-input-${p.id}" value="${Number(p.stock || 0)}" min="0" style="width: 100px;" ${storeData.stockEnabled ? "" : "disabled"}></td>
+        <td><button type="button" class="primary" style="padding:4px 10px; font-size:12px;" ${storeData.stockEnabled ? "" : "disabled"} onclick="updateProductStockFromInventory('${p.id}')">更新</button></td>
       `;
       tbody.appendChild(tr);
     });
+    applyStockVisibilityState();
   }
 
   window.updateProductStockFromInventory = async (productId) => {
+    if (!storeData.stockEnabled) return;
     console.log("[updateProductStockFromInventory] productId:", productId);
     const inputEl = document.getElementById(`inv-input-${productId}`);
     if (!inputEl) return;
@@ -15058,11 +15138,53 @@
     return members;
   }
 
-  window.downloadBackupFile = async () => {
-    const type = document.getElementById("backup-type-select")?.value || "all";
-    if (!["all", "products_only", "members_only"].includes(type)) {
-      return alert("バックアップの種類を選択してください。");
+
+  // v104: バックアップに含める／取り込むデータを個別に選べる。
+  const V104_BACKUP_KEYS = ["settings", "products", "sales",
+    "orders", "members", "audit"];
+  const V104_BACKUP_LABELS = {
+    settings: "設定", products: "商品・カテゴリ", sales: "販売履歴",
+    orders: "注文", members: "会員", audit: "操作履歴"
+  };
+  function v104BackupSelection(prefix) {
+    const selected = {};
+    for (const key of V104_BACKUP_KEYS) {
+      const el = document.getElementById(`backup-${prefix}-${key}`);
+      selected[key] = el ? Boolean(el.checked) : true;
     }
+    return selected;
+  }
+  window.v104ApplyBackupPreset = (type) => {
+    const presets = {
+      all: V104_BACKUP_KEYS,
+      products_only: ["settings", "products"],
+      members_only: ["members"]
+    };
+    const keys = presets[type];
+    if (!keys) return; // custom はチェックのまま
+    for (const key of V104_BACKUP_KEYS) {
+      const el = document.getElementById(`backup-include-${key}`);
+      if (el) el.checked = keys.includes(key);
+    }
+  };
+  window.v104SyncBackupPreset = () => {
+    const selected = v104BackupSelection("include");
+    const chosen = V104_BACKUP_KEYS.filter(k => selected[k]);
+    const sel = document.getElementById("backup-type-select");
+    if (!sel) return;
+    sel.value = chosen.length === V104_BACKUP_KEYS.length ? "all"
+      : chosen.join(",") === "settings,products" ? "products_only"
+      : chosen.join(",") === "members" ? "members_only" : "custom";
+  };
+  window.downloadBackupFile = async () => {
+    const v104Include = v104BackupSelection("include");
+    const v104Chosen = V104_BACKUP_KEYS.filter(k => v104Include[k]);
+    if (!v104Chosen.length) {
+      return alert("バックアップに含めるデータを選択してください。");
+    }
+    const type = v104Chosen.length === V104_BACKUP_KEYS.length ? "all"
+      : v104Chosen.join(",") === "settings,products" ? "products_only"
+      : v104Chosen.join(",") === "members" ? "members_only" : "custom";
     const v95QueueCount = loadPosOfflineQueue().length;
     if ((v95QueueCount > 0 || v75bStoreSavePending)
       && !confirm(`未送信データが${v95QueueCount}件あります。このまま取得すると、未送信分の会計・在庫がバックアップに含まれない場合があります。続けますか？`)) {
@@ -15072,26 +15194,36 @@
       app: "rapiregi",
       version: 2,
       backupType: type,
+      backupContents: v104Chosen,
       exportedAt: new Date().toISOString(),
       storeId: storeId || ""
     };
     try {
-      if (type === "all" || type === "products_only") {
-        // Deep copies: settings/products must be the state at export
-        // time, not whatever local state is when JSON is written.
-        payload.storeSettings = JSON.parse(JSON.stringify(
-          sanitizeStoreDataForBackup(storeData)));
+      if (v104Include.settings) {
+        // Deep copies: settings must be the state at export time,
+        // not whatever local state is when JSON is written.
+        // 商品・カテゴリは個別選択のため設定側には含めない。
+        const v104Settings = sanitizeStoreDataForBackup(storeData);
+        delete v104Settings.products;
+        delete v104Settings.categories;
+        payload.storeSettings = JSON.parse(JSON.stringify(v104Settings));
+      }
+      if (v104Include.products) {
         payload.products = JSON.parse(JSON.stringify(
           Array.isArray(storeData.products) ? storeData.products : []));
         payload.categories = JSON.parse(JSON.stringify(
           Array.isArray(storeData.categories) ? storeData.categories : []));
       }
-      if (type === "all") {
+      if (v104Include.sales) {
         payload.sales = await fetchCollectionForBackup("sales");
+      }
+      if (v104Include.orders) {
         payload.orders = await fetchCollectionForBackup("orders");
+      }
+      if (v104Include.audit) {
         payload.auditLogs = await fetchCollectionForBackup("auditLogs");
       }
-      if (type === "all" || type === "members_only") {
+      if (v104Include.members) {
         payload.members = await fetchMembersForBackup();
       }
     } catch (err) {
@@ -15108,7 +15240,8 @@
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    writeAuditLog("backup_download", type);
+    writeAuditLog("backup_download",
+      v104Chosen.map(k => V104_BACKUP_LABELS[k]).join("・"));
   };
 
   let v95BackupImportBusy = false;
@@ -15128,23 +15261,29 @@
     if (!data || typeof data !== "object" || data.app !== "rapiregi") {
       return alert("不正なバックアップ形式です。");
     }
+    const v104Import = v104BackupSelection("import");
+    if (!V104_BACKUP_KEYS.some(k => v104Import[k])) {
+      return alert("取り込むデータを選択してください。");
+    }
     const counts = [
-      Array.isArray(data.products) ? `商品${data.products.length}件` : "",
-      Array.isArray(data.sales) ? `販売履歴${data.sales.length}件` : "",
-      Array.isArray(data.orders) ? `注文${data.orders.length}件` : "",
-      Array.isArray(data.members) ? `会員${data.members.length}件` : "",
-      Array.isArray(data.auditLogs) ? `操作履歴${data.auditLogs.length}件` : ""
+      v104Import.settings && data.storeSettings ? "設定" : "",
+      v104Import.products && Array.isArray(data.products) ? `商品${data.products.length}件` : "",
+      v104Import.sales && Array.isArray(data.sales) ? `販売履歴${data.sales.length}件` : "",
+      v104Import.orders && Array.isArray(data.orders) ? `注文${data.orders.length}件` : "",
+      v104Import.members && Array.isArray(data.members) ? `会員${data.members.length}件` : "",
+      v104Import.audit && Array.isArray(data.auditLogs) ? `操作履歴${data.auditLogs.length}件` : ""
     ].filter(Boolean).join(" / ");
     const v95StoreMismatch = data.storeId && storeId
       && String(data.storeId) !== String(storeId);
     if (!confirm(`バックアップを取り込みますか？
 ${counts}
-既存データは消さず、同じIDのものは取り込みません。設定はバックアップの内容で上書きされます（残高6か月失効の設定は現在のまま変わりません）。${v95StoreMismatch ? "\n注意: このバックアップは別の店舗のものです。会員残高などがこの店舗にも入ります。" : ""}`)) return;
+既存データは消さず、同じIDのものは取り込みません。${v104Import.settings && data.storeSettings ? "設定はバックアップの内容で上書きされます（残高6か月失効の設定は現在のまま変わりません）。" : ""}${v95StoreMismatch ? "\n注意: このバックアップは別の店舗のものです。会員残高などがこの店舗にも入ります。" : ""}`)) return;
     v95BackupImportBusy = true;
     const v95ImportCounts = { products: 0, sales: 0, orders: 0, auditLogs: 0, members: 0 };
     try {
 
-    if (data.storeSettings && typeof data.storeSettings === "object") {
+    if (v104Import.settings
+        && data.storeSettings && typeof data.storeSettings === "object") {
       const keepKeys = [
         "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
         "staffPass", "mobileOrderQrToken", "staffQrSettings",
@@ -15167,7 +15306,7 @@ ${counts}
       delete merged.stampRewardYen;
       storeData = merged;
     }
-    if (Array.isArray(data.categories)) {
+    if (v104Import.products && Array.isArray(data.categories)) {
       storeData.categories = Array.isArray(storeData.categories) ? storeData.categories : [];
       for (const c of data.categories) {
         const name = String((typeof c === "string" ? c : c?.name) ?? "").trim();
@@ -15179,7 +15318,7 @@ ${counts}
         }
       }
     }
-    if (Array.isArray(data.products)) {
+    if (v104Import.products && Array.isArray(data.products)) {
       storeData.products = Array.isArray(storeData.products) ? storeData.products : [];
       const usedIds = new Set(storeData.products.map(p => String(p?.id ?? "")).filter(Boolean));
       for (const p of data.products) {
@@ -15223,11 +15362,14 @@ ${counts}
       }
       return added;
     };
-    v95ImportCounts.sales = await importCollection("sales", data.sales);
-    v95ImportCounts.orders = await importCollection("orders", data.orders);
-    v95ImportCounts.auditLogs = await importCollection("auditLogs", data.auditLogs);
+    v95ImportCounts.sales = v104Import.sales
+      ? await importCollection("sales", data.sales) : 0;
+    v95ImportCounts.orders = v104Import.orders
+      ? await importCollection("orders", data.orders) : 0;
+    v95ImportCounts.auditLogs = v104Import.audit
+      ? await importCollection("auditLogs", data.auditLogs) : 0;
 
-    if (Array.isArray(data.members) && storeId) {
+    if (v104Import.members && Array.isArray(data.members) && storeId) {
       const existingSnap = await getDocs(collection(db, "stores", storeId, "members"));
       const usedMemberIds = new Set(existingSnap.docs.map(d => d.id));
       const usedCodes = new Set(existingSnap.docs.map(d => String(d.data()?.memberCode || "")));
@@ -16277,6 +16419,12 @@ ${counts}
     const v80TargetId = v80Alloc?.memberId || sale?.memberId || "";
     const v80TargetCode = v80Alloc?.memberCode || sale?.memberCode || "";
     if (!sale || (!v80TargetId && !v80TargetCode)) return;
+    // v104: 戻る先（販売履歴の行と、販売履歴側の戻る先）を保持する。
+    v104MemberSalesReturn = {
+      saleIdx: idx,
+      salesReturnKind: (typeof v101SalesReturnKind !== "undefined")
+        ? v101SalesReturnKind : null
+    };
     closeModal("sale-detail-modal");
     document.getElementById("admin-modal")?.classList.remove("hidden");
     const membersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-members"]');
@@ -16285,12 +16433,18 @@ ${counts}
       await loadMemberDirectory();
     } catch (e) {
       console.error("[openSaleMember]", e);
+      v104MemberSalesReturn = null;
+      v104SyncMemberSalesBack();
       return alert("会員情報を読み込めませんでした。通信状況を確認してください。");
     }
     const member = memberDirectory.find(m =>
       (v80TargetId && m.id === v80TargetId)
       || (v80TargetCode && m.memberCode === v80TargetCode));
-    if (!member) return alert("対応する会員情報が見つかりませんでした。");
+    if (!member) {
+      v104MemberSalesReturn = null;
+      v104SyncMemberSalesBack();
+      return alert("対応する会員情報が見つかりませんでした。");
+    }
     await openManagedMember(member.id);
   };
 
@@ -22273,10 +22427,7 @@ ${counts}
   function renderLowStockPanel() {
     const panel = byId("low-stock-panel");
     if (!panel) return;
-    if (!storeData.stockEnabled) {
-      panel.innerHTML = "<h3>在庫警告</h3><p class='feature-muted'>在庫管理をONにすると、少ない商品と発注目安を表示します。</p>";
-      return;
-    }
+    // v104: OFFでも在庫警告の中身は表示する（灰色は親エリア側で付く）。
     const rows = (storeData.products || [])
       .map(p => ({ p, threshold: p.lowStockThreshold ?? 5 }))
       .filter(({ p, threshold }) => p.soldOut || Number(p.stock || 0) <= Number(threshold))
@@ -22432,10 +22583,43 @@ ${counts}
         product_csv_import: "商品CSV取込",
         self_checkout_passcode_settings: "セルフレジパスコード設定",
         staff_add: "担当者追加", staff_delete: "担当者削除", staff_edit: "担当者編集",
-        staff_qr_update: "担当者QR更新", store_settings: "店舗設定"
+        staff_qr_update: "担当者QR更新", store_settings: "店舗設定",
+        // v104: 英語のまま出ていた操作名を日本語にする。
+        auto_discount_category: "自動割引のカテゴリ対象設定",
+        backup_download: "バックアップ作成",
+        backup_import: "バックアップ取込",
+        cash_record: "レジ金・売上目標記録",
+        delete_pending_orders: "未会計モバイル注文の削除",
+        delete_finished_orders: "完了・キャンセル済み注文の削除",
+        delete_all_orders: "モバイル注文の全削除",
+        delete_all_members: "会員の全削除",
+        member_delete: "会員削除",
+        member_cash_deleted: "会員削除時の現金記録保存",
+        remote_discount: "管轄からの全体割引",
+        remote_item_discount: "管轄からの商品割引",
+        remote_auto_discount: "管轄からの自動割引切替",
+        remote_member_qr: "管轄からの会員読取",
+        reset_store_settings: "設定の初期化",
+        staff_qr_enable: "担当者QR有効化",
+        staff_qr_disable: "担当者QR無効化",
+        stocktake: "棚卸し"
       };
+      // v104: 内容・担当欄の英語表記も表示時に日本語化する
+      // （既に記録済みの履歴も対象。内部の記録自体は変えない）。
+      const v104AuditTextJa = (value) => String(value ?? "")
+        .replace(/\ball\b/g, "全部")
+        .replace(/\bproducts_only\b/g, "商品と設定のみ")
+        .replace(/\bmembers_only\b/g, "会員のみ")
+        .replace(/\bcustom\b/g, "選択したデータ")
+        .replace(/記録OFF/g, "記録なし")
+        .replace(/\btrue\b/g, "有効")
+        .replace(/\bfalse\b/g, "無効")
+        .replace(/\bON\b/g, "有効")
+        .replace(/\bOFF\b/g, "無効")
+        .replace(/\bundefined\b/g, "（未設定）")
+        .replace(/\bnull\b/g, "（未設定）");
       body.innerHTML = logs.length ? `<table><thead><tr><th>日時</th><th>操作</th><th>内容</th><th>担当</th></tr></thead><tbody>
-        ${logs.map(l => `<tr><td>${l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : ""}</td><td>${escapeHtml(actionLabels[l.action] || l.action)}</td><td>${escapeHtml(l.detail)}</td><td>${escapeHtml(l.cashier || "")}</td></tr>`).join("")}
+        ${logs.map(l => `<tr><td>${l.createdAt ? new Date(l.createdAt).toLocaleString("ja-JP") : ""}</td><td>${escapeHtml(actionLabels[l.action] || "その他の操作")}</td><td>${escapeHtml(v104AuditTextJa(l.detail))}</td><td>${escapeHtml(v104AuditTextJa(l.cashier || ""))}</td></tr>`).join("")}
       </tbody></table>` : '<p class="feature-muted">操作履歴はありません</p>';
     } catch (e) {
       body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
@@ -22574,9 +22758,12 @@ ${counts}
   function v103SyncHoldButton() {
     const btn = document.getElementById("btn-held-carts");
     if (btn) {
-      btn.textContent = `保留(${v103LoadHeldCarts().length})`;
-      btn.classList.toggle("hidden", Boolean(isSelfCheckout));
-      btn.disabled = Boolean(isSelfCheckout);
+      const v104HeldCount = v103LoadHeldCarts().length;
+      btn.textContent = `保留(${v104HeldCount})`;
+      // v104: 保留が無い時はheaderに出さない。
+      btn.classList.toggle("hidden",
+        Boolean(isSelfCheckout) || v104HeldCount === 0);
+      btn.disabled = Boolean(isSelfCheckout) || v104HeldCount === 0;
     }
     const issueBtn = document.getElementById("btn-issue-order-slip");
     if (issueBtn) issueBtn.disabled = Boolean(isSelfCheckout);
@@ -22783,6 +22970,7 @@ ${counts}
   // 棚卸し
   let v103StocktakeBase = null;
   window.v103StartStocktake = () => {
+    if (!storeData.stockEnabled) return;
     v103StocktakeBase = {};
     const area = byId("v103-stocktake-area");
     const products = [...(storeData.products || [])];
@@ -22811,7 +22999,7 @@ ${counts}
     byId("v103-stocktake-cancel")?.classList.add("hidden");
   };
   window.v103ApplyStocktake = async () => {
-    if (!v103StocktakeBase) return;
+    if (!storeData.stockEnabled || !v103StocktakeBase) return;
     const diffs = [];
     for (const p of storeData.products || []) {
       const input = byId(`v103-stocktake-${p.id}`);
