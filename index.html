@@ -91,6 +91,23 @@
     width: 100%;
   }
   .hidden { display: none !important; }
+  /* v123: スマホ用CSSの display:flex !important より強くして、
+     履歴・注文完了などへ切り替えた時に商品選択画面を確実に隠す */
+  #customer-order-screen #cust-main-pos.hidden {
+    display: none !important;
+  }
+  /* v123: 店舗名が長くても履歴ボタンが押し出されないようにする */
+  #customer-order-screen > header .header-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #customer-order-screen > header > div:last-child {
+    flex: 0 0 auto;
+  }
+  #cust-history-btn {
+    min-height: 44px;
+  }
 
   /* ログイン画面 */
   #login-screen {
@@ -2590,7 +2607,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v122";
+  const APP_VERSION = "v123";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
