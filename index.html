@@ -855,6 +855,31 @@
   .display-number { border:5px solid var(--border); border-radius:14px; padding:22px 34px; font-size:min(18vw,150px); font-weight:bold; line-height:1; background:#fff; }
   .display-number.flash { animation:displayFlash 1s steps(2,start) infinite; }
   @keyframes displayFlash { 50% { background:#111; color:#fff; } }
+  /* v121: 会員カード読み取り後の反映待ち表示 */
+  #member-loading-banner {
+    position:fixed; top:14px; left:50%; transform:translateX(-50%);
+    z-index:10000; display:flex; align-items:center; gap:10px;
+    background:var(--fg); color:var(--bg); border:2px solid var(--border);
+    border-radius:999px; padding:10px 18px; font-size:15px; font-weight:bold;
+    box-shadow:0 4px 16px rgba(0,0,0,.25); pointer-events:none;
+    max-width:calc(100vw - 24px); white-space:nowrap;
+  }
+  #member-loading-banner.hidden { display:none; }
+  #member-price-banner {
+    position:fixed; top:64px; left:50%; transform:translateX(-50%);
+    z-index:10000; background:var(--fg); color:var(--bg);
+    border:2px solid var(--border); border-radius:999px;
+    padding:10px 18px; font-size:15px; font-weight:bold;
+    box-shadow:0 4px 16px rgba(0,0,0,.25); pointer-events:none;
+    max-width:calc(100vw - 24px); white-space:nowrap;
+  }
+  #member-price-banner.hidden { display:none; }
+  .member-loading-spinner {
+    width:18px; height:18px; flex:0 0 auto; border-radius:50%;
+    border:3px solid rgba(255,255,255,.35); border-top-color:#fff;
+    animation:memberLoadingSpin .8s linear infinite;
+  }
+  @keyframes memberLoadingSpin { to { transform:rotate(360deg); } }
   .display-subgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; max-width:1100px; margin:0 auto; }
   .option-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:10px; margin:8px 0; background:#fff; }
 
@@ -2536,13 +2561,20 @@
   </div>
 </div>
 
+<!-- v121: 会員カード読み取り後の反映待ち表示（回転マーク付き） -->
+<div id="member-loading-banner" class="hidden" role="status" aria-live="polite">
+  <span class="member-loading-spinner" aria-hidden="true"></span>
+  <span>会員カードを読み込み中です</span>
+</div>
+<div id="member-price-banner" class="hidden" role="status" aria-live="polite"></div>
+
 <!-- ==================== Firebase SDK & アプリロジック ==================== -->
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v120";
+  const APP_VERSION = "v121";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -5855,7 +5887,10 @@
     loadedOrdersMeta = {};
     activeMember = null;
     lastChargeReceipt = null;
+    document.getElementById("member-price-banner")
+      ?.classList.add("hidden");
     renderCart();
+    renderProducts();
     if (typeof renderMemberCheckoutStatus === "function") renderMemberCheckoutStatus();
     if (typeof renderPaymentMethods === "function") renderPaymentMethods();
     renderLoadedOrderNotice();
@@ -6800,7 +6835,10 @@
     clearCart();
     activeMember = null;
     lastChargeReceipt = null;
+    document.getElementById("member-price-banner")
+      ?.classList.add("hidden");
     renderCart();
+    renderProducts();
     renderMemberCheckoutStatus();
     renderPaymentMethods();
     updateCheckoutDisplay();
@@ -9917,6 +9955,83 @@
     clearCart();
   };
 
+  // v121: 会員カード読み取り後、会員情報が画面に反映されるまでの
+  // 間だけ回転マーク付きの反映待ち表示を出す。
+  let v121MemberLoadingCount = 0;
+  function v121SetMemberLoading(on) {
+    v121MemberLoadingCount = Math.max(
+      0, v121MemberLoadingCount + (on ? 1 : -1));
+    document.getElementById("member-loading-banner")
+      ?.classList.toggle("hidden", v121MemberLoadingCount === 0);
+  }
+  async function v121WithMemberLoading(fn) {
+    v121SetMemberLoading(true);
+    try {
+      return await fn();
+    } finally {
+      v121SetMemberLoading(false);
+    }
+  }
+  window.v121WithMemberLoading = v121WithMemberLoading;
+  window.v121MemberLoadingCount = () => v121MemberLoadingCount;
+
+  // v121: 会員適用時にカート内の既存商品を会員価格へ更新する。
+  // 読み込み済みモバイル注文の商品は注文時点で価格が確定している
+  // （会員価格も注文側で適用済み）ため対象外。合計が確定済み支払いを
+  // 下回る場合は既存の過払い仕組み（v81GuardPaidTotal）に乗せる。
+  let v121MemberPriceNoticeTimer = null;
+  function v121ShowMemberPriceNotice(text) {
+    const el = document.getElementById("member-price-banner");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove("hidden");
+    clearTimeout(v121MemberPriceNoticeTimer);
+    v121MemberPriceNoticeTimer = setTimeout(
+      () => el.classList.add("hidden"), 5000);
+  }
+  function v121RepriceCartForMember(member) {
+    if (!cart.length || isRefundMode) return false;
+    const before = v81CartSnapshot();
+    const beforeTotal = before.grandTotal;
+    let changed = false;
+    for (const item of cart) {
+      if (Number(item.v76FromOrderQty || 0) > 0) continue;
+      const product = (storeData.products || [])
+        .find(p => p.id === item.productId);
+      if (!product) continue;
+      const basePrice = productUnitPrice(product, member);
+      const price = basePrice + selectedOptionsTotal(item.options || []);
+      if (Math.round(Number(item.basePrice ?? item.price ?? 0)) !== basePrice
+          || Math.round(Number(item.price || 0)) !== price) {
+        item.basePrice = basePrice;
+        item.price = price;
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    if (!v81GuardPaidTotal(before)) return false;
+    renderCart();
+    const afterTotal = calculateTotals().grandTotal;
+    v121ShowMemberPriceNotice(member
+      ? `会員価格になりました（合計 ¥${beforeTotal.toLocaleString()} → ¥${afterTotal.toLocaleString()}）`
+      : `会員価格が解除されました（合計 ¥${beforeTotal.toLocaleString()} → ¥${afterTotal.toLocaleString()}）`);
+    return true;
+  }
+  // 会員カードを読み取ったら、カート価格を会員価格に更新し、
+  // 支払い方法のデフォルトを残高利用にする。残高機能OFFの時は
+  // 従来どおり現金のまま。セルフレジで残高利用が許可されていない
+  // 設定では、押せない方法を選ばないよう従来のデフォルトを保つ。
+  function v121OnMemberApplied() {
+    v121RepriceCartForMember(activeMember);
+    if (activeMember && storeData.balanceCardEnabled
+        && (!isSelfCheckout
+          || isPaymentAllowedInSelfCheckout("カード残高利用"))) {
+      selectedPayment = "カード残高利用";
+    }
+  }
+  window.v121OnMemberApplied = v121OnMemberApplied;
+  window.v121RepriceCartForMember = v121RepriceCartForMember;
+
   async function lookupMemberByCode(memberCode) {
     const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", memberCode)));
     if (snap.empty) return null;
@@ -9924,6 +10039,9 @@
     return ensureMemberProfile({ id: d.id, ...d.data() });
   }
   async function loadMemberByCodeForPos(code) {
+    return v121WithMemberLoading(() => v121LoadMemberByCodeForPosInner(code));
+  }
+  async function v121LoadMemberByCodeForPosInner(code) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
       alert("会員QRを読み取れませんでした。");
@@ -9947,6 +10065,7 @@
       return false;
     }
     activeMember = member;
+    v121OnMemberApplied();
     upsertMember(member);
     syncFeatureUi();
     renderMemberCheckoutStatus();
@@ -11370,6 +11489,9 @@
     }, 15000);
   }
   async function applyRemoteMember(memberCode) {
+    return v121WithMemberLoading(() => v121ApplyRemoteMemberInner(memberCode));
+  }
+  async function v121ApplyRemoteMemberInner(memberCode) {
     const code = String(memberCode || "").trim().toUpperCase();
     if (!code || !memberQrAvailable()) return false;
     let member = null;
@@ -11392,6 +11514,7 @@
       return false;
     }
     activeMember = member;
+    v121OnMemberApplied();
     upsertMember(member);
     syncFeatureUi();
     renderCart();
@@ -11635,6 +11758,8 @@
       })();
     } else if (cmd.type === "clearMember") {
       activeMember = null;
+      v121RepriceCartForMember(null);
+      renderProducts();
       if (selectedPayment === "カード残高利用" || selectedPayment === "ポイント利用") {
         selectedPayment = "現金";
       }
@@ -19349,6 +19474,10 @@ ${counts}
     }
   }
   async function applyRemoteMemberScan(code, registerId) {
+    return v121WithMemberLoading(
+      () => v121ApplyRemoteMemberScanInner(code, registerId));
+  }
+  async function v121ApplyRemoteMemberScanInner(code, registerId) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
       alert("会員QRを読み取れませんでした。");
@@ -19394,6 +19523,9 @@ ${counts}
     void window.applyBarcodeMemberSearch();
   };
   window.applyBarcodeMemberSearch = async () => {
+    return v121WithMemberLoading(() => v121ApplyBarcodeMemberSearchInner());
+  };
+  async function v121ApplyBarcodeMemberSearchInner() {
     if (v83BlockIfMoneyBusy()) return;
     const keyword = (document.getElementById("barcode-member-search-keyword")?.value || "").trim().toLowerCase();
     if (!keyword) return alert("名前または会員番号を入力してください");
@@ -19437,6 +19569,10 @@ ${counts}
     }).join("") : `<p class="feature-muted">該当する会員はいません</p>`;
   };
   window.selectBarcodeMemberSearch = async (memberId) => {
+    return v121WithMemberLoading(
+      () => v121SelectBarcodeMemberSearchInner(memberId));
+  };
+  async function v121SelectBarcodeMemberSearchInner(memberId) {
     if (v83BlockIfMoneyBusy()) return;
     const member = (memberDirectory || []).find(m => m.id === memberId);
     if (!member) return;
@@ -19451,6 +19587,7 @@ ${counts}
       }
     } else {
       activeMember = member;
+      v121OnMemberApplied();
       syncFeatureUi();
       renderMemberCheckoutStatus();
       syncSplitUiVisibility();
@@ -19688,13 +19825,15 @@ ${counts}
       } else if (target === "member") {
         const parsed = parseMemberQrPayload(trimmed);
         if (parsed.memberCode && !parsed.token && !isSelfCheckout) {
-          const member = await lookupMemberByCode(parsed.memberCode).catch(() => null);
+          const member = await v121WithMemberLoading(
+            () => lookupMemberByCode(parsed.memberCode).catch(() => null));
           if (!member) {
             alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
           } else if (member.suspended || member.qrEnabled === false) {
             alert("この会員カードは利用できません。");
           } else {
             activeMember = member;
+            v121OnMemberApplied();
             upsertMember(member);
             syncFeatureUi();
             renderMemberCheckoutStatus();
@@ -21051,7 +21190,7 @@ ${counts}
         ${preview.couponError ? `<p style="color:var(--red); font-weight:bold; margin-top:10px;">クーポンは使えませんでした：${escapeHtml(preview.couponError)}</p>` : ""}
         <div class="customer-payment-summary">
           <div class="row"><span>番号発行時の合計</span><strong>${yen(preview.originalTotal)}</strong></div>
-          ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格適用後の小計</span><strong>${yen(preview.subtotal)}</strong></div>` : ""}
+          ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格になりました</span><strong>${yen(preview.originalSubtotal)} → ${yen(preview.subtotal)}</strong></div>` : ""}
           ${preview.autoDiscountAmount ? `<div class="row" style="color:var(--red);"><span>自動割引</span><strong>-${yen(preview.autoDiscountAmount)}</strong></div>` : ""}
           ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
@@ -21177,6 +21316,9 @@ ${counts}
   };
 
   async function loadCustomerMemberByQr(raw) {
+    return v121WithMemberLoading(() => v121LoadCustomerMemberByQrInner(raw));
+  }
+  async function v121LoadCustomerMemberByQrInner(raw) {
     const order = submittedOrderData || {};
     if (!submittedOrderDocId) return alert("先に商品を確定して番号を発行してください");
     if (!memberPaymentAvailableForCustomer()) return alert("会員カード払いは現在利用できません");
