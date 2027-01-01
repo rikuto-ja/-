@@ -905,6 +905,18 @@
     max-width:calc(100vw - 24px); white-space:nowrap;
   }
   #member-price-banner.hidden { display:none; }
+  /* v131: OKを押さなくてよい通知のトースト表示 */
+  #v131-toast {
+    position:fixed; top:14px; left:50%; transform:translateX(-50%);
+    z-index:10001; background:var(--fg); color:var(--bg);
+    border:2px solid var(--border); border-radius:14px;
+    padding:10px 18px; font-size:15px; font-weight:bold;
+    box-shadow:0 4px 16px rgba(0,0,0,.25); pointer-events:none;
+    max-width:calc(100vw - 24px); text-align:center;
+    white-space:pre-wrap; word-break:break-word;
+  }
+  #v131-toast.hidden { display:none; }
+  #v131-toast.v131-toast-error { background:#c62828; color:#fff; }
   .member-loading-spinner {
     width:18px; height:18px; flex:0 0 auto; border-radius:50%;
     border:3px solid rgba(255,255,255,.35); border-top-color:#fff;
@@ -2624,6 +2636,7 @@
   <span>会員カードを読み込み中です</span>
 </div>
 <div id="member-price-banner" class="hidden" role="status" aria-live="polite"></div>
+<div id="v131-toast" class="hidden" role="status" aria-live="polite"></div>
 
 <!-- ==================== Firebase SDK & アプリロジック ==================== -->
 <script type="module">
@@ -2631,7 +2644,24 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v130";
+  const APP_VERSION = "v131";
+
+  // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
+  // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
+  // 出す。表示時間は文の長さに応じて少し延ばす。
+  let v131ToastTimer = null;
+  function v131Toast(message, kind) {
+    const el = document.getElementById("v131-toast");
+    if (!el) return;
+    const text = String(message ?? "");
+    el.textContent = text;
+    el.classList.toggle("v131-toast-error", kind === "error");
+    el.classList.remove("hidden");
+    clearTimeout(v131ToastTimer);
+    const ms = Math.min(8000, 3200 + text.length * 60);
+    v131ToastTimer = setTimeout(() => el.classList.add("hidden"), ms);
+  }
+  window.v131Toast = v131Toast;
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -3703,7 +3733,7 @@
   }
   function v84BlockSelfRefundOperation() {
     if (!v84IsCustomerSelfOperation()) return false;
-    alert("払い戻しになる操作は店員が行います。店員を呼び出しますので、そのまま少々お待ちください。");
+    v131Toast("払い戻しになる操作は店員が行います。店員を呼び出しますので、そのまま少々お待ちください。", "error");
     if (typeof window.triggerStaffCall === "function") {
       window.triggerStaffCall();
     }
@@ -3822,12 +3852,12 @@
     if (v84OverpaymentRefundInProgress) return false;
     if (checkoutInProgress || splitBillConfirmInProgress
       || v82ResetRefundInProgress) {
-      alert("会計処理中です。少し待ってから操作してください。");
+      v131Toast("会計処理中です。少し待ってから操作してください。", "error");
       return false;
     }
     const plan = v84OverpaymentPlan();
     if (!plan.length) {
-      alert("払い戻す過払い分はありません。");
+      v131Toast("払い戻す過払い分はありません。", "error");
       return false;
     }
     const total = plan.reduce((sum, a) => sum + a.amount, 0);
@@ -4655,7 +4685,11 @@
       remaining.push(...v76MergedRemaining);
       savePosOfflineQueue(remaining);
       if (!silent && (syncedCount > 0 || remaining.length > 0)) {
-        alert(`未送信データ ${syncedCount} 件を同期しました。${remaining.length > 0 ? `（残り ${remaining.length} 件${v95SyncErrors[0] ? `：${v95SyncErrors[0]}` : ""}）` : ""}`);
+        if (remaining.length > 0) {
+          alert(`未送信データ ${syncedCount} 件を同期しました。（残り ${remaining.length} 件${v95SyncErrors[0] ? `：${v95SyncErrors[0]}` : ""}）`);
+        } else {
+          v131Toast(`未送信データ ${syncedCount} 件を同期しました。`);
+        }
       }
     } finally {
       isSyncingOfflineQueue = false;
@@ -6020,21 +6054,21 @@
     if ((selfCustomer || isCustomerOrderMode)
         && v97ProductHiddenFromSelf(product)) {
       if (selfCustomer) {
-        alert("この商品はセルフレジでは購入できません。店員を呼び出します。");
+        v131Toast("この商品はセルフレジでは購入できません。店員を呼び出します。", "error");
         window.triggerStaffCall();
       } else {
-        alert("この商品はモバイル注文では購入できません。");
+        v131Toast("この商品はモバイル注文では購入できません。", "error");
       }
       return true;
     }
     const afterNotice = () => {
       if (selfCustomer && product?.staffCallRequired) {
-        alert("この商品は店員の確認が必要です。店員を呼び出します。");
+        v131Toast("この商品は店員の確認が必要です。店員を呼び出します。", "error");
         window.triggerStaffCall();
         return;
       }
       if (isCustomerOrderMode && product?.staffCallRequired) {
-        alert("この商品は店員の確認が必要なため、モバイル注文では注文できません。");
+        v131Toast("この商品は店員の確認が必要なため、モバイル注文では注文できません。", "error");
         return;
       }
       if (v107StockWarningApplies(product)) {
@@ -6311,7 +6345,7 @@
         </div>
       `;
       v122BindRapidTap(btn, () => {
-        if (soldOut && !isRefundMode) return alert("売り切れです");
+        if (soldOut && !isRefundMode) return v131Toast("売り切れです", "error");
         const v97Proceed = () => {
           if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
             openProductOptions(p, "pos");
@@ -6341,9 +6375,9 @@
       }
     }
     const v81Before = v81CartSnapshot();
-    if (!isRefundMode && product.soldOut) return alert("売り切れです");
+    if (!isRefundMode && product.soldOut) return v131Toast("売り切れです", "error");
     if (!isRefundMode && storeData.stockEnabled && product.stock <= 0) {
-      return alert("在庫がありません");
+      return v131Toast("在庫がありません", "error");
     }
     const options = normalizeSelectedOptions(product, selectedOptions);
     const lineKey = cartLineKey(product.id, options, note);
@@ -6354,7 +6388,7 @@
     const alreadyQty = cart.filter(item => item.productId === product.id)
       .reduce((sum, item) => sum + Math.max(0, Number(item.qty || 0)), 0);
     if (!isRefundMode && storeData.stockEnabled && alreadyQty + qtyToAdd > product.stock) {
-      return alert("在庫数を超えています");
+      return v131Toast("在庫数を超えています", "error");
     }
     if (existing) {
       existing.qty += qtyToAdd;
@@ -6400,7 +6434,7 @@
       const otherQty = cart.filter((c, i) => i !== index && c.productId === item.productId)
         .reduce((sum, c) => sum + Math.max(0, Number(c.qty || 0)), 0);
       if (!isRefundMode && storeData.stockEnabled && prod && otherQty + nextQty > prod.stock) {
-        return alert("在庫数を超えています");
+        return v131Toast("在庫数を超えています", "error");
       }
       item.qty = nextQty;
     }
@@ -6466,7 +6500,7 @@
   }
   function v83BlockIfMoneyBusy() {
     if (!v83MoneyBusy()) return false;
-    alert("会計処理中です。少し待ってから操作してください。");
+    v131Toast("会計処理中です。少し待ってから操作してください。", "error");
     return true;
   }
   // 読み込み済み注文だけを外し、カートと支払い済み分は残す。
@@ -6693,7 +6727,7 @@
     if (v82ResetRefundInProgress) return;
     if (splitBillConfirmInProgress || checkoutInProgress
       || v84OverpaymentRefundInProgress) {
-      alert("会計処理中です。少し待ってから操作してください。");
+      v131Toast("会計処理中です。少し待ってから操作してください。", "error");
       return;
     }
     let paidPayments = v82PaidPayments();
@@ -7780,7 +7814,7 @@
           .reduce((sum, c) => sum + Math.max(0, Number(c.qty || 0)), 0);
         if (!isRefundMode && storeData.stockEnabled && prod
           && v83OtherQty + Math.floor(nextQty) > prod.stock) {
-          return alert("在庫数を超えています");
+          return v131Toast("在庫数を超えています", "error");
         }
         item.qty = Math.floor(nextQty);
       }
@@ -7919,7 +7953,7 @@
 
   window.unlockToSelfMode = () => {
     const pass = document.getElementById("staff-unlock-pass").value;
-    if (pass !== storeData.staffPass) return alert("パスワードが違います");
+    if (pass !== storeData.staffPass) return v131Toast("パスワードが違います", "error");
     staffCallActive = false;
     publishCurrentCustomerDisplay();
     document.getElementById("staff-call-overlay").classList.add("hidden");
@@ -7962,13 +7996,13 @@
 
   window.unlockToStaffMode = () => {
     const pass = document.getElementById("staff-unlock-pass").value;
-    if (pass !== storeData.staffPass) return alert("パスワードが違います");
+    if (pass !== storeData.staffPass) return v131Toast("パスワードが違います", "error");
     exitSelfCheckoutToStaffMode();
   };
 
   window.unlockAndOpenAdminModal = async () => {
     const pass = document.getElementById("staff-unlock-pass").value;
-    if (pass !== storeData.staffPass) return alert("パスワードが違います");
+    if (pass !== storeData.staffPass) return v131Toast("パスワードが違います", "error");
     exitSelfCheckoutToStaffMode();
     await window.openAdminModal();
   };
@@ -7993,7 +8027,7 @@
       return alert("この支払い方法はセルフレジでは利用できません");
     }
     const remaining = getRemainingTotal();
-    if (remaining <= 0) return alert("すでに合計金額に達しています");
+    if (remaining <= 0) return v131Toast("すでに合計金額に達しています", "error");
 
     const rawInput = document.getElementById("split-payment-amount-input")?.value.trim();
     if (!rawInput && selectedPayment === "現金" && cashDeposit > 0 && cashDeposit < remaining) {
@@ -8202,7 +8236,7 @@
     if (isSelfCheckout && !staffOperating && !isPaymentAllowedInSelfCheckout(selectedPayment)) {
       return alert("この支払い方法はセルフレジでは利用できません");
     }
-    if (getRemainingTotal() <= 0) return alert("すでに合計金額に達しています");
+    if (getRemainingTotal() <= 0) return v131Toast("すでに合計金額に達しています", "error");
     document.getElementById("split-bill-count").value = "";
     window.openNumpadForInput("split-bill-count", "割り勘の人数");
   };
@@ -8493,7 +8527,7 @@
     if (splitBillAwaitingNextPerson) return true;
     if (splitBillConfirmInProgress) return true;
     if (v82ResetRefundInProgress || checkoutInProgress) {
-      alert("会計処理中です。少し待ってから操作してください。");
+      v131Toast("会計処理中です。少し待ってから操作してください。", "error");
       return true;
     }
     if (!selectedPayment) {
@@ -8644,7 +8678,7 @@
           }
         }
         if (!v86Member) {
-          alert("会員情報が見つかりません");
+          v131Toast("会員情報が見つかりません", "error");
           return true;
         }
         const balanceUsed = v88UnsettledEntries.reduce(
@@ -8715,12 +8749,12 @@
                 || !member || member.id !== v86MemberId)) {
               const freshSnap = await getDoc(doc(db, "stores", storeId, "members", v86Member.id));
               if (!freshSnap.exists()) {
-                alert("会員情報が見つかりません");
+                v131Toast("会員情報が見つかりません", "error");
                 return true;
               }
               const fresh = await ensureMemberProfile({ id: freshSnap.id, ...freshSnap.data() });
               if (fresh.suspended || fresh.qrEnabled === false) {
-                alert("この会員カードは現在利用できません");
+                v131Toast("この会員カードは現在利用できません", "error");
                 return true;
               }
               if (balanceUsed > Math.max(0,
@@ -8913,7 +8947,7 @@
     const gated = products.find(p =>
       p.staffCallRequired || v97ProductHiddenFromSelf(p));
     if (gated) {
-      alert("この商品は店員の確認が必要です。店員を呼び出します。");
+      v131Toast("この商品は店員の確認が必要です。店員を呼び出します。", "error");
       window.triggerStaffCall();
       return true;
     }
@@ -9508,9 +9542,9 @@
       if (navigator.onLine) {
         try {
           const freshSnap = await getDoc(doc(db, "stores", storeId, "members", activeMember.id));
-          if (!freshSnap.exists()) return alert("会員情報が見つかりません");
+          if (!freshSnap.exists()) return v131Toast("会員情報が見つかりません", "error");
           const fresh = await ensureMemberProfile({ id: freshSnap.id, ...freshSnap.data() });
-          if (fresh.suspended || fresh.qrEnabled === false) return alert("この会員カードは現在利用できません");
+          if (fresh.suspended || fresh.qrEnabled === false) return v131Toast("この会員カードは現在利用できません", "error");
           if (newBalanceUsed > Math.max(0, expireBalanceLots(fresh).balance - Math.round(Number(fresh.reservedBalance || 0)))) {
             activeMember = fresh;
             renderMemberCheckoutStatus();
@@ -10106,7 +10140,7 @@
       return;
     }
     if (v82ResetRefundInProgress) {
-      alert("会計処理中です。少し待ってから操作してください。");
+      v131Toast("会計処理中です。少し待ってから操作してください。", "error");
       return;
     }
     if (splitBillSession) {
@@ -10739,7 +10773,7 @@
   async function v121LoadMemberByCodeForPosInner(code) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
-      alert("会員QRを読み取れませんでした。");
+      v131Toast("会員QRを読み取れませんでした。", "error");
       return false;
     }
     let member = null;
@@ -10751,7 +10785,7 @@
       return false;
     }
     if (!member) {
-      alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
+      v131Toast(`会員番号「${parsed.memberCode}」が見つかりません。`, "error");
       return false;
     }
     const validation = await validateMemberQr(member, parsed);
@@ -10768,6 +10802,7 @@
     renderPaymentMethods();
     updateCheckoutDisplay();
     renderProducts();
+    v131Toast(`会員QRを読み取りました: ${member.name || ""} (${member.memberCode || parsed.memberCode})`);
     return true;
   }
 
@@ -10827,7 +10862,7 @@
       renderMemberCheckoutStatus();
       renderPaymentMethods();
       updateCheckoutDisplay();
-      alert(`${isTestMode ? "[テストモード] " : ""}¥${amount.toLocaleString()}チャージしました（残高: ¥${result.nextBalance.toLocaleString()}）`);
+      v131Toast(`${isTestMode ? "[テストモード] " : ""}¥${amount.toLocaleString()}チャージしました（残高: ¥${result.nextBalance.toLocaleString()}）`);
       return true;
     } catch (e) {
       console.error(e);
@@ -10879,7 +10914,7 @@
     closeModal("member-charge-modal");
     if (v76SendResult?.ok) {
       setRemotePendingMember(registerId, { ...member, balance: nextBalance });
-      alert(`¥${amount.toLocaleString()}チャージしました（残高: ¥${nextBalance.toLocaleString()}）`);
+      v131Toast(`¥${amount.toLocaleString()}チャージしました（残高: ¥${nextBalance.toLocaleString()}）`);
     } else if (v76SendResult) {
       alert("チャージが端末で実行されませんでした。残高は増えていません。端末の状態を確認してから、もう一度お試しください。");
     } else {
@@ -11576,7 +11611,7 @@
     upsertMember({ ...managedMember, name, gender, birthdate,
       customFields: v108Values.customFields });
     await openManagedMember(managedMember.id);
-    alert("会員情報を保存しました。");
+    v131Toast("会員情報を保存しました。");
   }
 
   async function toggleManagedMemberSuspended() {
@@ -12233,12 +12268,12 @@
       return false;
     }
     if (!member) {
-      alert(`会員番号「${code}」が見つかりません。`);
+      v131Toast(`会員番号「${code}」が見つかりません。`, "error");
       publishCurrentCustomerDisplay();
       return false;
     }
     if (member.suspended || member.qrEnabled === false) {
-      alert("この会員カードは利用できません。");
+      v131Toast("この会員カードは利用できません。", "error");
       publishCurrentCustomerDisplay();
       return false;
     }
@@ -12500,7 +12535,7 @@
         document.getElementById("staff-operating-overlay")?.classList.add("hidden");
         await window.openBarcodeScannerModal("member");
       } else {
-        alert("会員QR機能は現在OFFです。");
+        v131Toast("会員QR機能は現在OFFです。", "error");
         return { ok: false, reason: "member-qr-off" };
       }
     } else if (cmd.type === "openBarcodeScanner") {
@@ -12518,7 +12553,7 @@
         const order = orders.find(o => o.id === cmd.orderId)
           || orders.find(o => String(o.orderCode) === String(cmd.orderCode || ""));
         if (!order) {
-          alert("該当する未完了の注文番号が見つかりません");
+          v131Toast("該当する未完了の注文番号が見つかりません", "error");
           return { ok: false, reason: "order-not-found" };
         }
         if (loadedOrderDocIds.includes(order.id)) return { ok: true };
@@ -12589,7 +12624,7 @@
             .reduce((sum, c) => sum + Math.max(0, Number(c.qty || 0)), 0);
           if (!isRefundMode && storeData.stockEnabled && prod
             && v83OtherQty + nextQty > prod.stock) {
-            alert("在庫数を超えています");
+            v131Toast("在庫数を超えています", "error");
           } else {
             item.qty = nextQty;
           }
@@ -12892,7 +12927,7 @@
     if (!product) return;
     const soldOut = Boolean(product.soldOut)
       || (storeData.stockEnabled && Number(product.stock || 0) <= 0);
-    if (soldOut) return alert("売り切れです");
+    if (soldOut) return v131Toast("売り切れです", "error");
     const v98Proceed = () => {
       if (Array.isArray(product.options) && product.options.length) {
         window.openProductOptions(product, "remote", registerId);
@@ -12924,7 +12959,7 @@
     document.getElementById("discount-modal").classList.remove("hidden");
   };
   window.openRemoteMemberQr = (registerId) => {
-    if (!memberQrAvailable()) return alert("会員QR機能は現在OFFです。");
+    if (!memberQrAvailable()) return v131Toast("会員QR機能は現在OFFです。", "error");
     remoteMemberRegisterId = registerId;
     void window.openBarcodeScannerModal("remote-member");
   };
@@ -13118,7 +13153,7 @@
     const device = selfMonitorDevices.find(d => d.id === registerId) || { id: registerId };
     const co = selfMonitorCheckoutState(device);
     const overpaid = Math.round(Number(co.overpaidAmount || 0));
-    if (overpaid <= 0) return alert("払い戻す過払い分はありません。");
+    if (overpaid <= 0) return v131Toast("払い戻す過払い分はありません。", "error");
     // v88: 確定前の併用内訳が残っている間は自動完了しないので、
     // 内訳の扱い（削除かリセット払い戻し）を伝える。
     const v88PersonTotal = (co.personPayments || [])
@@ -14487,8 +14522,8 @@
         </div>
       `;
       v122BindRapidTap(btn, () => {
-        if (soldOut) return alert("売り切れです");
-        if (!storeData.mobileOrderAccepting) return alert("現在モバイル注文の受付を停止しています");
+        if (soldOut) return v131Toast("売り切れです", "error");
+        if (!storeData.mobileOrderAccepting) return v131Toast("現在モバイル注文の受付を停止しています", "error");
         const v97Proceed = () => {
           if (storeData.productOptionsEnabled && Array.isArray(p.options) && p.options.length) {
             openProductOptions(p, "customer");
@@ -14553,7 +14588,7 @@
       const otherQty = custCart.filter((c, i) => i !== idx && c.productId === item.productId)
         .reduce((sum, c) => sum + Math.max(0, Number(c.qty || 0)), 0);
       if (storeData.stockEnabled && prod && otherQty + nextQty > prod.stock) {
-        return alert("在庫上限です");
+        return v131Toast("在庫上限です", "error");
       }
       item.qty = nextQty;
     }
@@ -14705,17 +14740,17 @@
     if (!code) return alert("番号を入力してください");
     const orders = await fetchActiveOrders();
     const matches = orders.filter(o => String(o.orderCode) === code);
-    if (!matches.length) return alert("該当する未完了の注文番号が見つかりません");
+    if (!matches.length) return v131Toast("該当する未完了の注文番号が見つかりません", "error");
     if (matches.length > 1) {
       return alert("同じ注文番号の注文が複数あります。注文ボードから確認してください。");
     }
     const order = matches[0];
     if (order.paymentStatus === "unpaid" && order.expiresAt
         && new Date(order.expiresAt).getTime() < Date.now()) {
-      return alert(`注文番号「${order.orderCode}」はすでに終了しています。`);
+      return v131Toast(`注文番号「${order.orderCode}」はすでに終了しています。`, "error");
     }
     if (storeData.orderBoardEnabled && order.paymentStatus === "paid") {
-      return alert(`注文番号「${order.orderCode}」は会計完了しています。`);
+      return v131Toast(`注文番号「${order.orderCode}」は会計完了しています。`, "error");
     }
     if (remoteOrderRegisterId) {
       await window.sendRemoteCommand(remoteOrderRegisterId, "loadMobileOrder", { orderId: order.id, orderCode: order.orderCode });
@@ -14851,11 +14886,11 @@
       return false;
     }
     if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid") {
-      alert(`注文番号「${orderData.orderCode}」は会計完了しています。`);
+      v131Toast(`注文番号「${orderData.orderCode}」は会計完了しています。`, "error");
       return false;
     }
     if (orderData?.checkoutCompletedAt || orderData?.saleTransactionId) {
-      alert(`注文番号「${orderData.orderCode}」はすでにお会計が終わっています。`);
+      v131Toast(`注文番号「${orderData.orderCode}」はすでにお会計が終わっています。`, "error");
       return false;
     }
     if (!options.skipPendingConfirm
@@ -14866,7 +14901,7 @@
       return false;
     }
     if (loadedOrderDocIds.includes(docId)) {
-      alert(`注文番号「${orderData.orderCode}」はすでにカートに追加されています。`);
+      v131Toast(`注文番号「${orderData.orderCode}」はすでにカートに追加されています。`, "error");
       return false;
     }
     const v81BeforeLoad = {
@@ -15047,7 +15082,7 @@
     });
     printMobileOrderSlip(order.orderCode, itemsCopy, order);
     clearCart();
-    alert(`新規モバイル注文番号「${order.orderCode}」を発行しました。`);
+    v131Toast(`新規モバイル注文番号「${order.orderCode}」を発行しました。`);
     refreshOrderBoard();
   }
 
@@ -15113,7 +15148,7 @@
       });
     }
     clearCart();
-    alert("モバイル注文の編集内容を保存しました。");
+    v131Toast("モバイル注文の編集内容を保存しました。");
     refreshOrderBoard();
   };
 
@@ -16068,12 +16103,12 @@
         return alert("このカテゴリは他の端末で変更されています。一覧を再読み込みしてください。");
       }
       if (!newName) return alert("新しいカテゴリ名を入力してください");
-      if (newName === cat) return alert("現在のカテゴリ名と同じです");
+      if (newName === cat) return v131Toast("現在のカテゴリ名と同じです", "error");
       if (v94ReservedCategoryNames.includes(newName)) {
-        return alert("その名前は使えません");
+        return v131Toast("その名前は使えません", "error");
       }
       if (getAvailableCategories().includes(newName)) {
-        return alert(`カテゴリ「${newName}」は既にあります`);
+        return v131Toast(`カテゴリ「${newName}」は既にあります`, "error");
       }
       const targets = v97NoBarcodeProducts(cat);
       if (!targets.length) {
@@ -16240,12 +16275,12 @@
         return alert("このカテゴリは他の端末で変更されています。一覧を再読み込みしてください。");
       }
       if (!newName) return alert("新しいカテゴリ名を入力してください");
-      if (newName === oldName) return alert("現在のカテゴリ名と同じです");
+      if (newName === oldName) return v131Toast("現在のカテゴリ名と同じです", "error");
       if (v94ReservedCategoryNames.includes(newName)) {
-        return alert("その名前は使えません");
+        return v131Toast("その名前は使えません", "error");
       }
       if (getAvailableCategories().includes(newName)) {
-        return alert(`カテゴリ「${newName}」は既にあります`);
+        return v131Toast(`カテゴリ「${newName}」は既にあります`, "error");
       }
       const count = v93CategoryProductCount(oldName);
       if (!confirm(`カテゴリ「${oldName}」を「${newName}」に変更しますか？\n対象商品 ${count}件のカテゴリも変更されます。`)) return;
@@ -16455,7 +16490,7 @@
     }
     if (catSelVal === "__new__"
       && v94ReservedCategoryNames.includes(catNewVal)) {
-      return alert("その名前は使えません");
+      return v131Toast("その名前は使えません", "error");
     }
     if (!name || String(v95PriceRaw).trim() === "" || !Number.isFinite(price)
       || price < 0 || price > 100000000
@@ -16531,7 +16566,7 @@
     const imageDataUrl = v110ProductImageDataUrl || "";
     if (barcode && (storeData.products || []).some(p =>
       p.id !== id && String(p.barcode || "") === barcode)) {
-      return alert("同じバーコードの商品が既にあります");
+      return v131Toast("同じバーコードの商品が既にあります", "error");
     }
     const soldOut = Boolean(document.getElementById("prod-sold-out")?.checked);
     const staffCallRequired = Boolean(
@@ -16972,7 +17007,11 @@
     v99CsvPriceChanges.forEach(change => v99RecordPriceChange(
       change.product, change.price, change.memberPrice, change.source));
     writeAuditLog("product_csv_import", `追加${added}件 更新${updated}件`);
-    alert(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）${conflictLines.length ? `\nバーコードと商品名が別商品を指すため取り込まなかった商品: ${conflictLines.join(", ")}` : ""}${v95PendingNote(v95SaveResult)}`);
+    if (conflictLines.length) {
+      alert(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）\nバーコードと商品名が別商品を指すため取り込まなかった商品: ${conflictLines.join(", ")}${v95PendingNote(v95SaveResult)}`);
+    } else {
+      v131Toast(`CSV取込が完了しました（追加 ${added}件 / 更新 ${updated}件）${v95PendingNote(v95SaveResult)}`);
+    }
   };
 
   window.editProduct = (idx) => {
@@ -17175,7 +17214,7 @@
     renderAdminInventory();
     renderAdminProducts();
     const v95SavedProd = (storeData.products || []).find(p => p.id === productId);
-    alert(`${prod.name} の在庫を ${v95SavedProd ? v95SavedProd.stock : prod.stock} に更新しました。${v95PendingNote(v95SaveResult)}`);
+    v131Toast(`${prod.name} の在庫を ${v95SavedProd ? v95SavedProd.stock : prod.stock} に更新しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   // v109: 在庫タブの在庫警告数。商品編集フォームと同じ値を
@@ -17379,7 +17418,7 @@
       ["pending", "preparing", "ready"].includes(o.status)
       && !["paid", "partial"].includes(o.paymentStatus));
     writeAuditLog("delete_pending_orders", `${count}件`);
-    alert(`未会計のモバイル注文（${count}件）を削除しました。`);
+    v131Toast(`未会計のモバイル注文（${count}件）を削除しました。`);
   };
 
   window.deleteFinishedMobileOrders = async () => {
@@ -17387,20 +17426,20 @@
     const count = await deleteOrdersWhere(o =>
       ["completed", "cancelled", "expired"].includes(o.status));
     writeAuditLog("delete_finished_orders", `${count}件`);
-    alert(`完了・キャンセル済み注文（${count}件）を削除しました。`);
+    v131Toast(`完了・キャンセル済み注文（${count}件）を削除しました。`);
   };
 
   window.deleteAllMobileOrders = async () => {
     if (!confirm("モバイル注文をすべて削除しますか？事前支払いの予約は解除されます。")) return;
     const count = await deleteOrdersWhere(() => true);
     writeAuditLog("delete_all_orders", `${count}件`);
-    alert(`モバイル注文（${count}件）を削除しました。`);
+    v131Toast(`モバイル注文（${count}件）を削除しました。`);
   };
 
   window.deleteAllAuditLogs = async () => {
     if (!confirm("操作履歴をすべて削除しますか？この操作は元に戻せません。")) return;
     const count = await deleteCollectionDocs("auditLogs");
-    alert(`操作履歴（${count}件）を削除しました。`);
+    v131Toast(`操作履歴（${count}件）を削除しました。`);
   };
 
   window.deleteAllMembersData = async () => {
@@ -17425,7 +17464,7 @@
       memberDirectory = [];
       managedMember = null;
       writeAuditLog("delete_all_members", `${members.length}件`);
-      alert(`会員（${members.length}件）を削除しました。`);
+      v131Toast(`会員（${members.length}件）を削除しました。`);
     } catch (err) {
       console.error("[deleteAllMembersData] error:", err);
       alert("会員を削除できませんでした。通信状況を確認してください。");
@@ -17454,7 +17493,7 @@
     renderAdminProducts();
     renderStaffTabUI();
     writeAuditLog("reset_store_settings", "");
-    alert("店舗設定を初期化しました。");
+    v131Toast("店舗設定を初期化しました。");
   };
 
   window.deleteAllProductsData = async () => {
@@ -17468,7 +17507,7 @@
     renderAdminProducts();
     renderAdminInventory();
     renderAdminDiscounts();
-    alert("すべての商品を削除しました。");
+    v131Toast("すべての商品を削除しました。");
   };
 
   window.deleteAllSalesData = async () => {
@@ -17480,7 +17519,7 @@
     await deleteAllSalesDocuments();
     if (v95QueueCount > 0) savePosOfflineQueue([]);
     await renderAdminSales();
-    alert("すべての販売履歴を削除しました。");
+    v131Toast("すべての販売履歴を削除しました。");
   };
 
   function sanitizeStoreDataForBackup(raw) {
@@ -17989,7 +18028,7 @@ ${counts}
       renderAdminDiscounts();
       renderAdminPayments();
       await renderAdminSales().catch(() => {});
-      alert("全データを初期化しました。");
+      v131Toast("全データを初期化しました。");
     } catch (err) {
       console.error("[resetAllStoreData] error:", err);
       alert("全データを初期化できませんでした。通信状況を確認してください。");
@@ -18219,7 +18258,7 @@ ${counts}
   window.printStaffQr = (name) => {
     const area = document.getElementById("print-area");
     if (!area || !name) return;
-    if (!isStaffQrEnabled(name)) return alert("この担当者QRは無効です。");
+    if (!isStaffQrEnabled(name)) return v131Toast("この担当者QRは無効です。", "error");
     const payload = buildStaffQrPayload(name);
     area.innerHTML = `
       <div class="receipt-center receipt-bold" style="font-size:16px;">レジ担当者ログインQR</div>
@@ -18243,7 +18282,7 @@ ${counts}
     const name = String(byId("staff-register-name")?.value || "").trim();
     if (!name) return alert("担当者名を入力してください");
     if (!Array.isArray(storeData.staffMembers)) storeData.staffMembers = [];
-    if (storeData.staffMembers.includes(name)) return alert("同じ名前の担当者がすでに登録されています");
+    if (storeData.staffMembers.includes(name)) return v131Toast("同じ名前の担当者がすでに登録されています", "error");
     storeData.staffMembers.push(name);
     storeData.staffQrSettings = {
       ...(storeData.staffQrSettings || {}),
@@ -18279,7 +18318,7 @@ ${counts}
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
     const idx = members.indexOf(oldName);
     if (idx < 0) return alert("担当者が見つかりませんでした");
-    if (newName !== oldName && members.includes(newName)) return alert("同じ名前の担当者がすでに登録されています");
+    if (newName !== oldName && members.includes(newName)) return v131Toast("同じ名前の担当者がすでに登録されています", "error");
     members[idx] = newName;
     storeData.staffMembers = members;
     if (oldName !== newName && storeData.staffQrSettings?.[oldName]) {
@@ -18292,7 +18331,7 @@ ${counts}
     if (deviceCurrentCashier === oldName) setDeviceCurrentCashier(newName);
     writeAuditLog("staff_edit", oldName === newName ? newName : `${oldName} -> ${newName}`);
     window.showStaffList();
-    alert("担当者を保存しました。");
+    v131Toast("担当者を保存しました。");
   };
 
   window.deleteStaffMember = async (idx) => {
@@ -18319,7 +18358,7 @@ ${counts}
     const nextCashier = document.getElementById("current-cashier-select").value;
     setDeviceCurrentCashier(nextCashier);
     renderStaffTabUI();
-    alert(`この端末の担当者を「${deviceCurrentCashier || "未設定"}」に設定しました。`);
+    v131Toast(`この端末の担当者を「${deviceCurrentCashier || "未設定"}」に設定しました。`);
   };
 
   function renderAdminDiscounts() {
@@ -20387,7 +20426,7 @@ ${counts}
   window.v108DeleteStoreLogo = async () => {
     if (!storeData.receiptLogoDataUrl) return;
     if (!confirm("店舗ロゴを削除しますか？")) return;
-    if (await v108ApplyStoreLogoDataUrl("")) alert("店舗ロゴを削除しました。");
+    if (await v108ApplyStoreLogoDataUrl("")) v131Toast("店舗ロゴを削除しました。");
   };
   window.v108ImportStoreLogo = async (input) => {
     const file = input?.files?.[0];
@@ -20423,7 +20462,7 @@ ${counts}
         reader.readAsDataURL(file);
       });
       if (await v108ApplyStoreLogoDataUrl(dataUrl)) {
-        alert("店舗ロゴを取り込みました。レシート・領収書・伝票に印刷されます。");
+        v131Toast("店舗ロゴを取り込みました。レシート・領収書・伝票に印刷されます。");
       }
     } catch (e) {
       console.error("[v108ImportStoreLogo]", e);
@@ -20480,7 +20519,7 @@ ${counts}
     storeData.staffPass = nextPasscode;
     updateSelfCheckoutButtonState();
     writeAuditLog("self_checkout_passcode_settings", nextPasscode ? "設定" : "未設定");
-    alert("セルフレジ用パスコードを保存しました。");
+    v131Toast("セルフレジ用パスコードを保存しました。");
   };
 
   function balanceExpiryDate(from = new Date()) {
@@ -20695,7 +20734,7 @@ ${counts}
       v108SetAutosaveStatus("member", `保存しました${v95PendingNote(v95SaveResult)}`);
       return true;
     }
-    alert(`会員カード設定を保存しました。${v95PendingNote(v95SaveResult)}`);
+    v131Toast(`会員カード設定を保存しました。${v95PendingNote(v95SaveResult)}`);
     } finally {
       v95MemberCardSaveBusy = false;
     }
@@ -20743,7 +20782,7 @@ ${counts}
       v108SetAutosaveStatus("store", `保存しました${v95PendingNote(v95SaveResult)}`);
       return true;
     }
-    alert(`店舗設定を保存しました。${v95PendingNote(v95SaveResult)}`);
+    v131Toast(`店舗設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   // =========================================================================
@@ -20826,7 +20865,7 @@ ${counts}
     if (!code) return;
     const found = storeData.products.find(p => String(p.barcode || "").trim() === code);
     if (!found) {
-      return alert(`バーコード「${code}」に一致する商品が見つかりません。`);
+      return v131Toast(`バーコード「${code}」に一致する商品が見つかりません。`, "error");
     }
     // v102: 商品ボタンと同じく、表示文字・店員呼び出し必須の
     // ゲートを通し、オプション付きは選択モーダルを開く。
@@ -20872,7 +20911,7 @@ ${counts}
   async function v121ApplyRemoteMemberScanInner(code, registerId) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
-      alert("会員QRを読み取れませんでした。");
+      v131Toast("会員QRを読み取れませんでした。", "error");
       return false;
     }
     if (parsed.token) {
@@ -20896,11 +20935,11 @@ ${counts}
       return false;
     }
     if (!member) {
-      alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
+      v131Toast(`会員番号「${parsed.memberCode}」が見つかりません。`, "error");
       return false;
     }
     if (member.suspended || member.qrEnabled === false) {
-      alert("この会員カードは利用できません。");
+      v131Toast("この会員カードは利用できません。", "error");
       return false;
     }
     setRemotePendingMember(registerId, member);
@@ -20968,7 +21007,7 @@ ${counts}
     if (v83BlockIfMoneyBusy()) return;
     const member = (memberDirectory || []).find(m => m.id === memberId);
     if (!member) return;
-    if (member.suspended || member.qrEnabled === false) return alert("この会員カードは利用できません。");
+    if (member.suspended || member.qrEnabled === false) return v131Toast("この会員カードは利用できません。", "error");
     const target = barcodeScanTarget;
     await window.closeBarcodeScannerModal(true);
     if (target === "remote-member" || target === "remote-product") {
@@ -21056,7 +21095,7 @@ ${counts}
   async function v90SwitchCamera(restart) {
     const cameras = await v90ListCameras();
     if (cameras.length < 2) {
-      alert("切り替えできるカメラがありません。");
+      v131Toast("切り替えできるカメラがありません。", "error");
       return false;
     }
     let index = cameras.findIndex(c => c.id === v90PreferredCameraId());
@@ -21119,7 +21158,7 @@ ${counts}
 
   window.openBarcodeScannerModal = async (target) => {
     if (target === "member" && !memberQrAvailable()) {
-      return alert("会員QR機能は現在OFFです。");
+      return v131Toast("会員QR機能は現在OFFです。", "error");
     }
     barcodeScanTarget = target;
     const isSelf = Boolean(
@@ -21201,7 +21240,7 @@ ${counts}
       const target = barcodeScanTarget;
       await window.closeBarcodeScannerModal(true);
       if (target !== "pos" && /^RAPI-ORDER:v1:/.test(trimmed)) {
-        alert("受け取り用QRコードはここでは使えません。");
+        v131Toast("受け取り用QRコードはここでは使えません。", "error");
         return;
       }
       if (target === "product") {
@@ -21214,7 +21253,7 @@ ${counts}
         } else {
           document.getElementById("staff-call-overlay")?.classList.remove("hidden");
           document.getElementById("staff-pass-box")?.classList.remove("hidden");
-          alert("この担当者QRは無効です。");
+          v131Toast("この担当者QRは無効です。", "error");
         }
       } else if (target === "pos") {
         handlePosBarcodeScan(trimmed);
@@ -21224,9 +21263,9 @@ ${counts}
           const member = await v121WithMemberLoading(
             () => lookupMemberByCode(parsed.memberCode).catch(() => null));
           if (!member) {
-            alert(`会員番号「${parsed.memberCode}」が見つかりません。`);
+            v131Toast(`会員番号「${parsed.memberCode}」が見つかりません。`, "error");
           } else if (member.suspended || member.qrEnabled === false) {
-            alert("この会員カードは利用できません。");
+            v131Toast("この会員カードは利用できません。", "error");
           } else {
             activeMember = member;
             v121OnMemberApplied();
@@ -21245,19 +21284,19 @@ ${counts}
         // v89: モバイル注文のバーコード読取。商品バーコードだけを
         // 注文カートへ追加し、会員QR・担当者QRでは何も始まらない。
         if (parseStaffQrPayload(trimmed).isStaffQr) {
-          alert("担当者QRはここでは使えません。");
+          v131Toast("担当者QRはここでは使えません。", "error");
         } else if (parseMemberQrPayload(trimmed).memberCode) {
-          alert("会員QRはここでは使えません。商品バーコードを読み取ってください。");
+          v131Toast("会員QRはここでは使えません。商品バーコードを読み取ってください。", "error");
         } else {
           const product = (storeData.products || []).find(p =>
             String(p.barcode || p.code || p.jan || "").trim() === trimmed);
           if (!product) {
-            alert(`バーコード「${trimmed}」に一致する商品が見つかりません。`);
+            v131Toast(`バーコード「${trimmed}」に一致する商品が見つかりません。`, "error");
           } else if (!storeData.mobileOrderAccepting) {
-            alert("現在モバイル注文の受付を停止しています");
+            v131Toast("現在モバイル注文の受付を停止しています", "error");
           } else if (product.soldOut
               || (storeData.stockEnabled && Number(product.stock || 0) <= 0)) {
-            alert("売り切れです");
+            v131Toast("売り切れです", "error");
           } else {
             const v97Proceed = () => {
               if (Array.isArray(product.options) && product.options.length) {
@@ -21277,14 +21316,14 @@ ${counts}
         const registerId = remoteBarcodeRegisterId;
         const staffQr = parseStaffQrPayload(trimmed);
         if (staffQr.isStaffQr) {
-          alert("担当者QRはここでは使えません。");
+          v131Toast("担当者QRはここでは使えません。", "error");
         } else if (parseMemberQrPayload(trimmed).memberCode) {
           await applyRemoteMemberScan(trimmed, registerId);
         } else {
           const product = (storeData.products || []).find(p =>
             String(p.barcode || p.code || p.jan || "").trim() === trimmed);
           if (!product) {
-            alert(`バーコード「${trimmed}」に一致する商品が見つかりません。`);
+            v131Toast(`バーコード「${trimmed}」に一致する商品が見つかりません。`, "error");
           } else if (registerId) {
             const v98Proceed = () => {
               if (Array.isArray(product.options) && product.options.length) {
@@ -21350,24 +21389,24 @@ ${counts}
       const snap = await getDoc(
         doc(db, "stores", storeId, "orders", parsed.orderId));
       if (!snap.exists()) {
-        return alert("このQRコードの注文が見つかりません");
+        return v131Toast("このQRコードの注文が見つかりません", "error");
       }
       const order = { id: snap.id, ...snap.data() };
       const tokenHash = await hashText(parsed.token);
       if (!order.pickupQrTokenHash
           || tokenHash !== order.pickupQrTokenHash) {
-        return alert("このQRコードは無効です。受け取り確認できません。");
+        return v131Toast("このQRコードは無効です。受け取り確認できません。", "error");
       }
       if (!["pending", "preparing", "ready"].includes(order.status)
           || v128OrderExpired(order)) {
-        return alert(`注文番号「${order.orderCode}」はすでに終了しています。`);
+        return v131Toast(`注文番号「${order.orderCode}」はすでに終了しています。`, "error");
       }
       const loaded = await loadOrderIntoCart(order.id, order, {
         skipMemberApply: isSelfCheckout && !staffOperating
       });
       if (!loaded) return;
       v125CloseCameraForOrderRead();
-      alert(`QRコードを確認しました。注文番号「${order.orderCode}」を読み込みました。`);
+      v131Toast(`QRコードを確認しました。注文番号「${order.orderCode}」を読み込みました。`);
     } catch (e) {
       console.error("[v124LoadOrderByPickupQr]", e);
       alert("注文を読み込めませんでした。通信状況を確認してください。");
@@ -21382,14 +21421,14 @@ ${counts}
       const orders = await fetchActiveOrders();
       const matches = orders.filter(o => String(o.orderCode) === code);
       if (!matches.length) {
-        return alert("一致する商品・モバイル注文番号はありません");
+        return v131Toast("一致する商品・モバイル注文番号はありません", "error");
       }
       if (matches.length > 1) {
         return alert("同じ注文番号の注文が複数あります。注文ボードから確認してください。");
       }
       const order = matches[0];
       if (v128OrderExpired(order)) {
-        return alert(`注文番号「${order.orderCode}」はすでに終了しています。`);
+        return v131Toast(`注文番号「${order.orderCode}」はすでに終了しています。`, "error");
       }
       const loaded = await loadOrderIntoCart(order.id, order);
       if (loaded) v125CloseCameraForOrderRead();
@@ -21453,7 +21492,7 @@ ${counts}
     // 1. 担当者QR → セルフレジモードでも管理メニューを開く
     const staffQr = parseStaffQrPayload(code);
     if (staffQr.isStaffQr && !staffQr.name) {
-      alert("この担当者QRは無効です。");
+      v131Toast("この担当者QRは無効です。", "error");
       return;
     }
     const matchedStaff = staffQr.name;
@@ -21486,18 +21525,14 @@ ${counts}
     // 2. 会員QR（トークン付きQR / 旧会員番号）→ バーコード読取段階でも会員適用
     const parsedMemberQr = parseMemberQrPayload(code);
     if (parsedMemberQr.memberCode && !memberQrAvailable()) {
-      alert("会員QR機能は現在OFFです。");
+      v131Toast("会員QR機能は現在OFFです。", "error");
       return;
     }
     if (parsedMemberQr.memberCode) {
       const memberCode = parsedMemberQr.memberCode;
       console.log("[handlePosBarcodeScan] memberCode:", memberCode);
 
-      (async () => {
-        if (await loadMemberByCodeForPos(code)) {
-          alert(`会員QRを読み取りました: ${activeMember?.name || ""} (${memberCode})`);
-        }
-      })();
+      void loadMemberByCodeForPos(code);
       return;
     }
 
@@ -21514,7 +21549,7 @@ ${counts}
         void v124LoadOrderByCodeInput(code);
         return;
       }
-      alert("一致する商品はありません");
+      v131Toast("一致する商品はありません", "error");
       return;
     }
 
@@ -21710,7 +21745,7 @@ ${counts}
     await syncMemberQrLookup(updated).catch(e => console.error("[member lookup]", e));
     await openManagedMember(memberId);
     writeAuditLog("member_qr_disable", `${updated.memberCode} ${updated.name}`);
-    alert("会員QRを無効化しました。再発行するまでこのQRでは支払えません。");
+    v131Toast("会員QRを無効化しました。再発行するまでこのQRでは支払えません。");
   }
 
   async function reissueManagedMemberQr() {
@@ -22309,7 +22344,7 @@ ${counts}
   function addToCustomerCart(product, selectedOptions = [], note = "", qtyToAdd = 1) {
     if (product.soldOut) {
       v97AddGateBypassId = "";
-      return alert("売り切れです");
+      return v131Toast("売り切れです", "error");
     }
     if (v97AddGateBypassId === String(product?.id || "")) {
       v97AddGateBypassId = "";
@@ -22326,7 +22361,7 @@ ${counts}
     const alreadyQty = custCart.filter(i => i.productId === product.id)
       .reduce((sum, i) => sum + Math.max(0, Number(i.qty || 0)), 0);
     if (storeData.stockEnabled && alreadyQty + qtyToAdd > Number(product.stock || 0)) {
-      return alert("在庫上限です");
+      return v131Toast("在庫上限です", "error");
     }
     const existing = custCart.find(i => (i.lineKey || cartLineKey(i.productId, i.options, i.note)) === lineKey);
     if (existing) existing.qty += qtyToAdd;
@@ -23174,7 +23209,7 @@ ${counts}
       return alert(
         "QRコードが更新されました。新しいQRコードを読み取り直してください。");
     }
-    if (!storeData.mobileOrderAccepting) return alert("現在モバイル注文の受付を停止しています");
+    if (!storeData.mobileOrderAccepting) return v131Toast("現在モバイル注文の受付を停止しています", "error");
     if (!custCart.length) return alert("商品を選んでください");
     isSubmittingCustomerOrder = true;
     const submitBtn = byId("customer-submit-btn");
@@ -25181,7 +25216,7 @@ ${counts}
     if (!["pending", "preparing", "ready"].includes(order.status)
         || (order.paymentStatus === "unpaid" && order.expiresAt
           && new Date(order.expiresAt).getTime() < Date.now())) {
-      alert(`注文番号「${order.orderCode}」はすでに終了しています。`);
+      v131Toast(`注文番号「${order.orderCode}」はすでに終了しています。`, "error");
       await renderMobileOrdersTab(true);
       return;
     }
@@ -25329,13 +25364,13 @@ ${counts}
     if (delta > 0) {
       const product = (storeData.products || [])
         .find(p => p.id === item.productId);
-      if (product?.soldOut) return alert("売り切れです");
+      if (product?.soldOut) return v131Toast("売り切れです", "error");
       if (storeData.stockEnabled && product) {
         const totalQty = v99MobileOrderEdit.items
           .filter(i => i.productId === item.productId)
           .reduce((sum, i) => sum + Math.max(0, Number(i.qty || 0)), 0);
         if (totalQty + delta > Number(product.stock || 0)) {
-          return alert("在庫上限です");
+          return v131Toast("在庫上限です", "error");
         }
       }
     }
@@ -25355,13 +25390,13 @@ ${counts}
     if (!edit || !sel) return;
     const product = (storeData.products || []).find(p => p.id === sel.value);
     if (!product) return;
-    if (product.soldOut) return alert("売り切れです");
+    if (product.soldOut) return v131Toast("売り切れです", "error");
     if (storeData.stockEnabled) {
       const totalQty = edit.items
         .filter(i => i.productId === product.id)
         .reduce((sum, i) => sum + Math.max(0, Number(i.qty || 0)), 0);
       if (totalQty + 1 > Number(product.stock || 0)) {
-        return alert("在庫上限です");
+        return v131Toast("在庫上限です", "error");
       }
     }
     // v102: 店員追加でも表示文字は管轄追加と同様に出す。
@@ -25592,7 +25627,7 @@ ${counts}
     closeMobileOrderEdit();
     await renderMobileOrdersTab(true);
     refreshOrderBoard();
-    alert("モバイル注文の編集内容を保存しました。");
+    v131Toast("モバイル注文の編集内容を保存しました。");
   };
 
   document.addEventListener("click", async (e) => {
@@ -26566,7 +26601,7 @@ ${counts}
       v108SetAutosaveStatus("feature", `保存しました${v95PendingNote(v95SaveResult)}`);
       return true;
     }
-    alert(`機能設定を保存しました。${v95PendingNote(v95SaveResult)}`);
+    v131Toast(`機能設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
   // v105: モバイル注文全体の一時停止／再開。既存の
@@ -27077,7 +27112,7 @@ ${counts}
       return false;
     }
     if (v83MoneyBusy()) {
-      if (!options.remote) alert("会計処理中です。少し待ってから操作してください。");
+      if (!options.remote) v131Toast("会計処理中です。少し待ってから操作してください。", "error");
       return false;
     }
     const list = v103LoadHeldCarts();
@@ -27304,7 +27339,7 @@ ${counts}
     window.v103CancelStocktake();
     renderAdminInventory();
     renderAdminProducts();
-    alert("棚卸しの差異を在庫に反映しました。");
+    v131Toast("棚卸しの差異を在庫に反映しました。");
   }
 
   // レジ金点検・売上目標（日付ごと、店舗ドキュメント内）
@@ -28103,7 +28138,7 @@ ${counts}
     renderAdminInventory();
     renderAdminProducts();
     renderProducts();
-    alert(`${product.name} の廃棄・ロスを記録しました（残り ${Number(product.stock || 0)}個）。`);
+    v131Toast(`${product.name} の廃棄・ロスを記録しました（残り ${Number(product.stock || 0)}個）。`);
   };
   function v110WasteReportHtml(date) {
     const records = v110WasteRecords().filter(r =>
