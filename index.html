@@ -243,6 +243,14 @@
   .product-btn .p-price { font-size: 16px; }
   .product-btn .p-stock { font-size: 12px; color: var(--dark-gray); }
   .product-btn.out-of-stock { opacity: 0.4; pointer-events: none; }
+  /* v106: モバイル注文で注文できない店員呼び出し必須商品。
+     灰色で押せない見た目だが、押すと alert で説明が出る。 */
+  .product-btn.staff-call-required {
+    opacity: 0.45;
+    background: #e5e7eb;
+    color: #6b7280;
+    cursor: not-allowed;
+  }
 
   body.stock-off .p-stock {
     display: none;
@@ -1033,7 +1041,7 @@
 <div id="customer-order-screen" class="hidden">
   <header>
     <div class="header-title" id="cust-store-name">モバイル注文</div>
-    <button type="button" id="cust-barcode-btn" onclick="openBarcodeScannerModal('customer-product')">バーコード読取</button>
+    <button type="button" id="cust-barcode-btn" onclick="openBarcodeScannerModal('customer-product')">バーコード</button>
   </header>
 
   <div id="cust-main-pos">
@@ -1503,6 +1511,12 @@
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-staff-call-required" style="width:auto;"> セルフレジでは店員呼び出し必須</label>
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-hidden-from-self" style="width:auto;"> セルフレジ・モバイル注文では表示しない</label>
         <textarea id="prod-notice-text" rows="2" maxlength="500" placeholder="選択時にモーダルで表示する文字（任意）" style="grid-column:1/-1;"></textarea>
+        <div style="grid-column:1/-1; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+          <span>コメントを表示する画面</span>
+          <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-notice-target-self" style="width:auto;" checked> セルフ</label>
+          <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-notice-target-staff" style="width:auto;" checked> スタッフ担当</label>
+          <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-notice-target-mobile" style="width:auto;" checked> モバイル注文</label>
+        </div>
         <button type="button" class="primary" onclick="saveProduct()">保存</button>
         <span id="prod-edit-actions" class="hidden" style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" onclick="v103DuplicateProduct()">複製</button>
@@ -2356,7 +2370,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v105";
+  const APP_VERSION = "v106";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -5255,6 +5269,24 @@
     return Boolean(isSelfCheckout && !staffOperating
       && !v84RemoteCommandExecuting && !isRefundMode);
   }
+  // v106: 表示文字モーダルの表示先。noticeTargets 未設定の
+  // 既存商品は従来どおり全画面で出す。
+  function v106NoticeSurface() {
+    if (isCustomerOrderMode) return "mobile";
+    if (v97SelfCustomerOperating()) return "self";
+    return "staff";
+  }
+  function v106NoticeTargets(product) {
+    const targets = product?.noticeTargets;
+    if (!Array.isArray(targets)) return ["self", "staff", "mobile"];
+    return targets.filter(t => ["self", "staff", "mobile"].includes(t));
+  }
+  function v106NoticeApplies(product) {
+    return Boolean(String(product?.noticeText || "").trim())
+      && v106NoticeTargets(product).includes(v106NoticeSurface());
+  }
+  window.v106NoticeApplies = v106NoticeApplies;
+  window.v106NoticeTargets = v106NoticeTargets;
   let v97PendingNoticeAction = null;
   let v97AddGateBypassId = "";
   function v97ShowProductNotice(product, afterClose) {
@@ -5316,7 +5348,7 @@
         proceed();
       }
     };
-    if (String(product?.noticeText || "").trim()) {
+    if (v106NoticeApplies(product)) {
       v97ShowProductNotice(product, afterNotice);
       return true;
     }
@@ -5458,7 +5490,7 @@
     } else if ((v97SelfCustomerOperating()
           && (product?.staffCallRequired
             || v97ProductHiddenFromSelf(product)))
-        || String(product?.noticeText || "").trim()) {
+        || v106NoticeApplies(product)) {
       if (v97GateProductSelection(product,
           () => addToCart(product, selectedOptions, note, qtyToAdd))) {
         return;
@@ -8012,6 +8044,7 @@
       .filter(Boolean);
     const noticeProduct = products.find(p =>
       String(p.noticeText || "").trim()
+      && v106NoticeTargets(p).includes("self")
       && !v102CheckoutNoticeShown.has(String(p.id)));
     if (noticeProduct) {
       v97ShowProductNotice(noticeProduct, () => {
@@ -12717,6 +12750,10 @@
       btn.className = "product-btn";
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
       if (soldOut) btn.classList.add("out-of-stock");
+      if (p.staffCallRequired) {
+        btn.classList.add("staff-call-required");
+        btn.setAttribute("aria-disabled", "true");
+      }
       const displayPrice = productUnitPrice(p, null);
       btn.innerHTML = `
         <div class="p-name">${escapeHtml(p.name)}${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
@@ -14639,13 +14676,15 @@
     const noticeText = String(
       document.getElementById("prod-notice-text")?.value || "")
       .trim().slice(0, 500);
+    const noticeTargets = ["self", "staff", "mobile"].filter(t =>
+      document.getElementById(`prod-notice-target-${t}`)?.checked);
     let v99PriceBefore = null;
     let v99PriceTarget = null;
     if (id) {
       const target = storeData.products.find(p => p.id === id);
       v99PriceBefore = { price: target?.price, memberPrice: target?.memberPrice ?? null };
       v99PriceTarget = target;
-      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText };
+      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets };
       if (v95EditProductSnapshot && String(v95EditProductSnapshot.id) === String(id)) {
         // Only fields edited in this form overwrite; fields another
         // terminal changed while the form was open keep their value.
@@ -14666,7 +14705,7 @@
     } else {
       v99PriceTarget = {
         id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText
+        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets
       };
       storeData.products.push(v99PriceTarget);
     }
@@ -14709,6 +14748,10 @@
     if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = false;
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
     if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = "";
+    ["self", "staff", "mobile"].forEach(t => {
+      const v106El = document.getElementById(`prod-notice-target-${t}`);
+      if (v106El) v106El.checked = true;
+    });
     setProductTaxFormValue(10);
     v101ResetProductPriceHistory();
 
@@ -14970,6 +15013,12 @@
     if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = Boolean(p.staffCallRequired);
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = Boolean(p.hiddenFromSelf);
     if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = p.noticeText || "";
+    const v106EditTargets = Array.isArray(p.noticeTargets)
+      ? p.noticeTargets : ["self", "staff", "mobile"];
+    ["self", "staff", "mobile"].forEach(t => {
+      const v106El = document.getElementById(`prod-notice-target-${t}`);
+      if (v106El) v106El.checked = v106EditTargets.includes(t);
+    });
     setProductTaxFormValue(p.taxRate);
     v101PrepareProductPriceHistory(p.id);
     document.getElementById("prod-edit-actions")?.classList.remove("hidden");
@@ -15006,6 +15055,10 @@
       if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = false;
       if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
       if (document.getElementById("prod-notice-text")) document.getElementById("prod-notice-text").value = "";
+      ["self", "staff", "mobile"].forEach(t => {
+        const v106El = document.getElementById(`prod-notice-target-${t}`);
+        if (v106El) v106El.checked = true;
+      });
       setProductTaxFormValue(10);
       v95EditProductSnapshot = null;
       v101ResetProductPriceHistory();
@@ -19367,7 +19420,7 @@ ${counts}
       v97AddGateBypassId = "";
     } else if (v97ProductHiddenFromSelf(product)
         || product?.staffCallRequired
-        || String(product?.noticeText || "").trim()) {
+        || v106NoticeApplies(product)) {
       if (v97GateProductSelection(product,
           () => addToCustomerCart(product, selectedOptions, note, qtyToAdd))) {
         return;
@@ -21459,7 +21512,8 @@ ${counts}
       }
     }
     // v102: 店員追加でも表示文字は管轄追加と同様に出す。
-    if (String(product.noticeText || "").trim()) {
+    // v106: スタッフ担当が表示先に含まれる時だけ出す。
+    if (v106NoticeApplies(product)) {
       v97ShowProductNotice(product, () => v102AddMobileOrderEditItem(edit, product));
       return;
     }
