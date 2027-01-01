@@ -2631,7 +2631,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v129";
+  const APP_VERSION = "v130";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -9685,18 +9685,58 @@
 
     const pendingOrderIds = [...loadedOrderDocIds];
     const checkoutCompletedAt = new Date().toISOString();
+    // v130: 未払い注文を取り込んでから会員価格になった場合、注文
+    // 側の合計・支払い済み額も実際に払った額に合わせる。カートが
+    // その注文だけで構成されている時は会計合計そのものを使い、
+    // 他の商品・注文と混ざっている時は価格変更額の分だけ動かす。
+    const v130CartQty = cart.reduce(
+      (sum, item) => sum + Math.max(0, Number(item.qty || 0)), 0);
     const orderUpdates = pendingOrderIds.map(orderId => {
       const meta = loadedOrdersMeta[orderId] || {};
       const nextStatus = storeData.orderBoardEnabled
         ? (["pending", "preparing", "ready"].includes(meta.status) ? meta.status : "pending")
         : "completed";
+      const v130Delta = Math.round(Number(meta.v130RepriceDelta || 0));
+      const v130MetaQty = (meta.items || []).reduce(
+        (sum, item) => sum + Math.max(0, Number(item.qty || 0)), 0);
+      const v130SingleOrderOnly = pendingOrderIds.length === 1
+        && v130CartQty === v130MetaQty
+        && cart.every(item => Number(item.v76FromOrderQty || 0)
+          >= Number(item.qty || 0));
+      const v130OrderTotal = v130SingleOrderOnly
+        ? totals.grandTotal
+        : Math.max(0, Math.round(Number(meta.totalAmount || 0)) + v130Delta);
       return {
         orderId,
         data: {
           status: nextStatus,
           paymentStatus: "paid",
-          paidAmount: Math.max(0, Math.round(Number(meta.totalAmount ?? totals.grandTotal))),
+          paidAmount: v130Delta !== 0
+            ? v130OrderTotal
+            : Math.max(0, Math.round(Number(meta.totalAmount ?? totals.grandTotal))),
           amountDue: 0,
+          ...(v130Delta !== 0 ? {
+            totalAmount: v130OrderTotal,
+            ...(v130SingleOrderOnly ? {
+              subtotal: totals.subtotal,
+              items: cart.map(item => {
+                const copy = JSON.parse(JSON.stringify(item));
+                delete copy.v76FromOrderQty;
+                delete copy.v130OrderSources;
+                return copy;
+              }),
+              globalDiscountAmount: totals.globalDiscountAmount || 0,
+              autoDiscountAmount: totals.autoDiscountTotal || 0,
+              itemDiscountTotal: totals.itemDiscountTotal || 0,
+              couponDiscount: totals.couponDiscountAmount || 0,
+              earnedPoints: earnedPointsTotal
+            } : {}),
+            ...(activeMember && !meta.memberId ? {
+              memberId: activeMember.id,
+              memberCode: activeMember.memberCode || "",
+              memberName: activeMember.name || ""
+            } : {})
+          } : {}),
           saleTransactionId: transactionId,
           stockDeducted: true,
           checkoutCompletedAt,
@@ -10543,9 +10583,12 @@
   window.v121MemberLoadingCount = () => v121MemberLoadingCount;
 
   // v121: 会員適用時にカート内の既存商品を会員価格へ更新する。
-  // 読み込み済みモバイル注文の商品は注文時点で価格が確定している
-  // （会員価格も注文側で適用済み）ため対象外。合計が確定済み支払いを
-  // 下回る場合は既存の過払い仕組み（v81GuardPaidTotal）に乗せる。
+  // 合計が確定済み支払いを下回る場合は既存の過払い仕組み
+  // （v81GuardPaidTotal）に乗せる。
+  // v130: 読み込み済みモバイル注文でも、現地払いで未払い（事前
+  // 支払い・会員支払い予約が一切ない）注文の商品は会員価格へ
+  // 更新する。事前支払い済み／一部支払い／予約済みの注文は、
+  // 既に払った（予約した）額と食い違わないよう価格を固定する。
   let v121MemberPriceNoticeTimer = null;
   function v121ShowMemberPriceNotice(text) {
     const el = document.getElementById("member-price-banner");
@@ -10556,27 +10599,112 @@
     v121MemberPriceNoticeTimer = setTimeout(
       () => el.classList.add("hidden"), 5000);
   }
+  // v130: その注文の商品を会員価格へ更新してよいか。現地払いで
+  // 未払いの注文だけが対象で、事前支払い済み・一部支払い・会員
+  // 支払い予約済みは支払い済み額が確定しているため対象外。
+  function v130OrderRepricable(order) {
+    if (!order) return false;
+    if (order.paymentStatus && order.paymentStatus !== "unpaid") return false;
+    if (order.memberPaymentSettlementStatus === "reserved") return false;
+    if (Math.round(Number(order.paidAmount || 0)) > 0) return false;
+    if (Math.round(Number(order.balanceUsed || 0)) > 0) return false;
+    if (Math.round(Number(order.pointsUsed || 0)) > 0) return false;
+    if ((order.v103PrepaidPayments || [])
+      .some(p => Math.round(Number(p?.amount || 0)) > 0)) return false;
+    return true;
+  }
+  window.v130OrderRepricable = v130OrderRepricable;
   function v121RepriceCartForMember(member) {
     if (!cart.length || isRefundMode) return false;
     const before = v81CartSnapshot();
     const beforeTotal = before.grandTotal;
     let changed = false;
-    for (const item of cart) {
-      if (Number(item.v76FromOrderQty || 0) > 0) continue;
+    // v130: 注文ごとの価格変更額（商品割引を引いた後の差額）。
+    // 会計完了時に注文側の合計・支払い済み額へ反映するために控える。
+    const v130Deltas = {};
+    const v130LineNet = (item, price, qty) => {
+      const lineTotal = Math.round(Number(price || 0)) * qty;
+      let disc = 0;
+      if (item.discount) {
+        const val = Math.round(Number(item.discount.value || 0));
+        disc = item.discount.type === "yen"
+          ? Math.min(lineTotal, val * qty)
+          : Math.floor(lineTotal * val / 100);
+      }
+      return Math.max(0, lineTotal - disc);
+    };
+    for (let idx = cart.length - 1; idx >= 0; idx -= 1) {
+      const item = cart[idx];
       const product = (storeData.products || [])
         .find(p => p.id === item.productId);
       if (!product) continue;
       const basePrice = productUnitPrice(product, member);
       const price = basePrice + selectedOptionsTotal(item.options || []);
-      if (Math.round(Number(item.basePrice ?? item.price ?? 0)) !== basePrice
-          || Math.round(Number(item.price || 0)) !== price) {
+      const oldPrice = Math.round(Number(item.price || 0));
+      if (Math.round(Number(item.basePrice ?? item.price ?? 0)) === basePrice
+          && oldPrice === price) continue;
+      // この明細のうち、価格を動かしてよい個数と、事前支払い済み
+      // 注文分として固定する個数を分ける。出所が分からない注文分
+      // （旧版で読み込んだ明細など）は安全側で固定する。
+      const sources = Array.isArray(item.v130OrderSources)
+        ? item.v130OrderSources : [];
+      const sourceQty = sources.reduce(
+        (sum, src) => sum + Math.max(0, Number(src?.qty || 0)), 0);
+      const unknownOrderQty = Math.max(0,
+        Math.min(Number(item.qty || 0),
+          Number(item.v76FromOrderQty || 0)) - sourceQty);
+      const repricableSources = sources.filter(src =>
+        v130OrderRepricable(loadedOrdersMeta[src?.orderId]));
+      const fixedSources = sources.filter(src =>
+        !v130OrderRepricable(loadedOrdersMeta[src?.orderId]));
+      const repricableOrderQty = repricableSources.reduce(
+        (sum, src) => sum + Math.max(0, Number(src?.qty || 0)), 0);
+      const plainQty = Math.max(0,
+        Number(item.qty || 0) - sourceQty - unknownOrderQty);
+      const movableQty = Math.min(Number(item.qty || 0),
+        repricableOrderQty + plainQty);
+      const fixedQty = Number(item.qty || 0) - movableQty;
+      if (movableQty <= 0) continue;
+      repricableSources.forEach(src => {
+        const qty = Math.max(0, Number(src?.qty || 0));
+        if (!qty) return;
+        v130Deltas[src.orderId] = Math.round(Number(
+          v130Deltas[src.orderId] || 0))
+          + v130LineNet(item, price, qty)
+          - v130LineNet(item, oldPrice, qty);
+      });
+      if (fixedQty > 0) {
+        // 事前支払い済み注文分と混ざった明細は、動かせる分だけ
+        // 別明細に分けて会員価格にする（固定分は元の価格のまま）。
+        const moved = {
+          ...item,
+          qty: movableQty,
+          basePrice,
+          price,
+          v76FromOrderQty: repricableOrderQty,
+          v130OrderSources: repricableSources
+        };
+        item.qty = fixedQty;
+        item.v76FromOrderQty = fixedQty;
+        item.v130OrderSources = fixedSources;
+        cart.splice(idx + 1, 0, moved);
+      } else {
         item.basePrice = basePrice;
         item.price = price;
-        changed = true;
       }
+      changed = true;
     }
     if (!changed) return false;
     if (!v81GuardPaidTotal(before)) return false;
+    Object.entries(v130Deltas).forEach(([orderId, delta]) => {
+      const meta = loadedOrdersMeta[orderId];
+      if (!meta || !delta) return;
+      meta.v130RepriceDelta = Math.round(Number(
+        meta.v130RepriceDelta || 0)) + delta;
+    });
+    if (typeof renderLoadedOrderNotice === "function") {
+      renderLoadedOrderNotice();
+    }
     renderCart();
     const afterTotal = calculateTotals().grandTotal;
     v121ShowMemberPriceNotice(member
@@ -14767,6 +14895,13 @@
       if (existing) {
         existing.qty += Number(i.qty || 1);
         existing.v76FromOrderQty = Number(existing.v76FromOrderQty || 0) + Number(i.qty || 1);
+        // v130: どの注文から来た明細かを控える。会員価格への
+        // 更新可否（未払い注文かどうか）を明細ごとに判定するため。
+        existing.v130OrderSources = [
+          ...(Array.isArray(existing.v130OrderSources)
+            ? existing.v130OrderSources : []),
+          { orderId: docId, qty: Number(i.qty || 1) }
+        ];
       } else {
         cart.push({
           productId: i.productId,
@@ -14780,7 +14915,8 @@
           taxRate: rate,
           costPrice: i.costPrice ?? prod?.costPrice ?? null,
           discount: i.discount ? JSON.parse(JSON.stringify(i.discount)) : null,
-          v76FromOrderQty: Number(i.qty || 1)
+          v76FromOrderQty: Number(i.qty || 1),
+          v130OrderSources: [{ orderId: docId, qty: Number(i.qty || 1) }]
         });
       }
     });
@@ -14804,6 +14940,9 @@
       }
     }
     v75cSyncPrepaidSplitPayments();
+    // v130: 会員カードを先に読み込んでから現地払い注文を取り込んだ
+    // 場合も、取り込んだ商品を会員価格へ更新する（逆順でも同じ）。
+    if (activeMember) v121RepriceCartForMember(activeMember);
     // v84: 読み込みで過払いになっても止めない。超えた分は
     // 過払い表示から払い戻して処理する。
     v81RecalculateSplitBillShares();
@@ -26308,7 +26447,7 @@ ${counts}
     el.classList.remove("hidden");
     el.innerHTML = orders.map(order => `
       <div><strong>注文番号 ${escapeHtml(order.orderCode)}</strong> / ${escapeHtml(orderStatusLabel(order.status))} / ${escapeHtml(orderPaymentLabel(order))}
-      ${order.amountDue ? ` / 残り ${yen(order.amountDue)}` : ""}
+      ${order.amountDue ? ` / 残り ${yen(Math.max(0, Math.round(Number(order.amountDue || 0)) + Math.round(Number(order.v130RepriceDelta || 0))))}` : ""}
       ${(Number(order.balanceUsed || 0) + Number(order.pointsUsed || 0)) > 0
         ? `<div style="color:var(--red); font-weight:bold;">事前支払い済み: -¥${(Number(order.balanceUsed || 0) + Number(order.pointsUsed || 0)).toLocaleString()}</div>`
         : ""}</div>`).join("");
