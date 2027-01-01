@@ -6,6 +6,8 @@
 <title>らぴレジ</title>
 <!-- QRコード生成ライブラリ -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<!-- 郵便番号→住所検索ライブラリ（YubinBango、CDN配信） -->
+<script src="https://cdn.jsdelivr.net/gh/yubinbango/yubinbango@master/yubinbango.js" charset="UTF-8"></script>
 <!-- Excel(.xlsx)出力用ライブラリ -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <!-- バーコード読み取り用ライブラリ -->
@@ -2540,7 +2542,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v119";
+  const APP_VERSION = "v120";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -3043,8 +3045,8 @@
       revenueStampEnabled: false,
       staffPass: "",
       stockEnabled: false,
-      pointCardEnabled: false,
-      balanceCardEnabled: true,
+      pointCardEnabled: true,
+      balanceCardEnabled: false,
       mobileOrderQrToken: "",
       callDisplayQrToken: "",
       selfMonitorQrToken: "",
@@ -5028,12 +5030,18 @@
       if (Number(snap.data().featureDefaultsVersion || 0) < 1) {
         storeData.mobileMemberPaymentEnabled = true;
         storeData.mobileOrderAccepting = true;
-        storeData.balanceCardEnabled = true;
+        if (typeof snap.data().pointCardEnabled !== "boolean") {
+          storeData.pointCardEnabled = true;
+        }
+        if (typeof snap.data().balanceCardEnabled !== "boolean") {
+          storeData.balanceCardEnabled = false;
+        }
         storeData.featureDefaultsVersion = 1;
         await setDoc(docRef, {
           mobileMemberPaymentEnabled: true,
           mobileOrderAccepting: true,
-          balanceCardEnabled: true,
+          pointCardEnabled: storeData.pointCardEnabled,
+          balanceCardEnabled: storeData.balanceCardEnabled,
           auditLogEnabled: true,
           featureDefaultsVersion: 1
         }, { merge: true });
@@ -26197,9 +26205,10 @@ ${counts}
   }
   window.v110SaleProfit = v110SaleProfit;
 
-  // 郵便番号から住所を引く。主経路はCloudflare Pages/CDNで配信される
-  // jpzipの静的JSON（3桁prefixごとのファイル、CORS許可）。失敗・
-  // 該当なしの時はzipcloudのfetch→JSONP（scriptタグ）へ落とす。
+  // 郵便番号から住所を引く。主経路はCDNからscriptタグで読み込む
+  // YubinBangoライブラリ（データもscriptタグのJSONPで取得するので
+  // fetch遮断の影響を受けにくい）。失敗・該当なしの時はCloudflare
+  // Pages/CDN配信のjpzip静的JSON、次にzipcloudのfetch→JSONPへ落とす。
   // 全部失敗したら手入力のまま。全角数字・全角ハイフンでも動くよう
   // 正規化する。
   function v113NormalizePostalDigits(value) {
@@ -26267,6 +26276,50 @@ ${counts}
       document.head.appendChild(script);
     });
   }
+  let v120YubinBangoLoadPromise = null;
+  function v120LoadYubinBango() {
+    if (window.YubinBango?.Core) return Promise.resolve(true);
+    if (v120YubinBangoLoadPromise) return v120YubinBangoLoadPromise;
+    // headのCDN読み込みが失敗していたら、公式配信から読み直す。
+    v120YubinBangoLoadPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      const timer = setTimeout(() => resolve(false), 4000);
+      script.charset = "UTF-8";
+      script.onload = () => {
+        clearTimeout(timer);
+        resolve(Boolean(window.YubinBango?.Core));
+      };
+      script.onerror = () => {
+        clearTimeout(timer);
+        resolve(false);
+      };
+      script.src = "https://yubinbango.github.io/yubinbango/yubinbango.js";
+      document.head.appendChild(script);
+    });
+    return v120YubinBangoLoadPromise;
+  }
+  async function v120LookupPostalViaYubinBango(code) {
+    if (!await v120LoadYubinBango()) {
+      throw new Error("yubinbango not loaded");
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("yubinbango timeout")), 8000);
+      try {
+        new window.YubinBango.Core(code, (addr) => {
+          clearTimeout(timer);
+          const address = `${addr?.region || ""}${addr?.l || ""}`
+            + `${addr?.m || ""}${addr?.o || ""}`;
+          if (address) resolve(address);
+          else reject(new Error("yubinbango not found"));
+        });
+      } catch (e) {
+        clearTimeout(timer);
+        reject(e);
+      }
+    });
+  }
+  window.v120LookupPostalViaYubinBango = v120LookupPostalViaYubinBango;
   const v119JpzipCache = new Map();
   function v119PostalFetchJson(url) {
     const controller = typeof AbortController !== "undefined"
@@ -26323,10 +26376,15 @@ ${counts}
     try {
       let address = "";
       try {
-        address = await v119LookupPostalViaJpzip(code);
-      } catch (jpzipErr) {
-        console.error("[v110LookupPostalCode] jpzip", jpzipErr);
-        address = await v119LookupPostalViaZipcloud(code);
+        address = await v120LookupPostalViaYubinBango(code);
+      } catch (yubinErr) {
+        console.error("[v110LookupPostalCode] yubinbango", yubinErr);
+        try {
+          address = await v119LookupPostalViaJpzip(code);
+        } catch (jpzipErr) {
+          console.error("[v110LookupPostalCode] jpzip", jpzipErr);
+          address = await v119LookupPostalViaZipcloud(code);
+        }
       }
       const addressEl = document.getElementById("set-store-address");
       if (addressEl) addressEl.value = address;
