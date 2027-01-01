@@ -1641,6 +1641,7 @@
           <button type="button" onclick="downloadProductCsvTemplate()">テンプレートをダウンロード</button>
           <button type="button" onclick="exportProductsCsv()">商品CSVを出力</button>
         </div>
+        <div class="feature-muted" style="margin-top:6px;">オプションは「;」区切りで並べます。空欄の項目は既存の値を残し、オプションを消す時はオプション名に「__オプションなし__」と書きます。</div>
         </div>
       </details>
     </div>
@@ -2539,7 +2540,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v117";
+  const APP_VERSION = "v118";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -15233,9 +15234,98 @@
     if (row.some(v => String(v).trim() !== "")) rows.push(row);
     return rows;
   }
+  // v118: オプションは属性ごとの列に「;」区切りで並べる。
+  // 値の中の「;」と「\」はバックスラッシュで逃がす。
+  function v118CsvOptionEscape(value) {
+    return String(value ?? "")
+      .replace(/\\/g, "\\\\")
+      .replace(/;/g, "\\;")
+      .replace(/\r\n|\r|\n/g, "\\n");
+  }
+  function v118CsvOptionSplit(raw) {
+    const parts = [];
+    let current = "";
+    const src = String(raw ?? "");
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === "\\" && i + 1 < src.length) {
+        const next = src[++i];
+        current += next === "n" ? "\n" : next;
+      } else if (ch === ";") {
+        parts.push(current.trim());
+        current = "";
+      } else {
+        current += ch;
+      }
+    }
+    parts.push(current.trim());
+    while (parts.length && parts[parts.length - 1] === "") parts.pop();
+    return parts;
+  }
+  function v118CsvOptionCells(product) {
+    const options = (Array.isArray(product?.options) ? product.options : [])
+      .map(normalizeProductOptionDefinition).filter(Boolean);
+    if (!options.length) return ["__オプションなし__", "", "", "", ""];
+    const join = (values) => values.map(v118CsvOptionEscape).join(";");
+    return [
+      join(options.map(o => o.name)),
+      join(options.map(o => o.priceDelta)),
+      join(options.map(o => o.maxQty)),
+      join(options.map(o => o.group)),
+      join(options.map(o => o.category))
+    ];
+  }
+  // undefined = 列なし／空欄（既存を残す）、[] = 明示的に消す、
+  // null = 不正な行。
+  function v118ParseCsvOptions(cells) {
+    const raw = [cells.names, cells.amounts, cells.maxQtys,
+      cells.groups, cells.categories].map(v => String(v ?? "").trim());
+    if (raw.every(v => v === "")) return undefined;
+    if (raw[0] === "__オプションなし__"
+      && raw.slice(1).every(v => v === "")) return [];
+    const names = v118CsvOptionSplit(raw[0]);
+    const amounts = v118CsvOptionSplit(raw[1]);
+    const maxQtys = v118CsvOptionSplit(raw[2]);
+    const groups = v118CsvOptionSplit(raw[3]);
+    const categories = v118CsvOptionSplit(raw[4]);
+    if (!names.length || names.length > 200
+      || names.some(name => !name)
+      || [amounts, maxQtys, groups, categories]
+        .some(list => list.length > names.length)) return null;
+    const seen = new Set();
+    const options = [];
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i];
+      const group = groups[i] || "";
+      const category = categories[i] || "";
+      const amountRaw = amounts[i] ?? "";
+      const maxRaw = maxQtys[i] ?? "";
+      const priceDelta = amountRaw === "" ? 0
+        : Number(amountRaw.replace(/[,¥円]/g, ""));
+      const maxQty = maxRaw === "" ? 1 : Number(maxRaw);
+      if (seen.has(name)
+        || group === "__new__" || category === "__new__"
+        || category === "すべて" || category === "未分類"
+        || group.length > 30 || category.length > 30
+        || !Number.isFinite(priceDelta)
+        || Math.abs(priceDelta) > 100000000
+        || !Number.isInteger(maxQty) || maxQty < 1 || maxQty > 99) {
+        return null;
+      }
+      seen.add(name);
+      options.push(normalizeProductOptionDefinition({
+        name, group, category,
+        priceDelta: Math.round(priceDelta), maxQty
+      }));
+    }
+    return options;
+  }
+  window.v118CsvOptionCells = v118CsvOptionCells;
+  window.v118ParseCsvOptions = v118ParseCsvOptions;
+
   window.downloadProductCsvTemplate = () => {
-    const csv = "商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価\n"
-      + "サンプル商品,500,一般,20,4900000000000,10,,5,,300\n";
+    const csv = "商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価,オプション名,オプション金額,オプション上限個数,オプション選択グループ,オプションカテゴリ\n"
+      + "サンプル商品,500,一般,20,4900000000000,10,,5,,300,S;M;L,0;50;100,1;1;1,サイズ;サイズ;サイズ,\n";
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -15248,11 +15338,12 @@
       const s = String(v ?? "");
       return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価"];
+    const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価,オプション名,オプション金額,オプション上限個数,オプション選択グループ,オプションカテゴリ"];
     (storeData.products || []).forEach(p => {
       lines.push([p.name, p.price, p.category || "", p.stock ?? 0, p.barcode || "",
         p.taxRate ?? 10, p.memberPrice ?? "", p.lowStockThreshold ?? "",
-        p.soldOut ? "売り切れ" : "", p.costPrice ?? ""].map(esc).join(","));
+        p.soldOut ? "売り切れ" : "", p.costPrice ?? "",
+        ...v118CsvOptionCells(p)].map(esc).join(","));
     });
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
@@ -15280,7 +15371,12 @@
       barcode: ["バーコード", "バーコード番号", "barcode"],
       taxRate: ["税率", "消費税率", "taxRate", "tax_rate"],
       memberPrice: ["会員価格", "memberPrice"], lowStockThreshold: ["在庫警告数", "lowStockThreshold"],
-      soldOut: ["売り切れ", "soldOut"], costPrice: ["原価", "costPrice"]
+      soldOut: ["売り切れ", "soldOut"], costPrice: ["原価", "costPrice"],
+      optionNames: ["オプション名", "optionNames", "options"],
+      optionAmounts: ["オプション金額", "optionAmounts", "optionPriceDeltas"],
+      optionMaxQtys: ["オプション上限個数", "optionMaxQtys"],
+      optionGroups: ["オプション選択グループ", "選択グループ", "optionGroups"],
+      optionCategories: ["オプションカテゴリ", "optionCategories"]
     };
     const headers = rows[0].map(h => String(h).trim());
     const col = {};
@@ -15314,6 +15410,13 @@
       const category = get(row, "category");
       const barcode = get(row, "barcode");
       const soldOutRaw = get(row, "soldOut");
+      const optionsVal = v118ParseCsvOptions({
+        names: get(row, "optionNames"),
+        amounts: get(row, "optionAmounts"),
+        maxQtys: get(row, "optionMaxQtys"),
+        groups: get(row, "optionGroups"),
+        categories: get(row, "optionCategories")
+      });
       const invalid = !name
         || priceVal === undefined || priceVal === null
         || priceVal < 0 || priceVal > 100000000
@@ -15324,6 +15427,7 @@
         || memberVal === null || (memberVal !== undefined && memberVal < 0)
         || lowVal === null || (lowVal !== undefined && lowVal < 0)
         || costVal === null || (costVal !== undefined && costVal < 0)
+        || optionsVal === null
         || (category && v94ReservedCategoryNames.includes(category));
       if (invalid) {
         errors.push(lineNo);
@@ -15346,6 +15450,7 @@
         memberPrice: memberVal === undefined ? undefined : Math.round(memberVal),
         lowStockThreshold: lowVal === undefined ? undefined : Math.floor(lowVal),
         costPrice: costVal === undefined ? undefined : Math.round(costVal),
+        options: optionsVal,
         soldOut: soldOutRaw === "" ? undefined
           : ["1", "true", "はい", "売り切れ", "○"].includes(soldOutRaw.toLowerCase())
       });
@@ -15399,7 +15504,7 @@
       } else {
         const created = {
           id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-          options: [],
+          options: item.options ?? [],
           name: item.name, price: item.price,
           category: item.category || v94DefaultCategory(),
           stock: item.stock ?? 0,
@@ -17923,7 +18028,10 @@ ${counts}
           ? s.memberAllocations.map(a => a.memberCode || "").filter(Boolean).join(" / ")
           : (s.memberCode || ""),
         "担当者": storeData.staffTrackingEnabled ? (s.cashier || "未設定") : "記録OFF",
-        "商品明細": (s.items || []).map(i => `${i.name}(${normalizeTaxRate(i.taxRate)}%)×${i.qty}`).join(" / "),
+        "商品明細": (s.items || []).map(i => {
+          const v118OptionText = cartItemOptionText(i);
+          return `${i.name}(${normalizeTaxRate(i.taxRate)}%)${v118OptionText ? ` [${v118OptionText}]` : ""}×${i.qty}`;
+        }).join(" / "),
         "小計": Math.round(Number(s.subtotal || 0)) * sign,
         "割引・金額調整額": Math.round(Number(s.totalDiscount || 0)) * sign,
         "割引名称": saleDiscountNamesText(s),
