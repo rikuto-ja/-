@@ -831,6 +831,11 @@
   .order-card.v112-elapsed-warn { border-color:#d9a400; background:#fff8db; }
   .order-card.v112-elapsed-late { border-color:var(--red); background:#fff1f1; }
   .order-card.v112-recall-due { outline:4px solid var(--red); }
+  .v117-board-group { border:1px solid var(--border); border-radius:8px; padding:8px 10px; margin:8px 0; background:#fafafa; }
+  .v117-board-group-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .v117-board-group-head strong { font-size:16px; overflow-wrap:anywhere; }
+  .v112-board-item-row { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; border-top:1px solid #eee; }
+  .v112-board-item-row:first-child { border-top:0; }
   .v112-board-item-row { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:3px 0; }
   .v112-board-item-row .feature-actions { flex-shrink:0; }
   .v112-board-item-row button { padding:4px 8px; font-size:12px; }
@@ -852,19 +857,52 @@
   .option-row { display:flex; justify-content:space-between; gap:12px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:10px; margin:8px 0; background:#fff; }
 
   .product-option-editor { border:2px solid var(--border); border-radius:6px; padding:10px; background:var(--gray); min-width:0; }
-  .product-option-editor-head, .product-option-editor-row {
-    display:grid; grid-template-columns:minmax(130px,1.6fr) minmax(110px,1.2fr) minmax(110px,1.2fr) minmax(80px,.8fr) minmax(70px,.6fr) auto;
-    gap:8px; align-items:center; margin-top:8px;
+  .product-option-editor-row {
+    display:grid;
+    grid-template-columns:minmax(150px,1.5fr) minmax(140px,1.25fr) minmax(140px,1.25fr) minmax(92px,.75fr) minmax(84px,.65fr) auto;
+    gap:8px; align-items:start; margin-top:10px; padding:10px;
+    border:1px solid var(--border); border-radius:6px; background:var(--bg);
+  }
+  .v117-option-field { display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .v117-option-field-label {
+    font-size:12px; font-weight:bold; color:var(--dark-gray);
+    line-height:1.2; min-height:14px; overflow-wrap:anywhere;
+  }
+  .v117-option-field input, .v117-option-field select {
+    width:100%; min-width:0; height:42px; padding:8px 10px;
+    font-size:16px; line-height:1.2;
+  }
+  .product-option-editor-row button {
+    height:42px; padding:8px 10px; white-space:nowrap;
+  }
+  .product-option-editor-row .feature-actions {
+    height:42px; flex-wrap:nowrap; gap:6px; align-items:stretch;
   }
   .v115-option-group-title { font-weight:bold; margin:14px 0 6px; }
+  .v117-option-section {
+    border:2px solid var(--border); border-radius:8px;
+    padding:12px; margin:12px 0; background:var(--gray);
+  }
+  .v117-option-section-head {
+    display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;
+    padding-bottom:8px; margin-bottom:10px;
+    border-bottom:2px solid var(--border);
+  }
+  .v117-option-section-head strong { font-size:17px; overflow-wrap:anywhere; }
+  .v117-option-section-head span { color:var(--dark-gray); font-size:13px; }
+  .v117-option-section .option-row { margin:8px 0 0; }
+  .v117-option-section .option-row:first-of-type { margin-top:0; }
   .v115-option-choices { display:flex; flex-wrap:wrap; gap:8px; }
-  .v115-option-choice { padding:12px 16px; border:2px solid var(--border); border-radius:8px; background:#fff; font-size:16px; }
+  .v115-option-choice {
+    min-height:48px; padding:12px 16px; border:2px solid var(--border);
+    border-radius:8px; background:#fff; font-size:16px;
+  }
   .v115-option-choice.selected { background:var(--fg); color:var(--bg); border-color:var(--fg); font-weight:bold; }
-  .product-option-editor-head { font-size:13px; font-weight:bold; color:var(--dark-gray); }
-  .product-option-editor-row button { padding:8px 10px; white-space:nowrap; }
-  .product-option-editor-row input { width:100%; min-width:0; }
-  .product-option-editor-row .feature-actions { flex-wrap:nowrap; gap:6px; }
-  .product-option-editor-head span { min-width:0; overflow-wrap:anywhere; }
+  .v117-option-choice-category {
+    display:block; margin-top:3px; font-size:12px; font-weight:normal;
+    color:var(--dark-gray);
+  }
+  .v115-option-choice.selected .v117-option-choice-category { color:var(--bg); }
   .customer-payment-panel { width:100%; max-width:400px; border:3px solid var(--border); border-radius:8px; padding:16px; margin:4px 0 18px; background:#fff; text-align:left; }
   .customer-payment-panel h3 { text-align:center; font-size:20px; margin-bottom:10px; }
   .customer-payment-choices { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
@@ -881,10 +919,22 @@
   #call-display-screen.display-controls-hidden .display-controls { opacity:0; pointer-events:none; }
   #display-sound-toggle-btn[aria-pressed="true"] { background:var(--fg); color:var(--bg); }
   @media (max-width:640px) {
-    .product-option-editor-head, .product-option-editor-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto; gap:5px; }
-    .product-option-editor-row input { padding:8px 6px; }
-    .product-option-editor-row button { padding:7px 5px; font-size:12px; }
-    .product-option-editor-row .feature-actions { gap:4px; }
+    .product-option-editor-row {
+      grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      gap:8px; padding:8px;
+    }
+    .v117-option-field-name, .v117-option-field-actions { grid-column:1 / -1; }
+    .v117-option-field input, .v117-option-field select {
+      height:44px; padding:8px;
+    }
+    .product-option-editor-row button {
+      height:44px; padding:8px 10px; font-size:14px;
+    }
+    .product-option-editor-row .feature-actions {
+      height:44px; gap:6px; justify-content:flex-end;
+    }
+    .v117-option-section { padding:10px; }
+    .v115-option-choice { flex:1 1 calc(50% - 4px); padding:11px 10px; }
     .customer-payment-choices { grid-template-columns:1fr; }
   }
 
@@ -1515,10 +1565,7 @@
           <summary>
             <strong id="prod-option-summary-label">商品オプション</strong>
           </summary>
-          <p class="feature-muted" style="margin:8px 0;">金額は1個あたり、上限個数は商品1個あたりです。同じ選択グループの選択肢は、注文時に1つだけ選ぶ形になります（例：選択グループ「ドリンク」にコーラ・オレンジ）。カテゴリは注文ボードの担当区域になります（例：コーラのカテゴリ「ドリンク」）。</p>
-          <div class="product-option-editor-head" aria-hidden="true">
-            <span>オプション名</span><span>選択グループ</span><span>カテゴリ（担当区域）</span><span>金額（円）</span><span>上限個数</span><span>操作</span>
-          </div>
+          <p class="feature-muted" style="margin:8px 0;">金額は1個あたり、上限個数は商品1個あたりです。同じ選択グループの選択肢は、注文時に1つだけ選ぶ形になります（例：選択グループ「サイズ」にS・M・L）。カテゴリは注文ボードの担当区域になります（例：オプション「ギフト包装」のカテゴリ「包装」）。</p>
           <div id="prod-option-editor-list"></div>
           <div class="feature-actions" style="margin-top:10px;">
             <button type="button" onclick="addProductOptionRow()">＋ オプションを追加</button>
@@ -1920,7 +1967,6 @@
             <option value="pickup">受取希望時刻順</option>
             <option value="elapsed">経過時間順</option>
           </select></label>
-          <label><input type="checkbox" id="feature-order-board-each-check" style="width:auto;"> 注文ごと表示でも1個ずつ準備完了を付ける</label>
           <label><input type="checkbox" id="feature-order-board-auto-call" style="width:auto;"> 全て準備完了したら自動で呼び出す</label>
           <label><input type="checkbox" id="feature-order-board-elapsed-color" style="width:auto;"> 経過時間でカードの色を変える（10分で黄色、20分で赤）</label>
           <label>再呼び出しの目安（分、0で表示しない） <input type="number" id="feature-order-board-recall-minutes" min="0" placeholder="0"></label>
@@ -2283,7 +2329,7 @@
       <div id="order-board-summary" class="feature-muted"></div>
     </div>
     <div class="feature-actions">
-      <label>担当区域 <select id="order-board-staff-category" style="width:auto;" onchange="v112SetBoardStaffArea(this.value)"><option value="">ホール担当（すべて）</option></select></label>
+      <label>担当区域 <select id="order-board-staff-category" style="width:auto;" onchange="v112SetBoardStaffArea(this.value)"><option value="">すべて</option></select></label>
       <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
       <button type="button" class="primary" onclick="closeOrderBoardToPos()">POSに戻る</button>
     </div>
@@ -2493,7 +2539,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v115";
+  const APP_VERSION = "v117";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -20054,6 +20100,130 @@ ${counts}
       ? `商品オプション（${count}件）` : "商品オプション";
   }
 
+  function v117ExistingOptionValues(field) {
+    const values = [];
+    const seen = new Set();
+    const push = (value) => {
+      const text = String(value || "").trim();
+      if (!text || text === "__new__" || seen.has(text)) return;
+      if (field === "category" && (text === "すべて" || text === "未分類")) return;
+      seen.add(text);
+      values.push(text);
+    };
+    if (field === "category") {
+      // 商品カテゴリと同じ名前を担当区域に使えるよう、既存カテゴリも候補にする。
+      getAvailableCategories().forEach(push);
+    }
+    (Array.isArray(storeData.products) ? storeData.products : []).forEach(product => {
+      (Array.isArray(product?.options) ? product.options : []).forEach(option => {
+        push(option?.[field]);
+      });
+    });
+    const list = byId("prod-option-editor-list");
+    if (list) {
+      list.querySelectorAll(".product-option-editor-row").forEach(row => {
+        push(v117OptionFieldValue(row, field));
+      });
+    }
+    return values;
+  }
+
+  function v117OptionFieldValue(row, field) {
+    const select = row?.querySelector(`[data-option-field="${field}"]`);
+    if (!select) return "";
+    if (select.value === "__new__") {
+      return row.querySelector(`[data-option-new-field="${field}"]`)?.value.trim() || "";
+    }
+    return String(select.value || "").trim();
+  }
+
+  function v117FillOptionValueSelect(select, field, selectedValue) {
+    const values = v117ExistingOptionValues(field);
+    const selected = String(selectedValue || "").trim();
+    if (selected && selected !== "__new__" && !values.includes(selected)) {
+      values.push(selected);
+    }
+    const emptyLabel = field === "group" ? "選択グループなし" : "カテゴリなし";
+    const newLabel = field === "group" ? "+ 新規グループを追加" : "+ 新規カテゴリを追加";
+    select.innerHTML = "";
+    const emptyOption = document.createElement("option");
+    emptyOption.value = "";
+    emptyOption.textContent = emptyLabel;
+    select.appendChild(emptyOption);
+    values.forEach(value => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    });
+    const newOption = document.createElement("option");
+    newOption.value = "__new__";
+    newOption.textContent = newLabel;
+    select.appendChild(newOption);
+    select.value = selected;
+  }
+
+  function v117RefreshOptionValueSelects(field, exceptSelect = null) {
+    const list = byId("prod-option-editor-list");
+    if (!list) return;
+    list.querySelectorAll(`[data-option-field="${field}"]`).forEach(select => {
+      if (select === exceptSelect) return;
+      const row = select.closest(".product-option-editor-row");
+      const isNew = select.value === "__new__";
+      const current = isNew ? "__new__" : v117OptionFieldValue(row, field);
+      v117FillOptionValueSelect(select, field, current);
+      const newInput = row?.querySelector(`[data-option-new-field="${field}"]`);
+      if (newInput) newInput.classList.toggle("hidden", !isNew);
+    });
+  }
+
+  function v117CreateOptionField(label, control, fieldName) {
+    const wrapper = document.createElement("div");
+    wrapper.className = `v117-option-field v117-option-field-${fieldName}`;
+    const labelText = document.createElement("span");
+    labelText.className = "v117-option-field-label";
+    labelText.textContent = label;
+    wrapper.append(labelText, control);
+    return wrapper;
+  }
+
+  function v117CreateOptionValueField(field, value, label) {
+    const select = document.createElement("select");
+    select.dataset.optionField = field;
+    select.setAttribute("aria-label", label);
+    v117FillOptionValueSelect(select, field, value || "");
+
+    const newInput = document.createElement("input");
+    newInput.type = "text";
+    newInput.dataset.optionNewField = field;
+    newInput.className = "hidden";
+    if (field === "group") {
+      newInput.placeholder = "例：サイズ";
+    } else {
+      newInput.placeholder = "例：包装";
+    }
+    newInput.setAttribute("aria-label", `${label}の新規追加`);
+    newInput.maxLength = 30;
+
+    select.addEventListener("change", () => {
+      const isNew = select.value === "__new__";
+      newInput.classList.toggle("hidden", !isNew);
+      if (isNew) {
+        newInput.focus();
+      } else {
+        newInput.value = "";
+        v117RefreshOptionValueSelects(field, select);
+      }
+    });
+    newInput.addEventListener("change", () => {
+      v117RefreshOptionValueSelects(field, select);
+    });
+
+    const wrapper = v117CreateOptionField(label, select, field);
+    wrapper.appendChild(newInput);
+    return wrapper;
+  }
+
   function createProductOptionRow(option = {}, focusName = false) {
     const list = byId("prod-option-editor-list");
     if (!list) return;
@@ -20070,19 +20240,10 @@ ${counts}
     nameInput.setAttribute("aria-label", "オプション名");
     nameInput.addEventListener("input", v96UpdateOptionSummaryLabel);
 
-    const groupInput = document.createElement("input");
-    groupInput.type = "text";
-    groupInput.dataset.optionField = "group";
-    groupInput.placeholder = "例：ドリンク";
-    groupInput.value = definition.group || "";
-    groupInput.setAttribute("aria-label", "選択グループ");
-
-    const categoryInput = document.createElement("input");
-    categoryInput.type = "text";
-    categoryInput.dataset.optionField = "category";
-    categoryInput.placeholder = "例：ドリンク";
-    categoryInput.value = definition.category || "";
-    categoryInput.setAttribute("aria-label", "オプションのカテゴリ（担当区域）");
+    const groupField = v117CreateOptionValueField(
+      "group", definition.group || "", "選択グループ");
+    const categoryField = v117CreateOptionValueField(
+      "category", definition.category || "", "カテゴリ（担当区域）");
 
     const priceInput = document.createElement("input");
     priceInput.type = "number";
@@ -20121,7 +20282,14 @@ ${counts}
       v96UpdateOptionSummaryLabel();
     };
     actions.append(duplicateBtn, deleteBtn);
-    row.append(nameInput, groupInput, categoryInput, priceInput, maxInput, actions);
+    row.append(
+      v117CreateOptionField("オプション名", nameInput, "name"),
+      groupField,
+      categoryField,
+      v117CreateOptionField("金額（円）", priceInput, "price"),
+      v117CreateOptionField("上限個数", maxInput, "max"),
+      v117CreateOptionField("操作", actions, "actions")
+    );
     list.appendChild(row);
     v96UpdateOptionSummaryLabel();
     if (focusName) nameInput.focus();
@@ -20134,8 +20302,10 @@ ${counts}
 
   function collectProductOptionRow(row) {
     const name = row.querySelector('[data-option-field="name"]')?.value.trim() || "";
-    const group = row.querySelector('[data-option-field="group"]')?.value.trim() || "";
-    const category = row.querySelector('[data-option-field="category"]')?.value.trim() || "";
+    const group = v117OptionFieldValue(row, "group");
+    const category = v117OptionFieldValue(row, "category");
+    const groupSelect = row.querySelector('[data-option-field="group"]');
+    const categorySelect = row.querySelector('[data-option-field="category"]');
     const priceRaw = row.querySelector('[data-option-field="priceDelta"]')?.value ?? "";
     const maxRaw = row.querySelector('[data-option-field="maxQty"]')?.value ?? "";
     if (!name && !group && !category && priceRaw === "") return null;
@@ -20143,6 +20313,8 @@ ${counts}
       name,
       group,
       category,
+      groupNewBlank: groupSelect?.value === "__new__" && !group,
+      categoryNewBlank: categorySelect?.value === "__new__" && !category,
       priceDelta: priceRaw === "" ? 0 : Math.round(Number(priceRaw)),
       maxQty: maxRaw === "" ? 1 : Math.floor(Number(maxRaw))
     };
@@ -20157,6 +20329,12 @@ ${counts}
       const raw = collectProductOptionRow(row);
       if (!raw) continue;
       if (!raw.name) return { options: [], error: "オプション名を入力してください。金額だけの行は保存できません。" };
+      if (raw.groupNewBlank) return { options: [], error: `オプション「${raw.name}」の選択グループ名を入力してください。` };
+      if (raw.categoryNewBlank) return { options: [], error: `オプション「${raw.name}」のカテゴリ名を入力してください。` };
+      if (raw.group === "__new__" || raw.category === "__new__"
+        || raw.category === "すべて" || raw.category === "未分類") {
+        return { options: [], error: `オプション「${raw.name}」の選択グループ・カテゴリにその名前は使えません。` };
+      }
       if (!Number.isFinite(raw.priceDelta) || Math.abs(raw.priceDelta) > 100000000) return { options: [], error: `オプション「${raw.name}」の金額を正しく入力してください。` };
       if (!Number.isFinite(raw.maxQty) || raw.maxQty < 1 || raw.maxQty > 99) {
         return { options: [], error: `オプション「${raw.name}」の上限個数は1〜99で入力してください。` };
@@ -20246,30 +20424,42 @@ ${counts}
   function renderProductOptionSelection() {
     if (!optionTarget) return;
     const definitions = optionTarget.product.options;
-    const groups = [];
-    definitions.forEach((o, idx) => {
-      if (!o.group) return;
-      let group = groups.find(g => g.name === o.group);
-      if (!group) {
-        group = { name: o.group, choices: [] };
-        groups.push(group);
+    // 選択グループがあるものはグループ、通常オプションはカテゴリで区切る。
+    // どちらもないものは「追加オプション」にまとめる。
+    const sections = [];
+    const sectionByKey = new Map();
+    definitions.forEach((option, idx) => {
+      const group = String(option.group || "").trim();
+      const category = String(option.category || "").trim();
+      const key = group ? `group:${group}`
+        : category ? `category:${category}` : "plain";
+      let section = sectionByKey.get(key);
+      if (!section) {
+        section = {
+          key,
+          kind: group ? "group" : category ? "category" : "plain",
+          title: group || category || "追加オプション",
+          choices: []
+        };
+        sectionByKey.set(key, section);
+        sections.push(section);
       }
-      group.choices.push({ option: o, idx });
+      section.choices.push({ option, idx });
     });
-    const groupHtml = groups.map(group => `
-        <div class="v115-option-group-title">${escapeHtml(group.name)}（1つ選んでください）</div>
-        <div class="v115-option-choices">${group.choices.map(({ option: o, idx }) => {
-          const selected = (optionTarget.selectedQtys[idx] || 0) > 0;
-          const priceText = o.priceDelta
-            ? ` (${o.priceDelta > 0 ? "+" : "-"}¥${Math.abs(o.priceDelta).toLocaleString()})` : "";
-          return `<button type="button" class="v115-option-choice${selected ? " selected" : ""}" aria-pressed="${selected}" data-option-group="${escapeHtml(group.name)}" data-option-idx="${idx}" onclick="changeProductOptionQty(${idx}, 1)">${escapeHtml(o.name)}${priceText}</button>`;
-        }).join("")}</div>`).join("");
-    const plainHtml = definitions.map((o, idx) => {
-      if (o.group) return "";
+
+    const choiceButtonHtml = ({ option: o, idx }) => {
+      const selected = (optionTarget.selectedQtys[idx] || 0) > 0;
+      const priceText = o.priceDelta
+        ? ` (${o.priceDelta > 0 ? "+" : "-"}¥${Math.abs(o.priceDelta).toLocaleString()})` : "";
+      const categoryText = o.category && o.category !== o.group
+        ? `<span class="v117-option-choice-category">${escapeHtml(o.category)}</span>` : "";
+      return `<button type="button" class="v115-option-choice${selected ? " selected" : ""}" aria-pressed="${selected}" data-option-group="${escapeHtml(o.group)}" data-option-category="${escapeHtml(o.category || "")}" data-option-idx="${idx}" onclick="changeProductOptionQty(${idx}, 1)">${escapeHtml(o.name)}${priceText}${categoryText}</button>`;
+    };
+    const plainRowHtml = ({ option: o, idx }) => {
       const qty = optionTarget.selectedQtys[idx] || 0;
       const total = o.priceDelta * qty;
       return `
-        <div class="option-row">
+        <div class="option-row" data-option-category="${escapeHtml(o.category || "")}" data-option-idx="${idx}">
           <div>
             <strong>${escapeHtml(o.name)}</strong><br>
             <span class="feature-muted">${o.priceDelta >= 0 ? "+" : "-"}¥${Math.abs(o.priceDelta).toLocaleString()} / 上限 ${o.maxQty}個${qty ? ` / 小計 ${total >= 0 ? "+" : "-"}¥${Math.abs(total).toLocaleString()}` : ""}</span>
@@ -20280,10 +20470,23 @@ ${counts}
             <button type="button" onclick="changeProductOptionQty(${idx}, 1)" ${qty >= o.maxQty ? "disabled" : ""} aria-label="${escapeHtml(o.name)}を増やす">＋</button>
           </div>
         </div>`;
+    };
+
+    byId("product-options-list").innerHTML = sections.map(section => {
+      const note = section.kind === "group" ? "1つ選んでください"
+        : section.kind === "category" ? "カテゴリ" : "";
+      const body = section.kind === "group"
+        ? `<div class="v115-option-choices">${section.choices.map(choiceButtonHtml).join("")}</div>`
+        : section.choices.map(plainRowHtml).join("");
+      return `
+        <section class="v117-option-section" data-option-section="${escapeHtml(section.key)}" data-option-section-kind="${section.kind}" aria-label="${escapeHtml(section.title)}">
+          <div class="v117-option-section-head">
+            <strong>${escapeHtml(section.title)}${section.kind === "group" ? "（1つ選んでください）" : ""}</strong>
+            ${note && section.kind !== "group" ? `<span>${escapeHtml(note)}</span>` : ""}
+          </div>
+          ${body}
+        </section>`;
     }).join("");
-    const plainTitle = groups.length && definitions.some(o => !o.group)
-      ? '<div class="v115-option-group-title">追加オプション</div>' : "";
-    byId("product-options-list").innerHTML = groupHtml + plainTitle + plainHtml;
   }
   window.changeProductOptionQty = (idx, delta) => {
     if (!optionTarget) return;
@@ -21604,8 +21807,7 @@ ${counts}
       || v115BoardEntries(order).filter(entry =>
         !v111Opts.items || v111Opts.items.includes(entry.item));
     const v112ShowRows = Boolean(v111Opts.entries)
-      || (storeData.orderBoardEachCheck
-        && order.status === "pending");
+      || order.status === "pending";
     const items = v112ShowRows
       ? v112ItemRowsHtml(order, v112Entries)
       : (v111Opts.items || order.items || []).map(i => `
@@ -21964,10 +22166,9 @@ ${counts}
   window.v111BoardUnitGroups = v112BoardGroups;
   function v112ItemRowsHtml(order, entries) {
     const kind = order.status === "pending" ? "prepared" : "";
-    const showControls = Boolean(kind)
-      && (Boolean(storeData.orderBoardEachCheck)
-        || v111OrderBoardUnit() !== "order"
-        || Boolean(v112ParseStaffArea()));
+    // 番号カードの中で商品を羅列し、単位設定によらず
+    // 1個1個「準備完了」を押せるようにする。
+    const showControls = Boolean(kind);
     return entries.map(entry => {
       const item = entry.item;
       const count = kind ? v112CountOf(order, entry, kind) : 0;
@@ -22000,9 +22201,6 @@ ${counts}
   window.v112ItemRowsHtml = v112ItemRowsHtml;
   function v112BoardProgressHtml(order, entries) {
     if (order.status !== "pending") return "";
-    if (!storeData.orderBoardEachCheck
-        && v111OrderBoardUnit() === "order"
-        && !v112ParseStaffArea()) return "";
     const progress = v112EntriesProgress(order, entries, "prepared");
     if (!progress.total) return "";
     return `<div class="feature-muted">準備完了 ${progress.done}/${progress.total}個</div>`;
@@ -22227,6 +22425,65 @@ ${counts}
   }
   window.v112PrintOrderTicket = v112PrintOrderTicket;
 
+  function v117BoardOrderCardHtml(order) {
+    const expired = order.paymentStatus === "unpaid" && order.expiresAt
+      && new Date(order.expiresAt).getTime() < Date.now();
+    const groups = v112BoardGroups(order);
+    const entries = v112StaffEntries(order);
+    const unit = v111OrderBoardUnit();
+    const area = v112ParseStaffArea();
+    const groupHtml = groups.map(group => {
+      const progress = v112EntriesProgress(order, group.entries, "prepared");
+      const groupDone = progress.total > 0
+        && progress.done >= progress.total;
+      const ticket = storeData.orderBoardTicketPrint
+        ? `<button type="button" data-order-action="print-ticket" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">注文票印刷</button>`
+        : "";
+      const showHead = unit !== "order" && unit !== "each";
+      return `
+        <div class="v117-board-group" data-board-group="${escapeHtml(group.key)}">
+          ${showHead ? `<div class="v117-board-group-head">
+            <strong>${escapeHtml(group.label)}</strong>
+            <span class="feature-muted">準備完了 ${progress.done}/${progress.total}個</span>
+          </div>` : ""}
+          <div class="order-items">${v112ItemRowsHtml(order, group.entries) || "商品なし"}</div>
+          ${unit === "each" && !ticket ? "" : `<div class="feature-actions" style="margin-top:6px;">${unit === "each" ? "" : groupDone
+            ? '<span class="feature-badge paid">準備完了</span>'
+            : `<button type="button" data-order-action="prepare-unit" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">まとめて準備完了</button>`}${ticket}</div>`}
+        </div>`;
+    }).join("");
+    const loadDisabled = order.paymentStatus === "paid"
+      || order.checkoutCompletedAt || order.saleTransactionId;
+    const cancelLabel = ["paid", "partial"].includes(order.paymentStatus)
+      && !isReservedMemberPayment(order) ? "払い戻し" : "キャンセル";
+    return `
+      <article class="order-card ${v112ElapsedClass(order)}" data-board-order-id="${escapeHtml(order.id)}">
+        <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
+          <div class="order-code-big">${escapeHtml(order.orderCode || "----")}</div>
+          <div style="text-align:right;">
+            <span class="feature-badge ${order.paymentStatus === "paid" ? "paid" : order.paymentStatus === "partial" ? "warn" : ""}">${escapeHtml(orderPaymentLabel(order))}</span>
+            <div class="feature-muted">${orderElapsedText(order)}</div>
+          </div>
+        </div>
+        ${groupHtml || '<div class="order-items">商品なし</div>'}
+        ${(order.items || []).some(i => i.staffCheckRequired)
+          ? '<div style="color:var(--red); font-weight:bold;">店員確認が必要な商品があります</div>' : ""}
+        ${order.note ? `<div><strong>メモ:</strong> ${escapeHtml(order.note)}</div>` : ""}
+        ${order.memberCode ? `<div class="feature-muted">会員: ${escapeHtml(order.memberName || "")} (${escapeHtml(order.memberCode)})</div>` : ""}
+        <div class="feature-muted">
+          合計 ${yen(order.totalAmount)} / 受取目安 ${order.pickupAt ? new Date(order.pickupAt).toLocaleTimeString("ja-JP", {hour:"2-digit", minute:"2-digit"}) : "-"}
+          ${expired ? ' / <strong style="color:var(--red);">期限切れ</strong>' : ""}
+        </div>
+        ${v112BoardProgressHtml(order, entries)}
+        ${v114BoardWaitingHtml(order, {})}
+        <div class="feature-actions" style="margin-top:10px;">
+          <button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${loadDisabled ? "disabled" : ""}>レジに読み込む</button>
+          <button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${cancelLabel}</button>
+        </div>
+      </article>`;
+  }
+  window.v117BoardOrderCardHtml = v117BoardOrderCardHtml;
+
   function renderOrderBoard() {
     const staffUnit = v112BoardStaffUnit();
     let area = v112ParseStaffArea();
@@ -22278,7 +22535,7 @@ ${counts}
         }));
       if (area) addValue(area.raw,
         values.get(area.raw) || area.raw);
-      staffSelect.innerHTML = '<option value="">ホール担当（すべて）</option>'
+      staffSelect.innerHTML = '<option value="">すべて</option>'
         + [...values.entries()].map(([raw, label]) =>
           `<option value="${escapeHtml(`${staffUnit}:${encodeURIComponent(raw)}`)}">${escapeHtml(label)}担当</option>`).join("");
       staffSelect.value = v112BoardStaffArea;
@@ -22341,26 +22598,17 @@ ${counts}
       }));
       const summary = Object.entries(itemCounts)
         .map(([name, qty]) => `${name}×${qty}`).join(" / ");
-      const useUnitCards = status === "pending"
-        && (Boolean(area) || v111OrderBoardUnit() !== "order");
-      const cards = useUnitCards
-        ? orders.flatMap(order => {
-            const unitGroups = v112BoardGroups(order);
-            const kind = "prepared";
-            const doneGroupCount = unitGroups.filter(group => {
-              const progress = v112EntriesProgress(
-                order, group.entries, kind);
-              return progress.total > 0
-                && progress.done >= progress.total;
-            }).length;
-            return unitGroups.map(group => v112UnitCardHtml(
-              order, group, unitGroups.length, doneGroupCount));
-          }).join("")
+      // 番号（注文）ごとに1枚のカードにまとめる。担当区域表示では
+      // 自分の担当分だけがカードの中に出るが、呼び出し・再呼び出し・
+      // 受け取り完了・レジ読み込み・キャンセル等の注文全体の操作は
+      // 「すべて」表示と同じ条件で出す。
+      const cards = status === "pending"
+        && (Boolean(area) || v111OrderBoardUnit() !== "order")
+        ? orders.map(order => v117BoardOrderCardHtml(order)).join("")
         : orders.map(order => area
             ? orderCardHtml(order, {
                 entries: v112StaffEntries(order),
-                items: v112StaffEntries(order).map(entry => entry.item),
-                hideActions: true
+                items: v112StaffEntries(order).map(entry => entry.item)
               })
             : orderCardHtml(order)).join("");
       return `<section class="order-column">
@@ -22378,7 +22626,7 @@ ${counts}
               area.type).label
           : area.raw)
       : "";
-    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件${area ? ` / ${areaLabel}担当のみ表示` : " / ホール担当（すべて）表示"}`;
+    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件${area ? ` / ${areaLabel}担当のみ表示` : " / すべて表示"}`;
     const bodyEl = byId("order-board-body");
     if (bodyEl) bodyEl.innerHTML = html;
     const summaryEl = byId("order-board-summary");
