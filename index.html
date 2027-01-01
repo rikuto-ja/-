@@ -1218,6 +1218,7 @@
       <button type="button" id="customer-delete-order-btn" class="danger" style="flex: 1; padding: 14px;" onclick="deleteSubmittedCustomerOrder()">キャンセルする</button>
     </div>
     <div id="customer-payment-panel" style="width:100%; max-width:400px; margin-top:12px;"></div>
+    <div id="cust-qr-trademark-note" style="font-size:11px; color:var(--dark-gray); margin-top:16px;">QRコードは株式会社デンソーウェーブの登録商標です。</div>
   </div>
 
   <div id="customer-order-deleted-view" class="hidden" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; text-align: center;">
@@ -2630,7 +2631,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v126";
+  const APP_VERSION = "v127";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
