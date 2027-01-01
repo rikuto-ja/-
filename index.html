@@ -1388,8 +1388,11 @@
         <select id="mobile-orders-filter" onchange="renderMobileOrdersTab()" style="width:auto;">
           <option value="active">進行中</option>
           <option value="all">完了・キャンセル含む</option>
+          <option value="completed">完了のみ</option>
+          <option value="cancelled">キャンセルのみ</option>
         </select>
-        <button type="button" onclick="renderMobileOrdersTab()">再読み込み</button>
+        <input type="text" id="mobile-orders-search" placeholder="注文番号で検索" inputmode="numeric" oninput="renderMobileOrdersTab()" style="width:160px;">
+        <button type="button" onclick="renderMobileOrdersTab(true)">再読み込み</button>
         <span id="mobile-orders-summary" class="feature-muted"></span>
       </div>
       <div id="mobile-orders-body"></div>
@@ -1429,6 +1432,9 @@
 
     <!-- タブ1：商品・在庫管理 -->
     <div id="tab-products" class="admin-section active">
+      <details id="prod-list-details" class="v96-admin-details" style="margin-top:0;">
+        <summary>商品一覧（<span id="prod-list-count">0</span>件）</summary>
+        <div class="v96-details-body">
       <div style="display:flex; align-items:center; gap:8px;">
         <h3 style="margin:0;">商品一覧</h3>
         <button type="button" id="prod-search-toggle-btn" aria-label="商品検索" title="商品検索" aria-expanded="false" onclick="toggleAdminProductSearch()" style="padding:6px 8px; line-height:0;">
@@ -1448,6 +1454,8 @@
         </thead>
         <tbody id="admin-product-list"></tbody>
       </table>
+        </div>
+      </details>
       <details id="prod-form-details" class="v96-admin-details">
         <summary>商品を追加・編集</summary>
         <div class="v96-details-body">
@@ -1594,8 +1602,12 @@
         </thead>
         <tbody id="admin-auto-disc-list"></tbody>
       </table>
-      <h3 style="margin-top:22px;">3. カテゴリごとの自動割引対象</h3>
-      <div id="v103-auto-discount-categories"></div>
+      <details id="auto-discount-categories-details" class="v96-admin-details">
+        <summary>カテゴリごとの自動割引対象（対象外 <span id="auto-discount-excluded-count">0</span>件）</summary>
+        <div class="v96-details-body">
+          <div id="v103-auto-discount-categories"></div>
+        </div>
+      </details>
 
     </div>
 
@@ -1616,10 +1628,10 @@
         <button type="button" id="sales-back-btn" onclick="returnFromSalesHistory()">戻る</button>
       </div>
       <div style="border: 1px solid var(--border); padding: 10px; margin: 10px 0; border-radius: 4px; background: var(--gray);">
-        <div style="font-weight: bold; margin-bottom: 6px;">日時・処理ID・会員検索 & Excel出力</div>
+        <div style="font-weight: bold; margin-bottom: 6px;">日付範囲・処理ID・会員検索 & Excel出力</div>
         <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
-          <label style="font-size: 13px;">開始: <input type="datetime-local" id="sales-filter-start" style="width: auto;"></label>
-          <label style="font-size: 13px;">終了: <input type="datetime-local" id="sales-filter-end" style="width: auto;"></label>
+          <label style="font-size: 13px;">開始日: <input type="date" id="sales-filter-start" style="width: auto;" onchange="applySalesFilter()"></label>
+          <label style="font-size: 13px;">終了日: <input type="date" id="sales-filter-end" style="width: auto;" onchange="applySalesFilter()"></label>
           <label style="font-size: 13px;">処理ID: <input type="text" id="sales-filter-txid" placeholder="TX-..." style="width: 190px;" oninput="applySalesFilter()"></label>
           <label style="font-size: 13px;">会員: <input type="text" id="sales-filter-member" placeholder="会員名・会員番号" style="width: 190px;" oninput="applySalesFilter()"></label>
           <button type="button" onclick="applySalesFilter()">絞り込み</button>
@@ -1787,19 +1799,21 @@
     <!-- タブ8：設定（効果音・セルフレジ・払い戻し・テストモード） -->
     <div id="tab-mobile-qr" class="admin-section">
       <h3>モバイル注文・会員QR払い・呼び出し画面</h3>
+      <div class="feature-panel" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+        <strong id="mobile-order-accepting-status">モバイル注文: 受付中</strong>
+        <button type="button" id="mobile-order-pause-btn" class="danger" onclick="toggleMobileOrderAccepting()">一時停止する</button>
+      </div>
+      <details id="mobile-settings-details" class="v96-admin-details">
+        <summary>モバイル注文の設定</summary>
+        <div class="v96-details-body">
       <div class="feature-panel">
         <div class="feature-grid">
           <label><input type="checkbox" id="feature-mobile-member-payment" style="width:auto;"> お客様端末で会員QR払いを許可</label>
           <label><input type="checkbox" id="feature-call-display" style="width:auto;"> 呼び出し画面を使う</label>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
-          <label><input type="checkbox" id="feature-mobile-accepting" style="width:auto;"> モバイル注文を受け付ける</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="0"></label>
           <label>未払い注文の有効期限（分） <input type="number" id="feature-order-expiry" min="0" placeholder="0"></label>
           <label>受け取り枠ごとの上限（件、0で上限なし） <input type="number" id="feature-pickup-slot-limit" min="0" placeholder="0"></label>
-        </div>
-        <div style="margin-top:14px;">
-          <div style="font-weight:bold; margin-bottom:6px;">一時停止する受け取り枠</div>
-          <div id="feature-pickup-paused-slots" style="display:flex; flex-wrap:wrap; gap:8px 16px;"></div>
         </div>
         <div class="feature-grid" style="margin-top:14px;">
           <label style="font-weight:bold;">注文コメントの例（灰色の文字として表示）
@@ -1813,6 +1827,8 @@
           <button type="button" class="primary" onclick="saveFeatureSettings()">機能設定を保存</button>
         </div>
       </div>
+        </div>
+      </details>
 
       <div class="feature-grid">
         <section class="feature-panel" style="text-align:center;">
@@ -1828,8 +1844,11 @@
         </section>
         <section class="feature-panel" style="text-align:center;">
           <h3>番号呼び出し画面</h3>
+          <div id="admin-call-display-qrcode-container" style="display:inline-block; background:#fff; padding:10px; border:1px solid var(--border); border-radius:4px;"></div>
+          <div id="admin-call-display-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" id="open-call-display-btn" onclick="openCallDisplay()">この端末で開く</button>
+            <button type="button" onclick="renewCallDisplayQr()">QRを更新（旧QR無効化）</button>
           </div>
         </section>
       </div>
@@ -1871,6 +1890,7 @@
           <div id="admin-customer-display-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" onclick="openCustomerDisplay()">この端末で開く</button>
+            <button type="button" onclick="renewCustomerDisplayQr()">QRを更新（旧QR無効化）</button>
           </div>
         </section>
         <section class="feature-panel" style="text-align:center;">
@@ -1879,6 +1899,7 @@
           <div id="admin-self-monitor-url-text" style="font-size:12px; word-break:break-all; color:var(--dark-gray); margin-top:8px;"></div>
           <div class="feature-actions" style="justify-content:center; margin-top:8px;">
             <button type="button" onclick="openSelfMonitor()">この端末で開く</button>
+            <button type="button" onclick="renewSelfMonitorQr()">QRを更新（旧QR無効化）</button>
           </div>
         </section>
       </div>
@@ -1887,8 +1908,10 @@
 
     <!-- 会員カード管理（統合） -->
     <div id="tab-members" class="admin-section">
+      <details id="member-card-settings-details" class="v96-admin-details" style="margin-top:0;">
+        <summary>会員カード設定</summary>
+        <div class="v96-details-body">
       <div class="feature-panel" style="margin-top:0;">
-        <h3>会員カード設定</h3>
         <div class="feature-grid">
           <label><input type="checkbox" id="set-point-card-enabled" style="width:auto;"> ポイントカード機能</label>
           <label><input type="checkbox" id="set-balance-card-enabled" style="width:auto;"> 残高カード機能</label>
@@ -1902,10 +1925,18 @@
           <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能またはポイントカード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
         </div>
       </div>
+        </div>
+      </details>
       <div id="member-search-view">
         <div class="member-toolbar">
           <h3>会員検索</h3>
           <input type="text" id="member-search-keyword" placeholder="名前 または 会員番号で検索">
+          <select id="member-sort-select" onchange="renderMemberTable()" style="width:auto;">
+            <option value="created">登録順（新しい順）</option>
+            <option value="balance">残高順</option>
+            <option value="visitCount">来店回数順</option>
+            <option value="lastVisit">最終来店順</option>
+          </select>
           <button type="button" class="primary" data-member-action="show-register">+ 新規登録</button>
         </div>
         <div class="member-table-wrap">
@@ -2325,7 +2356,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v104";
+  const APP_VERSION = "v105";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2752,10 +2783,26 @@
         if (!deviceCurrentCashier && storeData.currentCashier) {
           setDeviceCurrentCashier(storeData.currentCashier, { save: false });
         }
-        await setDoc(getDeviceOpsDocRef(storeId), getCurrentOpsSettings(), { merge: true });
+        v105CustomerDisplayQrToken = randomToken(24);
+        await setDoc(getDeviceOpsDocRef(storeId),
+          { ...getCurrentOpsSettings(),
+            customerDisplayQrToken: v105CustomerDisplayQrToken },
+          { merge: true });
         return;
       }
       const data = snap.data() || {};
+      if (typeof data.customerDisplayQrToken === "string"
+          && data.customerDisplayQrToken) {
+        v105CustomerDisplayQrToken = data.customerDisplayQrToken;
+      } else {
+        v105CustomerDisplayQrToken = randomToken(24);
+        await setDoc(getDeviceOpsDocRef(storeId),
+          { customerDisplayQrToken: v105CustomerDisplayQrToken },
+          { merge: true });
+      }
+      if (typeof renderAdminMobileQrTab === "function") {
+        renderAdminMobileQrTab();
+      }
       if (typeof data.currentCashier === "string") {
         setDeviceCurrentCashier(data.currentCashier, { save: false });
       } else if (!deviceCurrentCashier && storeData.currentCashier) {
@@ -2812,6 +2859,8 @@
       pointCardEnabled: false,
       balanceCardEnabled: true,
       mobileOrderQrToken: "",
+      callDisplayQrToken: "",
+      selfMonitorQrToken: "",
       pointRatePercent: 1,
       staffTrackingEnabled: false,
       printCashierOnReceipt: true,
@@ -2840,7 +2889,6 @@
       productOptionsEnabled: true,
       pickupTimeEnabled: false,
       pickupSlotLimit: 0,
-      pickupPausedSlots: [],
       auditLogEnabled: true,
       mobileOrderAccepting: true,
       estimatedWaitMinutes: 0,
@@ -4126,7 +4174,9 @@
     try {
       const v76Strip = (v76Obj) => {
         if (!v76Obj || typeof v76Obj !== "object") return v76Obj;
-        const { staffPass, mobileOrderQrToken, ...v76Rest } = v76Obj;
+        const { staffPass, mobileOrderQrToken, callDisplayQrToken,
+          selfMonitorQrToken,
+          pickupPausedSlots, ...v76Rest } = v76Obj;
         return v76Rest;
       };
       localStorage.setItem(v76PendingStoreKey(),
@@ -4543,6 +4593,8 @@
         v75bFresh?.staffQrSettings, v75bLocal?.staffQrSettings,
         v75bBase?.staffQrSettings);
     }
+    // v105: 廃止した受け取り枠ごとの一時停止の旧保存値は残さない。
+    delete v75bMerged.pickupPausedSlots;
     return v75bMerged;
   }
 
@@ -4808,9 +4860,27 @@
         storeData.mobileOrderQrToken = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
         await setDoc(docRef, { mobileOrderQrToken: storeData.mobileOrderQrToken }, { merge: true });
       }
+      // v105: 番号呼び出し画面を開くQRのトークン。店舗ログインが
+      // 必須なのは従来どおりで、QR更新で古いQRだけを使えなくする。
+      v105SelfMonitorTokenPreexisting = Boolean(snap.data().selfMonitorQrToken);
+      if (!storeData.selfMonitorQrToken) {
+        storeData.selfMonitorQrToken = randomToken(24);
+        await setDoc(doc(db, "stores", storeId),
+          { selfMonitorQrToken: storeData.selfMonitorQrToken },
+          { merge: true });
+      }
+      v105CallTokenPreexisting = Boolean(snap.data().callDisplayQrToken);
+      if (!storeData.callDisplayQrToken) {
+        storeData.callDisplayQrToken = randomToken(24);
+        await setDoc(docRef,
+          { callDisplayQrToken: storeData.callDisplayQrToken },
+          { merge: true });
+      }
+      delete storeData.pickupPausedSlots;
     } else {
       storeData = createDefaultStoreData();
       storeData.mobileOrderQrToken = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      storeData.callDisplayQrToken = randomToken(24);
       const { currentCashier, ...sharedStoreData } = storeData;
       await setDoc(docRef, sharedStoreData);
     }
@@ -9901,12 +9971,24 @@
     }
   }
 
+  window.renderMemberTable = renderMemberTable;
   function renderMemberTable() {
     const keyword = (byId("member-search-keyword")?.value || "").trim().toLowerCase();
+    // v105: 残高・来店は並び替えだけに使い、一覧の列は増やさない。
+    const v105MemberSort = byId("member-sort-select")?.value || "created";
+    const v105MemberSortValue = (m) =>
+      v105MemberSort === "balance" ? Number(m.balance || 0)
+      : v105MemberSort === "visitCount" ? Number(m.visitCount || 0)
+      : v105MemberSort === "lastVisit"
+        ? (Date.parse(m.lastVisitAt || "") || 0)
+      : (Date.parse(m.createdAt || "") || 0);
     const rows = memberDirectory
       .filter(m => !keyword
         || String(m.memberCode || "").toLowerCase().includes(keyword)
         || String(m.name || "").toLowerCase().includes(keyword))
+      .sort((a, b) => v105MemberSortValue(b) - v105MemberSortValue(a)
+        || String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+        || String(a.memberCode || "").localeCompare(String(b.memberCode || "")))
       .map(m => `
         <tr>
           <td><button type="button" class="member-code-link" data-member-open="${escapeHtml(m.id)}">${escapeHtml(m.memberCode)}</button></td>
@@ -10553,10 +10635,32 @@
   // =========================================================================
   // 10. 外部QRコード予約システム（お客様側＆レジ側連携）
   // =========================================================================
+  let v105CustomerDisplayQrToken = "";
+  let v105CustomerDisplaySeenFirstSnapshot = false;
+  let v105CustomerDisplayAcceptFirstToken = false;
+  let v105CustomerDisplayAcceptedToken = "";
   function customerDisplayUrl() {
     const baseUrl = window.location.href.split("?")[0];
-    return `${baseUrl}?mode=customer-display&store=${encodeURIComponent(storeId || "")}&register=${encodeURIComponent(deviceId)}`;
+    const token = v105CustomerDisplayQrToken || "";
+    return `${baseUrl}?mode=customer-display&store=${encodeURIComponent(storeId || "")}&register=${encodeURIComponent(deviceId)}${token ? `&qr=${encodeURIComponent(token)}` : ""}`;
   }
+  window.renewCustomerDisplayQr = async () => {
+    if (!confirm("お客様向け表示のQRコードを更新しますか？このレジの古いQRコードでは表示画面を開けなくなります。")) return;
+    const previousToken = v105CustomerDisplayQrToken;
+    v105CustomerDisplayQrToken = randomToken(24);
+    try {
+      await setDoc(getDeviceOpsDocRef(storeId),
+        { customerDisplayQrToken: v105CustomerDisplayQrToken },
+        { merge: true });
+    } catch (e) {
+      console.error("[renewCustomerDisplayQr]", e);
+      v105CustomerDisplayQrToken = previousToken;
+      renderAdminMobileQrTab();
+      return alert("QRコードを更新できませんでした。通信状況を確認してください。");
+    }
+    renderAdminMobileQrTab();
+    writeAuditLog("customer_display_qr_update", "お客様向け表示QRを更新");
+  };
   window.openCustomerDisplay = () => {
     window.open(customerDisplayUrl(), "_blank");
   };
@@ -10612,7 +10716,7 @@
         const snap = await getDocs(collection(db, "stores", storeId, "devices"));
         const devices = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         listEl.innerHTML = devices.length
-          ? `<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">${devices.map(d => `<button type="button" style="padding:14px 18px; font-size:18px;" onclick="location.search='?mode=customer-display&store=${encodeURIComponent(storeId)}&register=${encodeURIComponent(d.id)}'">${escapeHtml(d.currentCashier || "担当者未設定")}（${escapeHtml(d.id)}）</button>`).join("")}</div>`
+          ? `<div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center;">${devices.map(d => `<button type="button" style="padding:14px 18px; font-size:18px;" onclick="location.search='?mode=customer-display&store=${encodeURIComponent(storeId)}&register=${encodeURIComponent(d.id)}${d.customerDisplayQrToken ? `&qr=${encodeURIComponent(d.customerDisplayQrToken)}` : ""}'">${escapeHtml(d.currentCashier || "担当者未設定")}（${escapeHtml(d.id)}）</button>`).join("")}</div>`
           : `<p style="text-align:center;">レジ端末がまだ登録されていません</p>`;
       } catch (e) {
         listEl.innerHTML = `<p style="text-align:center;">レジ一覧を読み込めませんでした</p>`;
@@ -10621,6 +10725,28 @@
     }
     listEl.innerHTML = "";
     onSnapshot(doc(db, "stores", storeId, "devices", customerDisplayRegisterId), (snap) => {
+      const v105DeviceToken = snap.exists()
+        ? String(snap.data().customerDisplayQrToken || "") : "";
+      if (!v105CustomerDisplaySeenFirstSnapshot) {
+        v105CustomerDisplaySeenFirstSnapshot = true;
+        if (!initialQrToken && !v105DeviceToken) {
+          v105CustomerDisplayAcceptFirstToken = true;
+        }
+      }
+      if (v105CustomerDisplayAcceptFirstToken && v105DeviceToken
+          && !v105CustomerDisplayAcceptedToken) {
+        v105CustomerDisplayAcceptedToken = v105DeviceToken;
+      }
+      const v105DisplayQrValid = !v105DeviceToken
+        || initialQrToken === v105DeviceToken
+        || (Boolean(v105CustomerDisplayAcceptedToken)
+          && v105CustomerDisplayAcceptedToken === v105DeviceToken);
+      if (!v105DisplayQrValid) {
+        byId("customer-display-status").textContent =
+          "このQRコードは更新されています。新しいQRコードを読み取ってください。";
+        byId("customer-display-body").innerHTML = "";
+        return;
+      }
       renderCustomerDisplayState(snap.exists() ? (snap.data().customerDisplay || null) : null);
     }, () => {
       byId("customer-display-status").textContent = "表示を読み込めませんでした";
@@ -11227,7 +11353,45 @@
 
   function selfMonitorUrl() {
     const baseUrl = window.location.href.split("?")[0];
-    return `${baseUrl}?mode=self-monitor&store=${encodeURIComponent(storeId || "")}`;
+    const token = storeData.selfMonitorQrToken || "";
+    return `${baseUrl}?mode=self-monitor&store=${encodeURIComponent(storeId || "")}${token ? `&qr=${encodeURIComponent(token)}` : ""}`;
+  }
+  window.renewSelfMonitorQr = async () => {
+    if (!confirm("セルフレジ管轄のQRコードを更新しますか？古いQRコードでは管轄画面を開けなくなります。")) return;
+    const previousToken = storeData.selfMonitorQrToken || "";
+    storeData.selfMonitorQrToken = randomToken(24);
+    try {
+      await saveStoreData();
+    } catch (e) {
+      console.error("[renewSelfMonitorQr]", e);
+      storeData.selfMonitorQrToken = previousToken;
+      renderAdminMobileQrTab();
+      return alert("QRコードを更新できませんでした。通信状況を確認してください。");
+    }
+    renderAdminMobileQrTab();
+    writeAuditLog("self_monitor_qr_update", "セルフレジ管轄QRを更新");
+  };
+  let v105SelfMonitorQrValid = true;
+  let v105SelfMonitorTokenPreexisting = true;
+  let v105SelfMonitorAcceptedToken = "";
+  function v105CheckSelfMonitorQr() {
+    if (!initialQrToken && !v105SelfMonitorTokenPreexisting
+        && !v105SelfMonitorAcceptedToken && storeData.selfMonitorQrToken) {
+      v105SelfMonitorAcceptedToken = storeData.selfMonitorQrToken;
+    }
+    v105SelfMonitorQrValid = !storeData.selfMonitorQrToken
+      || initialQrToken === storeData.selfMonitorQrToken
+      || (Boolean(v105SelfMonitorAcceptedToken)
+        && v105SelfMonitorAcceptedToken === storeData.selfMonitorQrToken);
+    if (!v105SelfMonitorQrValid) {
+      selfMonitorDevices = [];
+      const statusEl = byId("self-monitor-status");
+      if (statusEl) statusEl.textContent =
+        "このQRコードは更新されています。新しいQRコードを読み取ってください。";
+      const bodyEl = byId("self-monitor-body");
+      if (bodyEl) bodyEl.innerHTML = "";
+    }
+    return v105SelfMonitorQrValid;
   }
   window.openSelfMonitor = () => window.open(selfMonitorUrl(), "_blank");
 
@@ -12185,6 +12349,7 @@
     return lines.join("");
   }
   function renderSelfMonitorCards() {
+    if (!v105SelfMonitorQrValid) return;
     const v100ActiveSearch = document.activeElement?.dataset?.v100MonitorSearch
       ? {
           deviceId: document.activeElement.dataset.v100MonitorSearch,
@@ -12281,12 +12446,14 @@
   }
   let selfMonitorRefreshTimer = null;
   function loadSelfMonitor() {
+    if (!v105CheckSelfMonitorQr()) return;
     // v102: 管轄を開いたまま価格・カテゴリ・表示文字などが
     // 変わっても、再読み込みなしで商品ボタンへ反映する。
     // 公開データへの同期は管轄側からは行わない。
     onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
       const v102Result = v75bApplyRemoteStoreData(snap.data() || {});
+      if (!v105CheckSelfMonitorQr()) return;
       if (!v102Result.ignored) renderSelfMonitorCards();
     }, (err) => console.error("[self monitor store]", err));
     onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
@@ -12318,6 +12485,31 @@
       }, 10000);
     }
   }
+
+  // v105: 番号呼び出し画面を開くためのQR。お客様向けではなく、
+  // 呼び出し用端末を店舗アカウントでログインして開くための入口。
+  function callDisplayUrl() {
+    const baseUrl = window.location.href.split("?")[0];
+    const token = storeData.callDisplayQrToken || "";
+    const currentStoreId = storeId || targetStoreId || "";
+    return `${baseUrl}?mode=display&store=${encodeURIComponent(currentStoreId)}${token ? `&qr=${encodeURIComponent(token)}` : ""}`;
+  }
+
+  window.renewCallDisplayQr = async () => {
+    if (!confirm("番号呼び出し画面のQRコードを更新しますか？古いQRコードでは呼び出し画面を開けなくなります。")) return;
+    const previousToken = storeData.callDisplayQrToken || "";
+    storeData.callDisplayQrToken = randomToken(24);
+    try {
+      await saveStoreData();
+    } catch (e) {
+      console.error("[renewCallDisplayQr]", e);
+      storeData.callDisplayQrToken = previousToken;
+      renderAdminMobileQrTab();
+      return alert("QRコードを更新できませんでした。通信状況を確認してください。");
+    }
+    renderAdminMobileQrTab();
+    writeAuditLog("call_display_qr_update", "番号呼び出し画面QRを更新");
+  };
 
   function renderAdminMobileQrTab() {
     const baseUrl = window.location.href.split("?")[0];
@@ -12361,6 +12553,16 @@
     }
     const monitorUrlEl = document.getElementById("admin-self-monitor-url-text");
     if (monitorUrlEl) monitorUrlEl.textContent = monitorUrl;
+    const callUrl = callDisplayUrl();
+    const callQrContainer = document.getElementById("admin-call-display-qrcode-container");
+    if (callQrContainer) {
+      requestAnimationFrame(() => {
+        callQrContainer.innerHTML = "";
+        new QRCode(callQrContainer, { text: callUrl, width: 220, height: 220 });
+      });
+    }
+    const callUrlEl = document.getElementById("admin-call-display-url-text");
+    if (callUrlEl) callUrlEl.textContent = callUrl;
   }
 
   // v89: モバイル注文QRのリンクをこの端末で開く
@@ -13250,7 +13452,7 @@
       loadMemberDirectory().catch(e => { console.error(e); alert("会員一覧の読み込みに失敗しました。"); });
     }
     if (normalizedId === "tab-report") renderReportTab();
-    if (normalizedId === "tab-mobile-orders") void renderMobileOrdersTab();
+    if (normalizedId === "tab-mobile-orders") void renderMobileOrdersTab(true);
     if (normalizedId === "tab-mobile-qr") renderFeatureSettings();
   };
 
@@ -13702,6 +13904,10 @@
   }
 
   function renderAdminProducts() {
+    const v105ProdCountEl = document.getElementById("prod-list-count");
+    if (v105ProdCountEl) {
+      v105ProdCountEl.textContent = String((storeData.products || []).length);
+    }
     syncAdminProductFilterOptions();
     const tbody = document.getElementById("admin-product-list");
     tbody.innerHTML = "";
@@ -15061,6 +15267,8 @@
       staffQrSettings: storeData.staffQrSettings,
       staffPass: storeData.staffPass,
       mobileOrderQrToken: storeData.mobileOrderQrToken,
+      callDisplayQrToken: storeData.callDisplayQrToken,
+      selfMonitorQrToken: storeData.selfMonitorQrToken,
       orderBoardEnabled: storeData.orderBoardEnabled
     };
     storeData = { ...createDefaultStoreData(), ...keep, currentCashier: deviceCurrentCashier };
@@ -15105,6 +15313,9 @@
     // Secrets and per-device state never leave in a backup file.
     delete src.staffPass;
     delete src.mobileOrderQrToken;
+    delete src.callDisplayQrToken;
+    delete src.selfMonitorQrToken;
+    delete src.pickupPausedSlots;
     delete src.staffQrSettings;
     delete src.currentCashier;
     delete src.sales;
@@ -15286,7 +15497,9 @@ ${counts}
         && data.storeSettings && typeof data.storeSettings === "object") {
       const keepKeys = [
         "products", "categories", "sales", "currentCashier", "orderBoardEnabled",
-        "staffPass", "mobileOrderQrToken", "staffQrSettings",
+        "staffPass", "mobileOrderQrToken", "callDisplayQrToken",
+        "selfMonitorQrToken",
+        "pickupPausedSlots", "staffQrSettings",
         "permissionsEnabled", "staffRoles",
         // The 6-month expiry switch has a deliberate three-step
         // confirmation; a backup file must not flip it silently.
@@ -15299,6 +15512,7 @@ ${counts}
       merged.currentCashier = deviceCurrentCashier;
       delete merged.permissionsEnabled;
       delete merged.staffRoles;
+      delete merged.pickupPausedSlots;
       delete merged.coupons;
       delete merged.couponsEnabled;
       delete merged.stampsEnabled;
@@ -16627,8 +16841,11 @@ ${counts}
     const endVal = document.getElementById("sales-filter-end").value;
     const txQuery = (document.getElementById("sales-filter-txid")?.value || "").trim().toLowerCase();
     const memberQuery = (document.getElementById("sales-filter-member")?.value || "").trim().toLowerCase();
-    const startTime = startVal ? new Date(startVal).getTime() : -Infinity;
-    const endTime = endVal ? new Date(endVal).getTime() + 59999 : Infinity;
+    // v105: 日付範囲は開始日の0時から終了日の終わりまで含める。
+    const startTime = startVal
+      ? new Date(`${startVal}T00:00:00`).getTime() : -Infinity;
+    const endTime = endVal
+      ? new Date(`${endVal}T00:00:00`).getTime() + 86400000 - 1 : Infinity;
 
     filteredSales = loadedSales.filter(s => {
       const t = new Date(s.createdAt).getTime();
@@ -16876,8 +17093,10 @@ ${counts}
     }
     const v76StartVal = document.getElementById("sales-filter-start").value;
     const v76EndVal = document.getElementById("sales-filter-end").value;
-    const v76PeriodStart = v76StartVal ? new Date(v76StartVal).getTime() : -Infinity;
-    const v76PeriodEnd = v76EndVal ? new Date(v76EndVal).getTime() + 59999 : Infinity;
+    const v76PeriodStart = v76StartVal
+      ? new Date(`${v76StartVal}T00:00:00`).getTime() : -Infinity;
+    const v76PeriodEnd = v76EndVal
+      ? new Date(`${v76EndVal}T00:00:00`).getTime() + 86400000 - 1 : Infinity;
     let sourceRows = hasSalesFilter ? filteredSales : loadedSales;
     if (v76StartVal || v76EndVal) {
       // Include sales refunded inside the period even when created
@@ -19214,9 +19433,9 @@ ${counts}
   }
 
   // v99: pickup choices are 15-minute clock slots. Each slot can
-  // have a cap (pickupSlotLimit orders, 0 = no cap) and can be
-  // paused individually (pickupPausedSlots). Pausing everything
-  // is the existing mobileOrderAccepting OFF. Slot counts come
+  // have a cap (pickupSlotLimit orders, 0 = no cap). Pausing
+  // everything is mobileOrderAccepting OFF (v105: the pause
+  // button). Slot counts come
   // from the publicly listable active orders; the count is
   // re-checked right before submitting, but two customers
   // submitting in the same instant can still both pass the
@@ -19225,7 +19444,6 @@ ${counts}
   let v99PickupSlotCounts = {};
   let v99PickupCountsFetchedAt = 0;
   let v99PickupCountsInFlight = false;
-  let v99PausedSlotsSnapshot = null;
 
   function v99PickupSlotKey(date) {
     const d = new Date(date);
@@ -19253,19 +19471,12 @@ ${counts}
       : d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
   }
 
-  function v99PickupPausedSet(store = storeData) {
-    return new Set((Array.isArray(store?.pickupPausedSlots)
-      ? store.pickupPausedSlots : [])
-      .map(v => v99PickupSlotKey(v)).filter(Boolean));
-  }
-
   function v99PickupSlotState(iso, store = storeData, counts = v99PickupSlotCounts) {
     const key = v99PickupSlotKey(iso);
     const limit = Math.max(0, Math.floor(Number(store?.pickupSlotLimit || 0)));
     const count = Math.max(0, Math.round(Number(counts?.[key] || 0)));
     return {
       key, limit, count,
-      paused: v99PickupPausedSet(store).has(key),
       full: limit > 0 && count >= limit
     };
   }
@@ -19302,48 +19513,6 @@ ${counts}
   }
   window.v99RefreshPickupSlotCounts = v99RefreshPickupSlotCounts;
 
-  // Admin settings: checkboxes for pausing each upcoming slot.
-  function v99RenderPickupPausedSlots() {
-    const wrap = byId("feature-pickup-paused-slots");
-    if (!wrap) return;
-    const paused = v99PickupPausedSet(storeData);
-    // v102: 「できるだけ早く」が数えられる現在の枠も一時停止
-    // できるよう一覧に含める（お客様側の選択肢は変えない）。
-    const v102CurrentSlot = v99PickupSlotKey(new Date());
-    const slots = [...new Set([v102CurrentSlot, ...v99PickupSlots(storeData)])]
-      .filter(Boolean);
-    wrap.innerHTML = slots.map(iso => `
-      <label style="display:flex; align-items:center; gap:6px;">
-        <input type="checkbox" class="v99-pickup-paused-slot" value="${iso}" style="width:auto;" ${paused.has(iso) ? "checked" : ""}>
-        ${v99PickupSlotLabel(iso)}〜
-      </label>`).join("");
-    v99PausedSlotsSnapshot = [...wrap.querySelectorAll(".v99-pickup-paused-slot:checked")]
-      .map(el => el.value);
-  }
-  window.v99RenderPickupPausedSlots = v99RenderPickupPausedSlots;
-
-  function v99CollectPickupPausedSlots() {
-    const wrap = byId("feature-pickup-paused-slots");
-    const boxes = wrap
-      ? [...wrap.querySelectorAll(".v99-pickup-paused-slot")] : [];
-    const checked = boxes.filter(el => el.checked).map(el => el.value);
-    const nowKey = v99PickupSlotKey(new Date());
-    // v102: 描画後に他端末が変えた停止状態を上書きしないよう、
-    // チェックボックスで実際に変えた分だけ現在の値へ反映する。
-    const snapshot = new Set(v99PausedSlotsSnapshot || []);
-    const checkedSet = new Set(checked);
-    const mergedSet = new Set(
-      [...v99PickupPausedSet(storeData)].filter(key => key >= nowKey));
-    boxes.forEach(el => {
-      if (checkedSet.has(el.value) && !snapshot.has(el.value)) {
-        mergedSet.add(el.value);
-      } else if (!checkedSet.has(el.value) && snapshot.has(el.value)) {
-        mergedSet.delete(el.value);
-      }
-    });
-    return { checked, merged: [...mergedSet].sort() };
-  }
-
   function renderCustomerFeaturePanel() {
     const panel = byId("customer-feature-panel");
     if (!panel) return;
@@ -19352,8 +19521,8 @@ ${counts}
       + Math.max(0, Number(storeData.estimatedWaitMinutes || 0)) * 60000);
     const v99AsapState = v99PickupSlotState(v99AsapAt.toISOString());
     const v99Option = (value, label, state) => {
-      const suffix = state.paused ? "（受付停止）" : state.full ? "（満枠）" : "";
-      const disabled = state.paused || state.full;
+      const suffix = state.full ? "（満枠）" : "";
+      const disabled = state.full;
       return `<option value="${escapeHtml(value)}" ${disabled ? "disabled" : ""}>${escapeHtml(label)}${suffix}</option>`;
     };
     let v99ExtraOption = "";
@@ -20021,7 +20190,7 @@ ${counts}
     try {
       let result = null;
       const v99ActiveOrders = await fetchActiveOrders();
-      // v99: a full or paused pickup slot cannot be submitted.
+      // v99: a full pickup slot cannot be submitted.
       // Keeping the slot the order already has (editing) is fine.
       let v99PickupCheck = null;
       if (storeData.pickupTimeEnabled) {
@@ -20030,7 +20199,7 @@ ${counts}
         const v99ExistingKey = submittedOrderData?.pickupAt
           ? v99PickupSlotKey(submittedOrderData.pickupAt) : "";
         if (v99Key && v99Key !== v99ExistingKey) {
-          // v102: 時刻を過ぎた枠は満枠・一時停止でなくても
+          // v102: 時刻を過ぎた枠は満枠でなくても
           // 確定できない（編集中の同一枠保持は除く）。
           if (customerPickupChoice !== "asap"
               && v99Key < v99PickupSlotKey(new Date())) {
@@ -20039,9 +20208,6 @@ ${counts}
           const v99Counts = v99CountPickupSlots(
             v99ActiveOrders, submittedOrderDocId || "");
           const v99State = v99PickupSlotState(v99PickupAt, storeData, v99Counts);
-          if (v99State.paused) {
-            throw new Error("この受取時間は受付を停止しています。別の時間を選んでください。");
-          }
           if (v99State.full) {
             throw new Error("この受取時間は満枠です。別の時間を選んでください。");
           }
@@ -20076,9 +20242,6 @@ ${counts}
             const freshStore = { ...createDefaultStoreData(), ...storeSnap.data() };
             if (!freshStore.mobileOrderAccepting) throw new Error("現在モバイル注文の受付を停止しています");
             if (v99PickupCheck && freshStore.pickupTimeEnabled) {
-              if (v99PickupPausedSet(freshStore).has(v99PickupCheck.key)) {
-                throw new Error("この受取時間は受付を停止しています。別の時間を選んでください。");
-              }
               const v99FreshLimit = Math.max(0,
                 Math.floor(Number(freshStore.pickupSlotLimit || 0)));
               if (v99FreshLimit > 0 && v99PickupCheck.count >= v99FreshLimit) {
@@ -20831,7 +20994,7 @@ ${counts}
           await refreshOrderBoard();
           if (!byId("admin-modal")?.classList.contains("hidden")
               && byId("tab-mobile-orders")?.classList.contains("active")) {
-            await renderMobileOrdersTab();
+            await renderMobileOrdersTab(true);
           }
           return;
         }
@@ -20991,37 +21154,58 @@ ${counts}
     return parts.join(" / ");
   }
 
-  window.renderMobileOrdersTab = async () => {
+  // v105: 番号検索・表示切替のたびに取得し直さず、読み込み済み
+  // 一覧を絞り込む。再読み込み・タブを開いた時・編集後は取得する。
+  let v105MobileOrdersLoaded = false;
+  let v105MobileOrderSales = [];
+  let v105MobileSalesFetchFailed = false;
+  window.renderMobileOrdersTab = async (force = false) => {
     const body = byId("mobile-orders-body");
     if (!body || !storeId) return;
-    body.innerHTML = "読み込み中…";
-    let v101MobileOrderSales = [];
-    let v102SalesFetchFailed = false;
-    try {
-      const [snap, salesSnap] = await Promise.all([
-        getDocs(collection(db, "stores", storeId, "orders")),
-        getDocs(collection(db, "stores", storeId, "sales"))
-          .catch(() => { v102SalesFetchFailed = true; return { docs: [] }; })
-      ]);
-      v99MobileOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => String(b.createdAt || "")
-          .localeCompare(String(a.createdAt || "")));
-      v101MobileOrderSales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-    } catch (e) {
-      body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
-      return;
+    if (force || !v105MobileOrdersLoaded) {
+      body.innerHTML = "読み込み中…";
+      v105MobileSalesFetchFailed = false;
+      try {
+        const [snap, salesSnap] = await Promise.all([
+          getDocs(collection(db, "stores", storeId, "orders")),
+          getDocs(collection(db, "stores", storeId, "sales"))
+            .catch(() => { v105MobileSalesFetchFailed = true; return { docs: [] }; })
+        ]);
+        v99MobileOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || "")
+            .localeCompare(String(a.createdAt || "")));
+        v105MobileOrderSales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        v105MobileOrdersLoaded = true;
+      } catch (e) {
+        body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
+        return;
+      }
     }
+    const v101MobileOrderSales = v105MobileOrderSales;
+    const v102SalesFetchFailed = v105MobileSalesFetchFailed;
     const filter = byId("mobile-orders-filter")?.value || "active";
     const activeStatuses = ["pending", "preparing", "ready"];
-    const v102Filtered = v99MobileOrders
-      .filter(o => filter === "all" || activeStatuses.includes(o.status));
-    const shown = filter === "all"
-      ? v102Filtered.slice(0, 100) : v102Filtered;
+    // v105: 完了のみ・キャンセルのみも選べる。戻るボタンで戻った
+    // 時は選択中の切替がそのまま残る（select要素自体が保持）。
+    const v105OrderSearch = (byId("mobile-orders-search")?.value || "")
+      .trim();
+    const v102Filtered = v99MobileOrders.filter(o =>
+      (filter === "all"
+      || (filter === "completed" && o.status === "completed")
+      || (filter === "cancelled" && o.status === "cancelled")
+      || (filter !== "completed" && filter !== "cancelled"
+        && activeStatuses.includes(o.status)))
+      && (!v105OrderSearch
+        || String(o.orderCode || "").includes(v105OrderSearch)));
+    const shown = filter === "active"
+      ? v102Filtered : v102Filtered.slice(0, 100);
     const summary = byId("mobile-orders-summary");
     if (summary) {
-      summary.textContent = filter === "all"
-        ? `${shown.length}件を表示`
-        : `進行中 ${v102Filtered.length}件`;
+      summary.textContent = filter === "active"
+        ? `進行中 ${v102Filtered.length}件`
+        : filter === "completed" ? `完了 ${shown.length}件を表示`
+        : filter === "cancelled" ? `キャンセル ${shown.length}件を表示`
+        : `${shown.length}件を表示`;
     }
     if (!shown.length) {
       body.innerHTML = '<p class="feature-muted">注文はありません</p>';
@@ -21098,7 +21282,7 @@ ${counts}
 
   window.cancelMobileOrderFromList = async (orderId) => {
     await cancelOrderById(orderId);
-    await renderMobileOrdersTab();
+    await renderMobileOrdersTab(true);
   };
 
   function v99MobileOrderEditTotals(edit) {
@@ -21468,7 +21652,7 @@ ${counts}
     writeAuditLog("mobile_order_edit",
       `${order.orderCode} 合計 ${yen(order.totalAmount)} → ${yen(totals.totalAmount)}`);
     closeMobileOrderEdit();
-    await renderMobileOrdersTab();
+    await renderMobileOrdersTab(true);
     refreshOrderBoard();
     alert("モバイル注文の編集内容を保存しました。");
   };
@@ -21505,8 +21689,10 @@ ${counts}
   });
 
 
+  let v105CallDisplayValid = false;
   function renderCallDisplayOrders() {
-    if (!currentUser || !storeData.orderCallDisplayEnabled) return;
+    if (!currentUser || !storeData.orderCallDisplayEnabled
+        || !v105CallDisplayValid) return;
     const orders = displayOrders;
     const ready = orders.filter(o => o.status === "ready");
     byId("display-ready-list").innerHTML = ready.length
@@ -21527,6 +21713,8 @@ ${counts}
   }
 
   let callDisplayLoaded = false;
+  let v105CallTokenPreexisting = true;
+  let v105CallAcceptedToken = "";
   function loadCallDisplay() {
     if (!currentUser || callDisplayLoaded) return;
     callDisplayLoaded = true;
@@ -21544,10 +21732,22 @@ ${counts}
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
       byId("display-store-name").textContent = `${storeData.name} 呼び出し画面`;
-      const valid = Boolean(currentUser && storeData.orderCallDisplayEnabled);
+      if (!initialQrToken && !v105CallTokenPreexisting
+          && !v105CallAcceptedToken && storeData.callDisplayQrToken) {
+        v105CallAcceptedToken = storeData.callDisplayQrToken;
+      }
+      const v105QrValid = !storeData.callDisplayQrToken
+        || initialQrToken === storeData.callDisplayQrToken
+        || (Boolean(v105CallAcceptedToken)
+          && v105CallAcceptedToken === storeData.callDisplayQrToken);
+      const valid = Boolean(currentUser
+        && storeData.orderCallDisplayEnabled && v105QrValid);
+      v105CallDisplayValid = valid;
       statusEl.textContent = valid
         ? "番号が表示されたら受渡口へお越しください"
-        : "呼び出し画面はOFFです。";
+        : !v105QrValid
+          ? "このQRコードは更新されています。新しいQRコードを読み取ってください。"
+          : "呼び出し画面はOFFです。";
       if (!valid) {
         byId("display-ready-list").innerHTML = "";
         byId("display-preparing-list").textContent = "";
@@ -22310,8 +22510,7 @@ ${counts}
     const values = {
       "feature-mobile-member-payment": storeData.mobileMemberPaymentEnabled,
       "feature-call-display": storeData.orderCallDisplayEnabled,
-      "feature-pickup-time": storeData.pickupTimeEnabled,
-      "feature-mobile-accepting": storeData.mobileOrderAccepting !== false
+      "feature-pickup-time": storeData.pickupTimeEnabled
     };
     Object.entries(values).forEach(([id, value]) => {
       const el = byId(id);
@@ -22320,13 +22519,12 @@ ${counts}
     if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 0;
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 0;
     if (byId("feature-pickup-slot-limit")) byId("feature-pickup-slot-limit").value = storeData.pickupSlotLimit ?? 0;
-    v99RenderPickupPausedSlots();
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     syncFeatureUi();
     v95SnapshotForm("feature", ["feature-mobile-member-payment",
       "feature-call-display", "feature-pickup-time",
-      "feature-mobile-accepting", "feature-wait-minutes",
+      "feature-wait-minutes",
       "feature-order-expiry", "feature-pickup-slot-limit",
       "feature-order-note-examples",
       "feature-product-note-examples"]);
@@ -22353,7 +22551,6 @@ ${counts}
       mobileMemberPaymentEnabled: ["feature-mobile-member-payment", Boolean(byId("feature-mobile-member-payment")?.checked)],
       orderCallDisplayEnabled: ["feature-call-display", Boolean(byId("feature-call-display")?.checked)],
       pickupTimeEnabled: ["feature-pickup-time", Boolean(byId("feature-pickup-time")?.checked)],
-      mobileOrderAccepting: ["feature-mobile-accepting", Boolean(byId("feature-mobile-accepting")?.checked)],
       estimatedWaitMinutes: ["feature-wait-minutes", Math.floor(Number(v95WaitRaw))],
       orderExpiryMinutes: ["feature-order-expiry", Math.floor(Number(v95ExpiryRaw))],
       pickupSlotLimit: ["feature-pickup-slot-limit", Math.floor(Number(v99SlotLimitRaw))],
@@ -22363,14 +22560,6 @@ ${counts}
     Object.entries(v95Values).forEach(([v95Key, [v95Id, v95Val]]) => {
       if (v95FormChanged("feature", v95Id)) storeData[v95Key] = v95Val;
     });
-    // Paused slots: only overwrite when the checkboxes changed
-    // since the form was rendered, keeping paused slots beyond
-    // the rendered range and dropping ones already past.
-    const v99PausedNow = v99CollectPickupPausedSlots();
-    if (JSON.stringify(v99PausedNow.checked)
-        !== JSON.stringify(v99PausedSlotsSnapshot)) {
-      storeData.pickupPausedSlots = v99PausedNow.merged;
-    }
     storeData.productOptionsEnabled = true;
     storeData.memberWalletEnabled = false;
     storeData.auditLogEnabled = true;
@@ -22387,6 +22576,41 @@ ${counts}
     startOrderBoardListener();
     writeAuditLog("feature_settings", `会員QR払い:${storeData.mobileMemberPaymentEnabled} 呼び出し:${storeData.orderCallDisplayEnabled} 注文ボード:${storeData.orderBoardEnabled}`);
     alert(`機能設定を保存しました。${v95PendingNote(v95SaveResult)}`);
+  };
+
+  // v105: モバイル注文全体の一時停止／再開。既存の
+  // mobileOrderAccepting を切り替えるので、お客様画面の停止表示と
+  // 注文確定時の検証は従来どおり効き、受付済み注文は壊れない。
+  window.toggleMobileOrderAccepting = async () => {
+    const btn = byId("mobile-order-pause-btn");
+    if (btn?.dataset.busy) return;
+    const previous = storeData.mobileOrderAccepting !== false;
+    const next = !previous;
+    if (btn) {
+      btn.dataset.busy = "1";
+      btn.disabled = true;
+    }
+    storeData.mobileOrderAccepting = next;
+    syncFeatureUi();
+    try {
+      await saveStoreData();
+    } catch (e) {
+      console.error("[toggleMobileOrderAccepting]", e);
+      storeData.mobileOrderAccepting = previous;
+      if (btn) {
+        delete btn.dataset.busy;
+        btn.disabled = false;
+      }
+      syncFeatureUi();
+      return alert("モバイル注文の受付状態を保存できませんでした。通信状況を確認してください。");
+    }
+    if (btn) {
+      delete btn.dataset.busy;
+      btn.disabled = false;
+    }
+    syncFeatureUi();
+    writeAuditLog("mobile_order_accepting",
+      next ? "モバイル注文の受付を再開" : "モバイル注文を一時停止");
   };
 
   window.toggleOrderBoardEnabled = async () => {
@@ -22420,8 +22644,7 @@ ${counts}
     if (!storeData.orderBoardEnabled) return;
     if (!currentUser) return alert("ログインしてください。");
     if (!storeData.orderCallDisplayEnabled) return alert("先に呼び出し画面をONにして保存してください");
-    const base = window.location.href.split("?")[0];
-    window.open(`${base}?mode=display`, "_blank");
+    window.open(callDisplayUrl(), "_blank");
   };
 
   function renderLowStockPanel() {
@@ -22602,7 +22825,11 @@ ${counts}
         reset_store_settings: "設定の初期化",
         staff_qr_enable: "担当者QR有効化",
         staff_qr_disable: "担当者QR無効化",
-        stocktake: "棚卸し"
+        stocktake: "棚卸し",
+        mobile_order_accepting: "モバイル注文の受付切替",
+        call_display_qr_update: "番号呼び出し画面QR更新",
+        customer_display_qr_update: "お客様向け表示QR更新",
+        self_monitor_qr_update: "セルフレジ管轄QR更新"
       };
       // v104: 内容・担当欄の英語表記も表示時に日本語化する
       // （既に記録済みの履歴も対象。内部の記録自体は変えない）。
@@ -22627,6 +22854,20 @@ ${counts}
   };
 
   function syncFeatureUi() {
+    // v105: 一時停止ボタンの状態表示は受付ON/OFFそのもの。
+    const v105Accepting = storeData.mobileOrderAccepting !== false;
+    const v105PauseBtn = byId("mobile-order-pause-btn");
+    if (v105PauseBtn && !v105PauseBtn.dataset.busy) {
+      v105PauseBtn.textContent = v105Accepting ? "一時停止する" : "再開する";
+      v105PauseBtn.classList.toggle("danger", v105Accepting);
+      v105PauseBtn.classList.toggle("primary", !v105Accepting);
+    }
+    const v105AcceptingStatus = byId("mobile-order-accepting-status");
+    if (v105AcceptingStatus) {
+      v105AcceptingStatus.textContent = v105Accepting
+        ? "モバイル注文: 受付中" : "モバイル注文: 一時停止中";
+      v105AcceptingStatus.style.color = v105Accepting ? "" : "var(--red)";
+    }
     const displayBtn = byId("open-call-display-btn");
     if (displayBtn) {
       displayBtn.disabled = !storeData.orderBoardEnabled;
@@ -23163,14 +23404,61 @@ ${counts}
       ...(storeData.categories || []).map(c => String(typeof c === "string" ? c : c?.name || "").trim()),
       ...(storeData.products || []).map(p => String(p.category || "").trim())
     ].filter(Boolean))];
-    area.innerHTML = categories.length ? categories.map(category => `
-      <label style="display:flex; align-items:center; gap:8px; padding:6px 0;">
-        <input type="checkbox" style="width:auto;" ${excluded.has(category) ? "" : "checked"}
-          onchange="v103ToggleAutoDiscountCategory(decodeURIComponent('${encodeURIComponent(category)}'), this.checked)">
-        <span>${escapeHtml(category)} を自動割引の対象にする</span>
-      </label>`).join("")
-      : '<p class="feature-muted">カテゴリがありません。</p>';
+    const v105CountEl = byId("auto-discount-excluded-count");
+    if (v105CountEl) v105CountEl.textContent = String(excluded.size);
+    if (!categories.length) {
+      area.innerHTML = '<p class="feature-muted">カテゴリがありません。</p>';
+      return;
+    }
+    const v105PrevSelected = byId("v105-auto-exclude-category")?.value || "";
+    const v105ExcludedList = [...excluded].filter(c => categories.includes(c));
+    area.innerHTML = `
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+        <select id="v105-auto-exclude-category" style="width:auto; min-width:160px;">
+          ${categories.map(category => `<option value="${escapeHtml(category)}"${category === v105PrevSelected ? " selected" : ""}>${escapeHtml(category)}</option>`).join("")}
+        </select>
+        <button type="button" onclick="v105ExcludeOnlyAutoDiscountCategory()">これのみ自動割引対象外にする</button>
+        <button type="button" onclick="v105ClearAutoDiscountExcluded()">すべて対象に戻す</button>
+      </div>
+      <div style="margin-top:10px;">
+        ${v105ExcludedList.length
+          ? v105ExcludedList.map(category => `
+            <div style="display:flex; align-items:center; gap:8px; padding:4px 0;">
+              <span>対象外: ${escapeHtml(category)}</span>
+              <button type="button" style="padding:4px 8px; font-size:12px;"
+                onclick="v103ToggleAutoDiscountCategory(decodeURIComponent('${encodeURIComponent(category)}'), true)">対象外を解除</button>
+            </div>`).join("")
+          : '<p class="feature-muted">自動割引の対象外カテゴリはありません。</p>'}
+      </div>`;
   }
+  async function v105SaveAutoDiscountExcluded(nextExcluded, detail) {
+    const prev = storeData.autoDiscountExcludedCategories;
+    storeData.autoDiscountExcludedCategories = [...nextExcluded];
+    try {
+      await saveStoreData();
+    } catch (e) {
+      console.error("[autoDiscountCategory]", e);
+      storeData.autoDiscountExcludedCategories = prev;
+      v103RenderAutoDiscountCategories();
+      alert("自動割引の対象カテゴリを保存できませんでした。通信状態を確認してください。");
+      return false;
+    }
+    writeAuditLog("auto_discount_category", detail);
+    v103RenderAutoDiscountCategories();
+    renderCart();
+    updateCheckoutDisplay();
+    return true;
+  }
+  window.v105ExcludeOnlyAutoDiscountCategory = async () => {
+    const category = String(byId("v105-auto-exclude-category")?.value || "").trim();
+    if (!category) return;
+    await v105SaveAutoDiscountExcluded([category],
+      `${category} のみ対象外`);
+  };
+  window.v105ClearAutoDiscountExcluded = async () => {
+    if (!(storeData.autoDiscountExcludedCategories || []).length) return;
+    await v105SaveAutoDiscountExcluded([], "すべて対象");
+  };
   window.v103ToggleAutoDiscountCategory = async (category, enabled) => {
     const excluded = new Set((storeData.autoDiscountExcludedCategories || []).map(c => String(c).trim()));
     if (enabled) excluded.delete(category); else excluded.add(category);
@@ -23189,6 +23477,43 @@ ${counts}
     renderCart();
     updateCheckoutDisplay();
   };
+
+  // v105: 対象日の純売上を既存集計と同じ規則で求める
+  // （同日払い戻しは相殺、返品はマイナス、翌日以降の払い戻しは
+  // 払い戻し日に引く。予約は含めない）。
+  function v105NetSalesForDate(dateKey) {
+    let total = 0;
+    loadedSales.forEach(sale => {
+      if (sale.isReservationSale) return;
+      const createdKey = sale.createdAt
+        ? localDateKey(new Date(sale.createdAt)) : "";
+      const refundedKey = sale.refundedAt
+        ? localDateKey(new Date(sale.refundedAt)) : "";
+      const amount = Math.round(Number(sale.grandTotal || 0));
+      if (createdKey === dateKey) {
+        if (amount < 0) total += amount;
+        else if (!(sale.refunded
+            && (!sale.refundedAt || refundedKey === dateKey))) {
+          total += amount;
+        }
+      } else if (sale.refunded && amount >= 0
+          && sale.refundedAt && refundedKey === dateKey) {
+        total -= amount;
+      }
+    });
+    return total;
+  }
+  function v105ShiftDateKey(dateKey, days) {
+    const d = new Date(`${dateKey}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    return localDateKey(d);
+  }
+  function v105ComparisonText(label, netSales, previous) {
+    if (!previous) return `${label}: -（比較先の純売上 ${yen(previous)}）`;
+    const pct = (netSales - previous) / Math.abs(previous) * 100;
+    const sign = pct > 0 ? "+" : "";
+    return `${label}: ${sign}${pct.toFixed(1)}%（比較先の純売上 ${yen(previous)}）`;
+  }
 
   async function renderReportTab() {
     const body = byId("report-body");
@@ -23303,6 +23628,11 @@ ${counts}
     netSalesRows.forEach(s => v76AddProductTotals(s, 1));
     v76CrossDayRefunds.forEach(s => v76AddProductTotals(s, -1));
     const topProducts = Object.entries(productTotals).sort((a, b) => b[1].amount - a[1].amount).slice(0, 10);
+    const topProductsByQty = Object.entries(productTotals)
+      .sort((a, b) => b[1].qty - a[1].qty || b[1].amount - a[1].amount)
+      .slice(0, 10);
+    const v105PrevDayNet = v105NetSalesForDate(v105ShiftDateKey(targetDate, -1));
+    const v105PrevWeekNet = v105NetSalesForDate(v105ShiftDateKey(targetDate, -7));
     const memberSales = completed.filter(s => s.memberCode
       || (Array.isArray(s.memberAllocations) && s.memberAllocations.length));
     const uniqueMembers = new Set(memberSales.flatMap(s =>
@@ -23331,6 +23661,13 @@ ${counts}
         <div class="report-card"><div class="label">現金過不足</div><div class="value">${counted == null ? "-" : yen(counted - cashExpected)}</div></div>
         <div class="report-card"><div class="label">会員会計</div><div class="value">${memberSales.length}件 / ${uniqueMembers}人</div></div>
       </div>
+      <section class="feature-panel" id="v105-report-comparison">
+        <h3>前日比・前週比（純売上）</h3>
+        <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <span>${v105ComparisonText("前日比", netSales, v105PrevDayNet)}</span>
+          <span>${v105ComparisonText("前週比", netSales, v105PrevWeekNet)}</span>
+        </div>
+      </section>
       <div class="feature-grid">
         <section class="feature-panel">
           <h3>支払い方法別</h3>
@@ -23343,9 +23680,11 @@ ${counts}
           <hr style="margin:10px 0;">
           <div>会員残高利用 ${yen(balanceUsed)} / ポイント利用 ${pointsUsed.toLocaleString()} pt / 付与 ${earnedPoints.toLocaleString()} pt</div>
         </section>
-        <section class="feature-panel">
-          <h3>売れ筋</h3>
-          ${topProducts.map(([name, v]) => `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(name)} ×${v.qty}</span><strong>${yen(v.amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
+        <section class="feature-panel" id="v105-product-ranking">
+          <h3>商品売上ランキング（金額順）</h3>
+          ${topProducts.map(([name, v], idx) => `<div style="display:flex; justify-content:space-between; gap:8px;"><span>${idx + 1}. ${escapeHtml(name)} ×${v.qty}</span><strong>${yen(v.amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
+          <h3 style="margin-top:14px;">商品売上ランキング（個数順）</h3>
+          ${topProductsByQty.map(([name, v], idx) => `<div style="display:flex; justify-content:space-between; gap:8px;"><span>${idx + 1}. ${escapeHtml(name)} ×${v.qty}</span><strong>${yen(v.amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
         </section>
         <section class="feature-panel">
           <h3>在庫警告</h3>
@@ -23402,7 +23741,7 @@ ${counts}
       "presetDiscounts", "autoDiscounts", "autoDiscountExcludedCategories",
       "mobileMemberPaymentEnabled", "orderCallDisplayEnabled", "orderBoardEnabled",
       "productOptionsEnabled", "pickupTimeEnabled",
-      "pickupSlotLimit", "pickupPausedSlots",
+      "pickupSlotLimit",
       "mobileOrderAccepting",
       "balanceExpiryEnabled", "balanceExpiryEnabledAt",
       "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
