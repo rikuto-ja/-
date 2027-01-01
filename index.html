@@ -1513,7 +1513,7 @@
         </details>
         <div class="v107-subtitle">価格・在庫の追加設定</div>
         <input type="number" id="prod-member-price" placeholder="会員価格（任意）">
-        <input type="number" id="prod-low-stock" placeholder="在庫警告数（任意）">
+        <label style="display:flex; flex-direction:column; gap:4px;">在庫警告数（この個数を下回ったら警告）<input type="number" id="prod-low-stock" min="0" placeholder="任意（空欄は5個）"></label>
         <div class="v107-subtitle">販売設定</div>
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-staff-call-required" style="width:auto;"> セルフレジでは店員呼び出し必須</label>
@@ -1683,6 +1683,15 @@
         <div><label>電話番号</label><input type="text" id="set-store-phone"></div>
         <div><label>インボイス登録番号 (T+13桁)</label><input type="text" id="set-invoice-no" placeholder="T1234567890123"></div>
         <div><label>レシート下部メッセージ</label><input type="text" id="set-receipt-footer" placeholder="ありがとうございました"></div>
+        <div>
+          <div class="v107-subtitle" style="margin-top:0;">店舗ロゴ</div>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <img id="store-logo-preview" alt="店舗ロゴ" class="hidden" style="max-width:180px; max-height:80px; object-fit:contain; border:1px solid var(--border); padding:4px; background:#fff;">
+            <input type="file" id="store-logo-file" accept="image/*" style="width:auto; max-width:100%;" onchange="v108ImportStoreLogo(this)">
+            <button type="button" id="store-logo-delete" class="hidden" onclick="v108DeleteStoreLogo()">ロゴを削除</button>
+          </div>
+          <div class="feature-muted" style="margin-top:4px;">画像は自動で縮小して保存され、レシート・領収書・伝票に印刷されます。</div>
+        </div>
         <div style="display:flex; gap:16px; flex-wrap:wrap; align-items:center;">
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-revenue-stamp-enabled" onchange="syncRevenueStampSettingsUI()"> 収入印紙表記</label>
           <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="set-receipt-discount-names" checked> レシートに割引名称を記載する</label>
@@ -1700,7 +1709,7 @@
             <input type="text" id="set-revenue-stamp-office" placeholder="例: 渋谷">
           </div>
         </div>
-        <button type="button" class="primary" style="padding: 14px;" onclick="saveStoreSettings()">設定を保存する</button>
+        <div class="feature-muted" id="autosave-store-status">変更すると自動で保存されます</div>
       </div>
     </div>
 
@@ -1853,7 +1862,7 @@
           </label>
         </div>
         <div class="feature-actions" style="margin-top:12px;">
-          <button type="button" class="primary" onclick="saveFeatureSettings()">機能設定を保存</button>
+          <span class="feature-muted" id="autosave-feature-status">変更すると自動で保存されます</span>
         </div>
       </div>
         </div>
@@ -1948,14 +1957,18 @@
           <div class="v107-subtitle" style="margin-top:0;">ポイント</div>
           <label><input type="checkbox" id="set-point-card-enabled" style="width:auto;"> ポイントカード機能</label>
           <label>ポイント付与率（%） <input type="number" id="set-point-rate" min="0" max="100" step="0.1" placeholder="例: 1"></label>
-          <label>ポイント有効期限（日、0で無期限） <input type="number" id="feature-point-expiry-days" min="0" placeholder="0"></label>
           <div class="v107-subtitle">残高</div>
           <label><input type="checkbox" id="set-balance-card-enabled" style="width:auto;"> 残高カード機能</label>
           <label><input type="checkbox" id="set-balance-expiry-enabled" style="width:auto;"> 残高をチャージから6か月で失効させる</label>
         </div>
         <div id="balance-legal-warning" style="margin-top:10px;"></div>
+        <div class="v107-subtitle">会員登録項目</div>
+        <div id="member-field-settings"></div>
+        <div class="feature-actions" style="margin-top:8px;">
+          <button type="button" onclick="v108AddMemberField()">＋ 項目を追加</button>
+        </div>
         <div class="feature-actions" style="margin-top:10px;">
-          <button type="button" class="primary" onclick="saveMemberCardSettings()">会員カード設定を保存</button>
+          <span class="feature-muted" id="autosave-member-status">変更すると自動で保存されます</span>
           <span class="feature-muted">お客様端末の会員QR払いを使う場合は、残高カード機能またはポイントカード機能と「モバイル・呼び出し」の会員QR払いをONにしてください。</span>
         </div>
       </div>
@@ -1976,7 +1989,7 @@
         </div>
         <div class="member-table-wrap">
           <table>
-            <thead><tr><th>会員番号</th><th>名前</th><th>性別</th><th>生年月日</th><th>状態</th></tr></thead>
+            <thead id="members-table-head"><tr><th>会員番号</th><th>名前</th><th>性別</th><th>生年月日</th><th>状態</th></tr></thead>
             <tbody id="members-table-body"></tbody>
           </table>
         </div>
@@ -1988,12 +2001,7 @@
           <button type="button" data-member-action="show-search">検索へ戻る</button>
         </div>
         <div class="member-form-grid">
-          <input type="text" id="member-reg-name" placeholder="名前（例: 山田 太郎）">
-          <select id="member-reg-gender">
-            <option value="未回答">未回答</option><option value="男性">男性</option>
-            <option value="女性">女性</option><option value="その他">その他</option>
-          </select>
-          <input type="date" id="member-reg-birthdate" aria-label="生年月日">
+          <div id="member-reg-fields" style="display:contents;"></div>
           <button type="button" class="primary" data-member-action="register">確定して会員番号を発行</button>
         </div>
       </div>
@@ -2031,12 +2039,7 @@
         </div>
         <h3 style="margin-bottom:8px;">会員情報の編集</h3>
         <div class="member-form-grid">
-          <input type="text" id="member-edit-name" placeholder="名前">
-          <select id="member-edit-gender">
-            <option value="未回答">未回答</option><option value="男性">男性</option>
-            <option value="女性">女性</option><option value="その他">その他</option>
-          </select>
-          <input type="date" id="member-edit-birthdate" aria-label="生年月日">
+          <div id="member-edit-fields" style="display:contents;"></div>
           <button type="button" class="primary" data-member-action="save-edit">編集を保存</button>
         </div>
         <h3 style="margin-bottom:8px;">利用履歴</h3>
@@ -2408,7 +2411,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v107";
+  const APP_VERSION = "v108";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2902,10 +2905,12 @@
   function createDefaultStoreData() {
     return {
       name: "サンプルストア",
-      address: "東京都千代田区1-1-1",
-      phone: "03-0000-0000",
-      invoiceNo: "T1234567890123",
+      address: "",
+      phone: "",
+      invoiceNo: "",
       receiptFooter: "毎度ありがとうございます。",
+      receiptLogoDataUrl: "",
+      revenueStampEnabled: false,
       staffPass: "",
       stockEnabled: false,
       pointCardEnabled: false,
@@ -2945,7 +2950,6 @@
       mobileOrderAccepting: true,
       estimatedWaitMinutes: 0,
       orderExpiryMinutes: 0,
-      pointExpiryDays: 0,
       displayToken: "",
       orderNoteExamples: "例：袋は不要です\n例：ギフト用に包装してください\n例：受取時に声をかけてください",
       productNoteExamples: "例：色は青でお願いします\n例：サイズを確認してください\n例：包装してください",
@@ -3901,10 +3905,6 @@
         lastVisitAt: v75aNow,
         appliedOfflineTaskIds: v75aWithAppliedTaskId(v75aData, v75aKey)
       };
-      if (v75aEarnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
-        v75aPatch.pointExpiresAt = new Date(
-          Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
-      }
       tx.update(v75aMemberRef, v75aPatch);
       if (v75aExpiredState.expired > 0) {
         tx.set(doc(db, "stores", storeId, "members", task.memberId, "logs",
@@ -9512,9 +9512,10 @@
     area.innerHTML = `
       ${testBanner}
       <div class="receipt-center receipt-bold" style="font-size: 16px;">${title}</div>
+      ${v108StoreLogoHtml()}
       <div class="receipt-center receipt-bold">${escapeHtml(storeData.name)}</div>
-      <div class="receipt-center">${escapeHtml(storeData.address)}</div>
-      <div class="receipt-center">TEL: ${escapeHtml(storeData.phone)}</div>
+      ${storeData.address ? `<div class="receipt-center">${escapeHtml(storeData.address)}</div>` : ""}
+      ${storeData.phone ? `<div class="receipt-center">TEL: ${escapeHtml(storeData.phone)}</div>` : ""}
       ${storeData.invoiceNo ? `<div class="receipt-center">登録番号: ${escapeHtml(storeData.invoiceNo)}</div>` : ""}
       <div class="receipt-line"></div>
       ${txIdHtml}
@@ -9568,7 +9569,7 @@
       `).join("")}
       ${revenueStampHtmlText}
       <div class="receipt-line"></div>
-      <div class="receipt-center">${escapeHtml(storeData.receiptFooter)}</div>
+      ${storeData.receiptFooter ? `<div class="receipt-center">${escapeHtml(storeData.receiptFooter)}</div>` : ""}
       ${testBanner}
     `;
 
@@ -9624,6 +9625,7 @@
     area.innerHTML = `
       ${testBanner}
       <div class="receipt-center receipt-bold" style="font-size: 16px;">${sale.isItemRefund ? "返 品 伝 票" : sale.cancelled ? "キャンセル伝票" : "払 い 戻 し 伝 票"}</div>
+      ${v108StoreLogoHtml()}
       <div class="receipt-center receipt-bold">${escapeHtml(storeData.name)}</div>
       <div class="receipt-line"></div>
       ${txIdHtml}
@@ -9945,6 +9947,157 @@
   const memberProfileRef = (id) => doc(db, "stores", storeId, "memberProfiles", id);
   const memberLogsRef = (id) => collection(db, "stores", storeId, "members", id, "logs");
 
+  // v108: 会員登録項目の設定。デフォルトは従来どおり
+  // 名前（必須）・性別・生年月日。自由項目の値は個人情報
+  // として memberProfiles.customFields にだけ保存し、
+  // 公開データや会員ドキュメント本体には入れない。
+  const V108_MEMBER_FIELD_DEFAULTS = [
+    { key: "name", label: "名前", visible: true, required: true },
+    { key: "gender", label: "性別", visible: true, required: false },
+    { key: "birthdate", label: "生年月日", visible: true, required: false }
+  ];
+  let v108MemberFieldsDirty = false;
+  function v108MemberFields() {
+    const raw = Array.isArray(storeData.memberFieldSettings)
+      ? storeData.memberFieldSettings : [];
+    const out = V108_MEMBER_FIELD_DEFAULTS.map(d => {
+      const f = raw.find(x => x && x.key === d.key);
+      return { key: d.key, label: d.label, custom: false,
+        visible: f ? f.visible !== false : d.visible,
+        required: f ? Boolean(f.required) : d.required };
+    });
+    for (const f of raw) {
+      if (f && f.custom && f.key && !out.some(o => o.key === f.key)) {
+        out.push({ key: String(f.key), label: String(f.label || "項目"),
+          custom: true, visible: f.visible !== false,
+          required: Boolean(f.required) });
+      }
+    }
+    return out;
+  }
+  function v108VisibleMemberFields() {
+    return v108MemberFields().filter(f => f.visible);
+  }
+  function v108MemberFieldValue(member, field) {
+    if (field.custom) {
+      return String(member?.customFields?.[field.key] ?? "");
+    }
+    if (field.key === "gender") return String(member?.gender || "未回答");
+    return String(member?.[field.key] ?? "");
+  }
+  function v108RenderMemberFieldSettings() {
+    const box = byId("member-field-settings");
+    if (!box) return;
+    v108MemberFieldsDirty = false;
+    box.innerHTML = v108MemberFields().map(f => `
+      <div data-member-field-row="${escapeHtml(f.key)}" data-custom="${f.custom ? "1" : ""}"
+        style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid var(--border);">
+        ${f.custom
+          ? `<input type="text" data-member-field-label value="${escapeHtml(f.label)}" placeholder="項目名" style="width:160px;" onchange="v108MemberFieldChanged()">`
+          : `<span style="width:160px; font-weight:bold;">${escapeHtml(f.label)}</span>`}
+        <label style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" data-member-field-visible ${f.visible ? "checked" : ""} style="width:auto;" onchange="v108MemberFieldChanged()"> 表示</label>
+        <label style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" data-member-field-required ${f.required ? "checked" : ""} style="width:auto;" onchange="v108MemberFieldChanged()"> 必須</label>
+        ${f.custom ? `<button type="button" onclick="v108RemoveMemberField(this)">削除</button>` : ""}
+      </div>`).join("");
+  }
+  window.v108MemberFieldChanged = () => {
+    v108MemberFieldsDirty = true;
+    v108ScheduleAutosave("member");
+  };
+  window.v108AddMemberField = () => {
+    const box = byId("member-field-settings");
+    if (!box) return;
+    const key = `custom_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+    const row = document.createElement("div");
+    row.dataset.memberFieldRow = key;
+    row.dataset.custom = "1";
+    row.style.cssText = "display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid var(--border);";
+    row.innerHTML = `
+        <input type="text" data-member-field-label value="" placeholder="項目名" style="width:160px;" onchange="v108MemberFieldChanged()">
+        <label style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" data-member-field-visible checked style="width:auto;" onchange="v108MemberFieldChanged()"> 表示</label>
+        <label style="display:inline-flex; align-items:center; gap:4px;"><input type="checkbox" data-member-field-required style="width:auto;" onchange="v108MemberFieldChanged()"> 必須</label>
+        <button type="button" onclick="v108RemoveMemberField(this)">削除</button>`;
+    box.appendChild(row);
+    v108MemberFieldsDirty = true;
+    v108ScheduleAutosave("member");
+    row.querySelector("[data-member-field-label]")?.focus();
+  };
+  window.v108RemoveMemberField = (button) => {
+    button.closest("[data-member-field-row]")?.remove();
+    v108MemberFieldsDirty = true;
+    v108ScheduleAutosave("member");
+  };
+  function v108CollectMemberFieldSettings() {
+    const rows = [...document.querySelectorAll("#member-field-settings [data-member-field-row]")];
+    const fields = rows.map(row => {
+      const key = row.dataset.memberFieldRow;
+      const custom = row.dataset.custom === "1";
+      const label = custom
+        ? (row.querySelector("[data-member-field-label]")?.value || "").trim()
+        : (V108_MEMBER_FIELD_DEFAULTS.find(d => d.key === key)?.label || key);
+      if (custom && !label) {
+        throw new Error("追加した項目の項目名を入力してください");
+      }
+      return { key, label, custom,
+        visible: Boolean(row.querySelector("[data-member-field-visible]")?.checked),
+        required: Boolean(row.querySelector("[data-member-field-required]")?.checked) };
+    });
+    const labels = fields.map(f => f.label);
+    if (new Set(labels).size !== labels.length) {
+      throw new Error("会員登録項目の項目名が重複しています");
+    }
+    return fields;
+  }
+  function v108MemberFieldInputHtml(prefix, field, value) {
+    const requiredMark = field.required ? "（必須）" : "";
+    if (field.key === "gender") {
+      const opts = ["未回答", "男性", "女性", "その他"].map(g =>
+        `<option value="${g}" ${g === value ? "selected" : ""}>${g}</option>`).join("");
+      return `<label style="display:flex; flex-direction:column; gap:4px;">${escapeHtml(field.label)}${requiredMark}<select id="member-${prefix}-gender">${opts}</select></label>`;
+    }
+    if (field.key === "birthdate") {
+      return `<label style="display:flex; flex-direction:column; gap:4px;">${escapeHtml(field.label)}${requiredMark}<input type="date" id="member-${prefix}-birthdate" value="${escapeHtml(value)}"></label>`;
+    }
+    if (field.custom) {
+      return `<label style="display:flex; flex-direction:column; gap:4px;">${escapeHtml(field.label)}${requiredMark}<input type="text" data-custom-key="${escapeHtml(field.key)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(field.label)}"></label>`;
+    }
+    return `<label style="display:flex; flex-direction:column; gap:4px;">${escapeHtml(field.label)}${requiredMark}<input type="text" id="member-${prefix}-name" value="${escapeHtml(value)}" placeholder="名前（例: 山田 太郎）"></label>`;
+  }
+  function v108RenderMemberFormFields(prefix, member = null) {
+    const box = byId(`member-${prefix}-fields`);
+    if (!box) return;
+    box.innerHTML = v108VisibleMemberFields()
+      .map(f => v108MemberFieldInputHtml(prefix, f,
+        member ? v108MemberFieldValue(member, f) : (f.key === "gender" ? "未回答" : "")))
+      .join("");
+  }
+  function v108CollectMemberForm(prefix, base = null) {
+    const values = {
+      name: base?.name || "",
+      gender: base?.gender || "未回答",
+      birthdate: base?.birthdate || "",
+      customFields: { ...(base?.customFields || {}) }
+    };
+    for (const field of v108VisibleMemberFields()) {
+      const el = field.custom
+        ? document.querySelector(`#member-${prefix}-fields [data-custom-key="${field.key}"]`)
+        : byId(`member-${prefix}-${field.key}`);
+      const value = String(el?.value ?? "").trim();
+      if (field.required && (!value
+          || (field.key === "gender" && value === "未回答"))) {
+        throw new Error(`${field.label}を入力してください`);
+      }
+      if (field.custom) values.customFields[field.key] = value;
+      else values[field.key] = value;
+    }
+    const today = new Date();
+    const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    if (values.birthdate && values.birthdate > todayText) {
+      throw new Error("生年月日が未来の日付になっています");
+    }
+    return values;
+  }
+
   function memberQrAvailable(store = storeData) {
     return Boolean(store?.balanceCardEnabled || store?.pointCardEnabled);
   }
@@ -9977,10 +10130,11 @@
       name: member.name ?? profile.name ?? "",
       gender: member.gender ?? profile.gender ?? "未回答",
       birthdate: member.birthdate ?? profile.birthdate ?? "",
+      customFields: member.customFields ?? profile.customFields ?? {},
       qrToken: token,
       updatedAt: new Date().toISOString()
     };
-    const needsMigration = ["name", "gender", "birthdate", "qrToken"]
+    const needsMigration = ["name", "gender", "birthdate", "customFields", "qrToken"]
       .some(field => Object.prototype.hasOwnProperty.call(member, field))
       || (token && !member.qrTokenHash)
       || !Object.keys(profile).length;
@@ -9997,6 +10151,7 @@
           name: deleteField(),
           gender: deleteField(),
           birthdate: deleteField(),
+          customFields: deleteField(),
           qrToken: deleteField()
         });
       } catch (err) {
@@ -10007,6 +10162,7 @@
     delete publicMember.name;
     delete publicMember.gender;
     delete publicMember.birthdate;
+    delete publicMember.customFields;
     delete publicMember.qrToken;
     return { ...publicMember, ...profileToSave, id: member.id };
   }
@@ -10039,7 +10195,11 @@
   async function runMemberAction(button, fn) {
     if (memberActionBusy) return;
     memberActionBusy = true;
-    if (button) button.disabled = true;
+    const v108OriginalText = button?.textContent;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "処理中です";
+    }
     try {
       await fn();
     } catch (e) {
@@ -10047,7 +10207,12 @@
       alert(e?.message || "処理に失敗しました。通信状況を確認してください。");
     } finally {
       memberActionBusy = false;
-      if (button) button.disabled = false;
+      if (button) {
+        if (button.textContent === "処理中です") {
+          button.textContent = v108OriginalText;
+        }
+        button.disabled = false;
+      }
     }
   }
 
@@ -10097,6 +10262,7 @@
     }
     if (view !== "detail") v104MemberSalesReturn = null;
     v104SyncMemberSalesBack();
+    if (view === "register") v108RenderMemberFormFields("reg");
   }
 
   async function loadMemberDirectory() {
@@ -10126,23 +10292,28 @@
       : v105MemberSort === "lastVisit"
         ? (Date.parse(m.lastVisitAt || "") || 0)
       : (Date.parse(m.createdAt || "") || 0);
+    const v108Fields = v108VisibleMemberFields();
+    const v108Head = byId("members-table-head");
+    if (v108Head) {
+      v108Head.innerHTML = `<tr><th>会員番号</th>${v108Fields.map(f => `<th>${escapeHtml(f.label)}</th>`).join("")}<th>状態</th></tr>`;
+    }
     const rows = memberDirectory
       .filter(m => !keyword
         || String(m.memberCode || "").toLowerCase().includes(keyword)
-        || String(m.name || "").toLowerCase().includes(keyword))
+        || String(m.name || "").toLowerCase().includes(keyword)
+        || v108Fields.some(f =>
+          v108MemberFieldValue(m, f).toLowerCase().includes(keyword)))
       .sort((a, b) => v105MemberSortValue(b) - v105MemberSortValue(a)
         || String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
         || String(a.memberCode || "").localeCompare(String(b.memberCode || "")))
       .map(m => `
         <tr>
           <td><button type="button" class="member-code-link" data-member-open="${escapeHtml(m.id)}">${escapeHtml(m.memberCode)}</button></td>
-          <td>${escapeHtml(m.name)}</td>
-          <td>${escapeHtml(m.gender || "未回答")}</td>
-          <td>${escapeHtml(m.birthdate || "-")}</td>
+          ${v108Fields.map(f => `<td>${escapeHtml(v108MemberFieldValue(m, f) || "-")}</td>`).join("")}
           <td style="color:${m.suspended || m.qrEnabled === false ? "var(--red)" : "inherit"}; font-weight:bold;">${m.suspended ? "一時停止" : m.qrEnabled === false ? "QR無効" : "有効"}</td>
         </tr>`);
     byId("members-table-body").innerHTML = rows.join("")
-      || `<tr><td colspan="5">該当する会員はいません</td></tr>`;
+      || `<tr><td colspan="${v108Fields.length + 2}">該当する会員はいません</td></tr>`;
   }
 
   function validateMemberForm(name, birthdate) {
@@ -10153,10 +10324,8 @@
   }
 
   async function registerMember() {
-    const name = byId("member-reg-name").value.trim();
-    const gender = byId("member-reg-gender").value;
-    const birthdate = byId("member-reg-birthdate").value;
-    validateMemberForm(name, birthdate);
+    const v108Values = v108CollectMemberForm("reg");
+    const { name, gender, birthdate } = v108Values;
     if (!confirmMemberDataChange("会員登録")) return;
 
     let created = null;
@@ -10179,7 +10348,8 @@
         createdAt: new Date().toISOString()
       };
       const profile = {
-        memberCode, name, gender, birthdate, qrToken,
+        memberCode, name, gender, birthdate,
+        customFields: v108Values.customFields, qrToken,
         updatedAt: new Date().toISOString()
       };
       await runTransaction(db, async (tx) => {
@@ -10196,8 +10366,7 @@
     }
     if (!created) throw new Error("会員番号を発行できませんでした。もう一度お試しください。");
 
-    byId("member-reg-name").value = "";
-    byId("member-reg-birthdate").value = "";
+    v108RenderMemberFormFields("reg");
     upsertMember(created);
     await syncMemberQrLookup(created).catch(e => console.error("[member lookup]", e));
     printMemberCard(created);
@@ -10348,11 +10517,9 @@
     document.querySelector('[data-member-action="reissue-qr"]')?.classList.toggle("hidden", !memberQrAvailable());
     document.querySelector(".member-card-box")?.classList.toggle("hidden", !memberQrAvailable());
     byId("member-toggle-suspend-btn").textContent = m.suspended ? "一時停止を解除" : "一時停止";
-    byId("member-detail-card-name").textContent = `${m.name || ""} 様`;
+    byId("member-detail-card-name").textContent = m.name ? `${m.name} 様` : "会員カード";
     byId("member-detail-card-code").textContent = `会員番号: ${m.memberCode || ""}`;
-    byId("member-edit-name").value = m.name || "";
-    byId("member-edit-gender").value = ["未回答", "男性", "女性", "その他"].includes(m.gender) ? m.gender : "未回答";
-    byId("member-edit-birthdate").value = m.birthdate || "";
+    v108RenderMemberFormFields("edit", m);
 
     const qrBox = byId("member-detail-qr");
     qrBox.innerHTML = "";
@@ -10368,10 +10535,8 @@
 
   async function saveManagedMemberEdit() {
     if (!managedMember) return;
-    const name = byId("member-edit-name").value.trim();
-    const gender = byId("member-edit-gender").value;
-    const birthdate = byId("member-edit-birthdate").value;
-    validateMemberForm(name, birthdate);
+    const v108Values = v108CollectMemberForm("edit", managedMember);
+    const { name, gender, birthdate } = v108Values;
     if (!confirmMemberDataChange("会員情報の編集")) return;
     const v92EditMemberId = managedMember.id;
     await runTransaction(db, async (tx) => {
@@ -10381,13 +10546,16 @@
       tx.set(v92ProfileRef, {
         memberCode: v92Profile.memberCode || managedMember.memberCode,
         name, gender, birthdate,
+        customFields: { ...(v92Profile.customFields || {}),
+          ...v108Values.customFields },
         // v92: 画面の控えが古くてもQRトークンを消さない。
         qrToken: v92Profile.qrToken || managedMember.qrToken || "",
         updatedAt: new Date().toISOString()
       }, { merge: true });
       tx.update(memberRef(v92EditMemberId), {
         birthMonthDay: String(birthdate || "").slice(5),
-        name: deleteField(), gender: deleteField(), birthdate: deleteField()
+        name: deleteField(), gender: deleteField(), birthdate: deleteField(),
+        customFields: deleteField()
       });
       tx.set(doc(memberLogsRef(v92EditMemberId)), {
         type: "会員情報編集", location: storeData.name,
@@ -10396,7 +10564,8 @@
         createdAt: new Date().toISOString()
       });
     });
-    upsertMember({ ...managedMember, name, gender, birthdate });
+    upsertMember({ ...managedMember, name, gender, birthdate,
+      customFields: v108Values.customFields });
     await openManagedMember(managedMember.id);
     alert("会員情報を保存しました。");
   }
@@ -10558,6 +10727,7 @@
     }).join("");
     return `
       <div class="receipt-center receipt-bold" style="font-size:15px;">${escapeHtml(title)}</div>
+      ${v108StoreLogoHtml()}
       <div class="receipt-center" style="font-size:11px;">${escapeHtml(storeData.name)}</div>
       <div class="receipt-line"></div>
       ${body}
@@ -13508,11 +13678,15 @@
       v102ReservationSales = v102OrdersSnap.docs
         .map(d => ({ id: d.id, ...d.data() }))
         .filter(order =>
-          ["pending", "preparing", "ready"].includes(order.status)
-          && ["paid", "partial"].includes(order.paymentStatus)
-          && !order.saleTransactionId
-          && !v102ConfirmedOrderIds.has(order.id))
-        .map(reservationSaleFromOrder);
+          (["pending", "preparing", "ready"].includes(order.status)
+            && ["paid", "partial"].includes(order.paymentStatus)
+            && !order.saleTransactionId)
+          || v108IsUnpaidCancelledOrder(order))
+        .filter(order => !v102ConfirmedOrderIds.has(order.id))
+        .map(order => v108IsUnpaidCancelledOrder(order)
+          ? { ...v108CancelledOrderSaleRecord(order),
+              id: `order-${order.id}` }
+          : reservationSaleFromOrder(order));
     } catch (e) {
       console.error("[v101ShowSaleInHistory orders]", e);
     }
@@ -15344,6 +15518,14 @@
       const order = { id: d.id, ...(d.data() || {}) };
       if (!predicate(order)) continue;
       await releaseOrderReservation(order);
+      // v108: 現地払いの注文を消す前にキャンセル記録を残す。
+      // 記録できなければ削除を止め、記録を失わない。
+      if (v108IsUnpaidOrder(order)
+          && (order.status === "cancelled"
+            || ["pending", "preparing", "ready"].includes(order.status))) {
+        await v108SaveUnpaidCancelRecord(order,
+          order.cancelledAt || new Date().toISOString());
+      }
       await deleteDoc(doc(db, "stores", storeId, "orders", d.id));
       v78DeletedIds.push(d.id);
       count++;
@@ -15484,6 +15666,7 @@
     delete src.currentCashier;
     delete src.sales;
     delete src.displayToken;
+    delete src.pointExpiryDays;
     delete src.coupons;
     delete src.couponsEnabled;
     delete src.stampsEnabled;
@@ -15773,6 +15956,7 @@ ${counts}
       delete merged.permissionsEnabled;
       delete merged.staffRoles;
       delete merged.pickupPausedSlots;
+      delete merged.pointExpiryDays;
       delete merged.coupons;
       delete merged.couponsEnabled;
       delete merged.stampsEnabled;
@@ -15863,6 +16047,7 @@ ${counts}
           name: copy.name || "",
           gender: copy.gender || "未回答",
           birthdate: copy.birthdate || "",
+          customFields: copy.customFields || {},
           qrToken: copy.qrToken || "",
           updatedAt: new Date().toISOString()
         };
@@ -15872,6 +16057,7 @@ ${counts}
         delete copy.name;
         delete copy.gender;
         delete copy.birthdate;
+        delete copy.customFields;
         delete copy.qrToken;
         // Clamp broken money fields: a negative reservation would
         // let the member spend more than the balance.
@@ -16753,6 +16939,102 @@ ${counts}
     renderAdminPayments();
   };
 
+  // v108: 現地払い（未払い）のままキャンセルされた注文かどうか。
+  // 一部でも支払い・予約がある注文は既存の予約／払い戻し記録の
+  // 対象なので、ここでは扱わない（二重記録を防ぐ）。
+  function v108IsUnpaidOrder(order) {
+    return Boolean(order)
+      && !["paid", "partial", "refunded"].includes(order.paymentStatus)
+      && !(Number(order.paidAmount || 0) > 0)
+      && !(Number(order.balanceUsed || 0) > 0)
+      && !(Number(order.pointsUsed || 0) > 0)
+      && !(Array.isArray(order.v103PrepaidPayments)
+        && order.v103PrepaidPayments.length)
+      && !order.saleTransactionId;
+  }
+  function v108IsUnpaidCancelledOrder(order) {
+    return v108IsUnpaidOrder(order) && order.status === "cancelled";
+  }
+  function v108CancelledOrderSaleRecord(order, cancelledAt) {
+    const v108CancelledAt = cancelledAt || order.cancelledAt
+      || order.updatedAt || order.createdAt || new Date().toISOString();
+    const v108Items = JSON.parse(JSON.stringify(order.items || []));
+    const v108Subtotal = Math.round(Number(order.subtotal
+      || v108Items.reduce((sum, i) =>
+        sum + Number(i.price || 0) * Number(i.qty || 0), 0)));
+    const v108Total = Math.round(Number(order.totalAmount || 0));
+    const v108TaxBreakdown = v75dOrderTaxBreakdown(order);
+    const v108Member = memberDirectory.find(m =>
+      (order.memberId && m.id === order.memberId)
+      || (order.memberCode && m.memberCode === order.memberCode));
+    return {
+      transactionId: `キャンセル ${order.orderCode || ""}`.trim(),
+      v75aSaleDocId: order.id
+        ? `v108_cancel_order_${v75aSanitizeDocId(order.id)}` : "",
+      items: v108Items,
+      subtotal: v108Subtotal,
+      totalDiscount: Math.max(0, v108Subtotal - v108Total),
+      grandTotal: v108Total,
+      tax: v108TaxBreakdown.reduce((sum, t) => sum + t.taxAmount, 0),
+      taxBreakdown: v108TaxBreakdown,
+      paymentMethod: "現地払い",
+      payments: v108Total > 0
+        ? [{ method: "現地払い予定", amount: v108Total,
+             tendered: 0, change: 0 }]
+        : [],
+      deposit: 0,
+      change: 0,
+      memberId: order.memberId || "",
+      memberCode: order.memberCode || "",
+      memberName: order.memberName || v108Member?.name || "",
+      memberAllocations: [],
+      orderIds: [order.id],
+      orderCodes: order.orderCode ? [order.orderCode] : [],
+      couponCode: order.couponCode || "",
+      couponCodes: order.couponCode ? [order.couponCode] : [],
+      couponDiscount: Math.round(Number(order.couponDiscount || 0)),
+      globalDiscount: order.globalDiscount || null,
+      globalDiscountAmount: Math.round(
+        Number(order.globalDiscountAmount || 0)),
+      autoDiscountAmount: Math.round(
+        Number(order.autoDiscountAmount || 0)),
+      autoDiscountEntries: Array.isArray(order.autoDiscountEntries)
+        ? order.autoDiscountEntries : [],
+      pointCardEnabled: Boolean(storeData.pointCardEnabled),
+      balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
+      earnedPoints: 0,
+      pointsUsed: 0,
+      balanceUsed: 0,
+      prepaidBalanceUsed: 0,
+      prepaidPointsUsed: 0,
+      stampDelta: 0,
+      stockDeductedItems: {},
+      cashier: getActiveCashierName(),
+      isTest: false,
+      addressee: "上様",
+      proviso: "お品代として",
+      // 既存のキャンセル記録と同じ形（refunded + cancelled）。
+      // 作成日とキャンセル日が同じなので集計・レポート・Excelでは
+      // 相殺されて売上0円になる。
+      refunded: true,
+      cancelled: true,
+      cancelledAt: v108CancelledAt,
+      refundedAt: v108CancelledAt,
+      refundSource: "unpaid_order_cancel",
+      isOrderOnlySale: true,
+      isUnpaidCancelledOrder: true,
+      createdAt: v108CancelledAt
+    };
+  }
+  // スタッフ端末から実記録を書く。決定的IDなので再実行・二重
+  // キャンセルでも1件だけになる。失敗時は例外を投げる（注文削除
+  // 側では削除を止めて記録を失わないため）。
+  async function v108SaveUnpaidCancelRecord(order, cancelledAt) {
+    if (!order?.id || !v108IsUnpaidOrder(order)) return null;
+    return v75aSaveSaleOnce(
+      v108CancelledOrderSaleRecord(order, cancelledAt));
+  }
+
   function reservationSaleFromOrder(order) {
     const payments = [];
     if (Number(order.balanceUsed || 0) > 0) {
@@ -16861,7 +17143,18 @@ ${counts}
         && !order.saleTransactionId
         && !confirmedOrderIds.has(order.id))
       .map(reservationSaleFromOrder);
-    loadedSales = [...confirmedSales, ...reservationSales]
+    // v108: 現地払いのキャンセルもキャンセル行として出す。
+    // スタッフ側で実記録を書いた注文は合成しない。
+    const v108CancelledSales = ordersSnap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(order => v108IsUnpaidCancelledOrder(order)
+        && !confirmedOrderIds.has(order.id))
+      .map(order => ({
+        ...v108CancelledOrderSaleRecord(order),
+        id: `order-${order.id}`
+      }));
+    loadedSales = [...confirmedSales, ...reservationSales,
+      ...v108CancelledSales]
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
     filteredSales = [...loadedSales];
     // Keep an active filter applied across re-renders (admin reopen,
@@ -18189,6 +18482,89 @@ ${counts}
     document.getElementById("refund-complete-modal").classList.remove("hidden");
   };
 
+  // v108: 店舗ロゴ。縮小した data URL を店舗ドキュメントに
+  // 保存する。公開データ（publicStores）には入れない。
+  function v108StoreLogoHtml() {
+    const url = String(storeData.receiptLogoDataUrl || "");
+    if (!url.startsWith("data:image/")) return "";
+    return `<div class="receipt-center"><img src="${url}" alt="" style="max-width:180px; max-height:80px; object-fit:contain;"></div>`;
+  }
+  function v108RenderStoreLogoSettings() {
+    const url = String(storeData.receiptLogoDataUrl || "");
+    const img = document.getElementById("store-logo-preview");
+    const del = document.getElementById("store-logo-delete");
+    if (img) {
+      img.src = url.startsWith("data:image/") ? url : "";
+      img.classList.toggle("hidden", !url.startsWith("data:image/"));
+    }
+    if (del) del.classList.toggle("hidden", !url.startsWith("data:image/"));
+  }
+  async function v108ApplyStoreLogoDataUrl(dataUrl) {
+    const prev = storeData.receiptLogoDataUrl || "";
+    storeData.receiptLogoDataUrl = dataUrl;
+    try {
+      await saveStoreData();
+    } catch (e) {
+      storeData.receiptLogoDataUrl = prev;
+      v108RenderStoreLogoSettings();
+      console.error("[v108ApplyStoreLogoDataUrl]", e);
+      alert("店舗ロゴを保存できませんでした。通信状態を確認してください。");
+      return false;
+    }
+    v108RenderStoreLogoSettings();
+    writeAuditLog("store_settings", dataUrl ? "店舗ロゴを取り込んだ" : "店舗ロゴを削除した");
+    return true;
+  }
+  window.v108ApplyStoreLogoDataUrl = v108ApplyStoreLogoDataUrl;
+  window.v108DeleteStoreLogo = async () => {
+    if (!storeData.receiptLogoDataUrl) return;
+    if (!confirm("店舗ロゴを削除しますか？")) return;
+    if (await v108ApplyStoreLogoDataUrl("")) alert("店舗ロゴを削除しました。");
+  };
+  window.v108ImportStoreLogo = async (input) => {
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            // レシート幅に十分な大きさまで縮小し、容量を抑える。
+            let maxW = 480, maxH = 240;
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const scale = Math.min(1, maxW / img.naturalWidth,
+                maxH / img.naturalHeight);
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+              canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              let out = canvas.toDataURL("image/png");
+              if (out.length > 200000) out = canvas.toDataURL("image/jpeg", 0.85);
+              if (out.length <= 200000) { resolve(out); return; }
+              maxW = Math.round(maxW * 0.7);
+              maxH = Math.round(maxH * 0.7);
+            }
+            reject(new Error("too large"));
+          };
+          img.onerror = () => reject(new Error("image load"));
+          img.src = String(reader.result || "");
+        };
+        reader.onerror = () => reject(new Error("file read"));
+        reader.readAsDataURL(file);
+      });
+      if (await v108ApplyStoreLogoDataUrl(dataUrl)) {
+        alert("店舗ロゴを取り込みました。レシート・領収書・伝票に印刷されます。");
+      }
+    } catch (e) {
+      console.error("[v108ImportStoreLogo]", e);
+      alert("画像を取り込めませんでした。別の画像で試してください。");
+    } finally {
+      if (input) input.value = "";
+    }
+  };
+
   window.syncRevenueStampSettingsUI = () => {
     const enabled = Boolean(document.getElementById("set-revenue-stamp-enabled")?.checked);
     const mode = document.getElementById("set-revenue-stamp-mode")?.value || "box";
@@ -18212,6 +18588,7 @@ ${counts}
     const stampOffice = document.getElementById("set-revenue-stamp-office");
     if (stampOffice) stampOffice.value = storeData.revenueStampOffice || "";
     syncRevenueStampSettingsUI();
+    v108RenderStoreLogoSettings();
     const passInput = document.getElementById("ops-staff-pass");
     if (passInput) passInput.value = storeData.staffPass || "";
     v95SnapshotForm("store", ["set-store-name", "set-store-address",
@@ -18321,15 +18698,16 @@ ${counts}
     if (byId("set-point-rate")) byId("set-point-rate").value = storeData.pointRatePercent ?? 1;
     if (byId("set-point-card-enabled")) byId("set-point-card-enabled").checked = Boolean(storeData.pointCardEnabled);
     if (byId("set-balance-card-enabled")) byId("set-balance-card-enabled").checked = Boolean(storeData.balanceCardEnabled);
-    if (byId("feature-point-expiry-days")) byId("feature-point-expiry-days").value = storeData.pointExpiryDays ?? 0;
     if (byId("set-balance-expiry-enabled")) byId("set-balance-expiry-enabled").checked = Boolean(storeData.balanceExpiryEnabled);
     renderBalanceLegalWarning();
+    v108RenderMemberFieldSettings();
     v95SnapshotForm("memberCard", ["set-point-rate",
       "set-point-card-enabled", "set-balance-card-enabled",
-      "feature-point-expiry-days", "set-balance-expiry-enabled"]);
+      "set-balance-expiry-enabled"]);
   }
   let v95MemberCardSaveBusy = false;
-  window.saveMemberCardSettings = async () => {
+  window.saveMemberCardSettings = async (v108Options = {}) => {
+    const v108Autosave = Boolean(v108Options?.autosave);
     if (v95MemberCardSaveBusy) return;
     // An untouched expiry checkbox in a stale form must not flip the
     // setting another terminal just changed.
@@ -18354,21 +18732,30 @@ ${counts}
     if (v95FormChanged("memberCard", "set-point-rate")
       && (String(v95RateRaw ?? "").trim() === "" || !Number.isFinite(rateVal)
         || rateVal < 0 || rateVal > 100)) {
+      if (v108Autosave) {
+        v108SetAutosaveStatus("member", "ポイント付与率は0〜100%で入力してください", true);
+        return false;
+      }
       return alert("ポイント付与率は0〜100%で入力してください");
     }
-    const v95PointExpiryRaw = byId("feature-point-expiry-days")?.value;
-    if (v95FormChanged("memberCard", "feature-point-expiry-days")
-      && (String(v95PointExpiryRaw ?? "").trim() === ""
-        || !Number.isFinite(Number(v95PointExpiryRaw))
-        || Number(v95PointExpiryRaw) < 0 || Number(v95PointExpiryRaw) > 36500)) {
-      return alert("ポイント有効期限（日数）を正しく入力してください");
+    let v108NextMemberFields = null;
+    if (v108MemberFieldsDirty) {
+      try {
+        v108NextMemberFields = v108CollectMemberFieldSettings();
+      } catch (v108Err) {
+        if (v108Autosave) {
+          v108SetAutosaveStatus("member", v108Err.message, true);
+          return false;
+        }
+        return alert(v108Err.message);
+      }
     }
     v95MemberCardSaveBusy = true;
     const v95PrevCardSettings = {
       pointRatePercent: storeData.pointRatePercent,
       pointCardEnabled: storeData.pointCardEnabled,
       balanceCardEnabled: storeData.balanceCardEnabled,
-      pointExpiryDays: storeData.pointExpiryDays
+      memberFieldSettings: storeData.memberFieldSettings
     };
     try {
     if (v95FormChanged("memberCard", "set-point-rate")) {
@@ -18380,8 +18767,8 @@ ${counts}
     if (v95FormChanged("memberCard", "set-balance-card-enabled")) {
       storeData.balanceCardEnabled = Boolean(byId("set-balance-card-enabled")?.checked);
     }
-    if (v95FormChanged("memberCard", "feature-point-expiry-days")) {
-      storeData.pointExpiryDays = Math.floor(Number(v95PointExpiryRaw));
+    if (v108MemberFieldsDirty && v108NextMemberFields) {
+      storeData.memberFieldSettings = v108NextMemberFields;
     }
     const expiryChanged = wantExpiry !== Boolean(storeData.balanceExpiryEnabled);
     if (wantExpiry && expiryChanged) {
@@ -18416,6 +18803,10 @@ ${counts}
     } catch (v95Err) {
       console.error("[saveMemberCardSettings]", v95Err);
       renderMemberCardSettings();
+      if (v108Autosave) {
+        v108SetAutosaveStatus("member", "保存できませんでした。通信状態を確認してください", true);
+        return false;
+      }
       return alert("会員カード設定を保存できませんでした。通信状態を確認してください。");
     }
     if (expiryChanged) {
@@ -18426,15 +18817,22 @@ ${counts}
     renderMemberCardSettings();
     renderMemberCheckoutStatus();
     renderManagedMember();
+    renderMemberTable();
+    v108RenderMemberFormFields("reg");
     syncFeatureUi();
     writeAuditLog("member_card_settings", `ポイント:${storeData.pointCardEnabled} 残高:${storeData.balanceCardEnabled} 付与率:${storeData.pointRatePercent}%`);
+    if (v108Autosave) {
+      v108SetAutosaveStatus("member", `保存しました${v95PendingNote(v95SaveResult)}`);
+      return true;
+    }
     alert(`会員カード設定を保存しました。${v95PendingNote(v95SaveResult)}`);
     } finally {
       v95MemberCardSaveBusy = false;
     }
   };
 
-  window.saveStoreSettings = async () => {
+  window.saveStoreSettings = async (v108Options = {}) => {
+    const v108Autosave = Boolean(v108Options?.autosave);
     const v95Values = {
       name: ["set-store-name", document.getElementById("set-store-name").value.trim()],
       address: ["set-store-address", document.getElementById("set-store-address").value.trim()],
@@ -18447,6 +18845,10 @@ ${counts}
       revenueStampOffice: ["set-revenue-stamp-office", (document.getElementById("set-revenue-stamp-office")?.value || "").trim()]
     };
     if (v95FormChanged("store", "set-store-name") && !v95Values.name[1]) {
+      if (v108Autosave) {
+        v108SetAutosaveStatus("store", "店舗名を入力してください", true);
+        return false;
+      }
       return alert("店舗名を入力してください");
     }
     Object.entries(v95Values).forEach(([v95Key, [v95Id, v95Val]]) => {
@@ -18458,10 +18860,18 @@ ${counts}
       v95SaveResult = await saveStoreData();
     } catch (v95Err) {
       console.error("[saveStoreSettings]", v95Err);
+      if (v108Autosave) {
+        v108SetAutosaveStatus("store", "保存できませんでした。通信状態を確認してください", true);
+        return false;
+      }
       return alert("店舗設定を保存できませんでした。通信状態を確認してください。");
     }
     v95SnapshotForm("store", Object.values(v95Values).map(([v95Id]) => v95Id));
     writeAuditLog("store_settings", "店舗・レシート設定を保存");
+    if (v108Autosave) {
+      v108SetAutosaveStatus("store", `保存しました${v95PendingNote(v95SaveResult)}`);
+      return true;
+    }
     alert(`店舗設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
@@ -21236,7 +21646,7 @@ ${counts}
       ? "\n販売履歴にキャンセルとして記録し、会員カードの残高・ポイントの予約を解除します。まだ残高は引かれていません。"
       : isPaid
         ? `\n販売履歴に払い戻しとして記録し、会員残高へ ${yen(order.balanceUsed)}、ポイントへ ${Number(order.pointsUsed || 0).toLocaleString()} pt を戻します。`
-        : "";
+        : "\n販売履歴にキャンセルとして記録します。";
     if (!confirm(`注文番号 ${order.orderCode} を${isPaid && !isCancellation ? "払い戻し" : "キャンセル"}しますか？${paidNote}`)) return;
 
     // v102: 確認中に他端末で編集されて金額・予約額が変わったら、
@@ -21382,6 +21792,13 @@ ${counts}
       if (v83PaidTotal() > 0) v83DetachLoadedOrders([orderId]);
       else clearCart();
     }
+    // v108: 現地払いのキャンセルも販売履歴に残す。保存に失敗
+    // してもキャンセル済み注文から合成表示されるため、ここでは
+    // キャンセル自体を失敗扱いにしない。
+    await v108SaveUnpaidCancelRecord(
+      claimed, claimed.cancelledAt || new Date().toISOString())
+      .catch(e => console.error(
+        "[cancelOrderById] unpaid cancel record", e));
     await restoreOrderStock(claimed);
     writeAuditLog("order_cancel", `${claimed.orderCode} ${orderPaymentLabel(claimed)}`);
     await refreshOrderBoard();
@@ -21490,7 +21907,8 @@ ${counts}
             && sale.orderCodes.map(String).includes(String(order.orderCode))))
           || (["pending", "preparing", "ready"].includes(order.status)
             && ["paid", "partial"].includes(order.paymentStatus)
-            && !order.saleTransactionId);
+            && !order.saleTransactionId)
+          || v108IsUnpaidCancelledOrder(order);
         return `<tr>
           <td><strong>${escapeHtml(order.orderCode || "----")}</strong>${(order.items || []).some(i => i.staffCheckRequired) ? '<br><small style="color:var(--red); font-weight:bold;">店員確認が必要</small>' : ""}</td>
           <td>${escapeHtml(orderStatusLabel(order.status))}</td>
@@ -21531,6 +21949,10 @@ ${counts}
           && ["paid", "partial"].includes(order.paymentStatus)
           && !order.saleTransactionId) {
         sale = reservationSaleFromOrder(order);
+      }
+      if (!sale && v108IsUnpaidCancelledOrder(order)) {
+        sale = { ...v108CancelledOrderSaleRecord(order),
+          id: `order-${order.id}` };
       }
       if (!sale) {
         return alert("対応する販売履歴がまだありません。事前支払い・POS会計・受け取り完了後に販売履歴へ記録されます。");
@@ -22177,9 +22599,6 @@ ${counts}
       if (v75aIdempotencyKey) {
         patch.appliedOfflineTaskIds = v75aWithAppliedTaskId(data, v75aIdempotencyKey);
       }
-      if (earnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
-        patch.pointExpiresAt = new Date(Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
-      }
       tx.update(ref, patch);
       if (expiredState.expired > 0) {
         tx.set(v75aIdempotencyKey
@@ -22587,9 +23006,6 @@ ${counts}
         if (order.stampAwarded) awardStamp(patch, order.memberId);
         patch.visitCount += 1;
         patch.lastVisitAt = now;
-        if (earnedPoints > 0 && Number(storeData.pointExpiryDays || 0) > 0) {
-          patch.pointExpiresAt = new Date(Date.now() + Number(storeData.pointExpiryDays) * 86400000).toISOString();
-        }
         const log = memberLogs.get(order.memberId);
         log.balanceDelta -= balanceUsed;
         log.pointsDelta += earnedPoints - pointsUsed;
@@ -22795,7 +23211,8 @@ ${counts}
       "feature-product-note-examples"]);
   }
 
-  window.saveFeatureSettings = async () => {
+  window.saveFeatureSettings = async (v108Options = {}) => {
+    const v108Autosave = Boolean(v108Options?.autosave);
     const v95WaitRaw = byId("feature-wait-minutes")?.value;
     const v95ExpiryRaw = byId("feature-order-expiry")?.value;
     const v99SlotLimitRaw = byId("feature-pickup-slot-limit")?.value;
@@ -22807,6 +23224,10 @@ ${counts}
         && (String(v95Raw ?? "").trim() === ""
           || !Number.isFinite(Number(v95Raw))
           || Number(v95Raw) < 0 || Number(v95Raw) > 100000)) {
+        if (v108Autosave) {
+          v108SetAutosaveStatus("feature", `${v95Label}を正しく入力してください`, true);
+          return false;
+        }
         return alert(`${v95Label}を正しく入力してください`);
       }
     }
@@ -22834,12 +23255,26 @@ ${counts}
       v95SaveResult = await saveStoreData();
     } catch (v95Err) {
       console.error("[saveFeatureSettings]", v95Err);
+      if (v108Autosave) {
+        v108SetAutosaveStatus("feature", "保存できませんでした。通信状態を確認してください", true);
+        return false;
+      }
       return alert("機能設定を保存できませんでした。通信状態を確認してください。");
     }
     renderAdminMobileQrTab();
-    renderFeatureSettings();
+    if (v108Autosave) {
+      // 入力中の欄を書き換えないよう、自動保存時は再描画せず
+      // 保存済みの控えだけ更新する。
+      v95SnapshotForm("feature", Object.values(v95Values).map(([v95Id]) => v95Id));
+    } else {
+      renderFeatureSettings();
+    }
     startOrderBoardListener();
     writeAuditLog("feature_settings", `会員QR払い:${storeData.mobileMemberPaymentEnabled} 呼び出し:${storeData.orderCallDisplayEnabled} 注文ボード:${storeData.orderBoardEnabled}`);
+    if (v108Autosave) {
+      v108SetAutosaveStatus("feature", `保存しました${v95PendingNote(v95SaveResult)}`);
+      return true;
+    }
     alert(`機能設定を保存しました。${v95PendingNote(v95SaveResult)}`);
   };
 
@@ -24012,7 +24447,7 @@ ${counts}
       "pickupSlotLimit",
       "mobileOrderAccepting",
       "balanceExpiryEnabled", "balanceExpiryEnabledAt",
-      "estimatedWaitMinutes", "orderExpiryMinutes", "pointExpiryDays",
+      "estimatedWaitMinutes", "orderExpiryMinutes",
       "orderNoteExamples", "productNoteExamples"
     ];
     const data = {};
@@ -24106,6 +24541,178 @@ ${counts}
       if (key === "C") handler.clear(); else handler.press(key);
     });
   });
+
+  // v108: 非同期処理のボタンは、押したら文字を「処理中です」
+  // に変えて灰色（無効）にし、連打できないようにする。
+  // 終わったら（失敗時も）元の文字と状態に戻る。
+  const V108_BUSY_LABELS = {
+    handleLogin: "読み込み中です", openAdminModal: "読み込み中です",
+    openOrderBoard: "読み込み中です", loadAuditLogs: "読み込み中です",
+    fetchOrderByCode: "読み込み中です",
+    openOrderLookupModal: "読み込み中です",
+    openRemoteOrderLookup: "読み込み中です",
+    exportSalesToExcel: "作成中です", downloadBackupFile: "作成中です",
+    "importBackupFile": "取り込み中です", "importProductsCsv": "取り込み中です"
+  };
+  const V108_BUSY_FUNCTIONS = [
+    "handleLogin", "handleLogout", "completeCheckout",
+    "confirmSplitBillShare", "refundOverpayment", "resetCart",
+    "processSelectedRefund", "v75bResumeItemRefund", "refundSale",
+    "cancelOrderById", "deleteOrderById", "cancelMobileOrderFromList",
+    "createMobileOrderFromPos", "saveLoadedMobileOrders",
+    "saveMobileOrderEdit", "submitCustomerOrder",
+    "deleteSubmittedCustomerOrder", "confirmPendingMemberPayment",
+    "saveCustomerOrderComment", "saveProduct", "deleteProduct",
+    "deleteProductById", "importProductsCsv", "renameCategory",
+    "bulkChangeTaxRate", "extractNoBarcodeCategory",
+    "v98ToggleCategoryHiddenFromSelf", "toggleCategoryHiddenFromSelf",
+    "addPresetDiscount", "deletePresetDiscount", "addAutoDiscount",
+    "deleteAutoDiscount", "toggleAutoDiscountEnabled",
+    "v105ExcludeOnlyAutoDiscountCategory", "v105ClearAutoDiscountExcluded",
+    "v103ToggleAutoDiscountCategory", "addPaymentMethod",
+    "deletePaymentMethod", "toggleSelfCheckoutPaymentMethod",
+    "registerStaffMember", "saveStaffEdit", "deleteStaffMember",
+    "deleteEditingStaff", "applyCurrentCashier", "updateStaffQr",
+    "toggleStaffQrEnabled", "toggleStaffTrackingEnabled",
+    "saveSelfCheckoutPasscode", "toggleMobileOrderAccepting",
+    "toggleOrderBoardEnabled", "toggleInventoryEnabledFromTab",
+    "updateProductStockFromInventory", "v103ApplyStocktake",
+    "v103SaveCashRecord", "deletePendingMobileOrders",
+    "deleteFinishedMobileOrders", "deleteAllMobileOrders",
+    "deleteAllSalesData", "deleteAllAuditLogs", "deleteAllProductsData",
+    "deleteAllMembersData", "resetStoreSettingsOnly",
+    "resetAllStoreData", "downloadBackupFile", "importBackupFile",
+    "exportSalesToExcel", "loadAuditLogs", "openAdminModal",
+    "openOrderBoard", "openOrderLookupModal", "openRemoteOrderLookup",
+    "fetchOrderByCode", "renewMobileOrderQr", "renewCallDisplayQr",
+    "renewCustomerDisplayQr", "renewSelfMonitorQr",
+    "executeMemberCharge", "executeChargeFromModal",
+    "toggleCashlessSettlement", "syncPosOfflineQueue",
+    "v108DeleteStoreLogo"
+  ];
+  let v108LastClickedButton = null;
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest?.("button");
+    if (button) v108LastClickedButton = button;
+  }, true);
+  function v108SetButtonBusy(button, label) {
+    if (!button || button.dataset.v108Busy) return null;
+    const originalHtml = button.innerHTML;
+    const wasDisabled = button.disabled;
+    button.dataset.v108Busy = "1";
+    button.disabled = true;
+    button.textContent = label;
+    return () => {
+      // 処理中に画面が再描画されて文字が変わっていたら戻さない。
+      if (button.textContent === label) button.innerHTML = originalHtml;
+      button.disabled = wasDisabled;
+      delete button.dataset.v108Busy;
+    };
+  }
+  window.v108SetButtonBusy = v108SetButtonBusy;
+  for (const name of V108_BUSY_FUNCTIONS) {
+    const original = window[name];
+    if (typeof original !== "function" || original.v108BusyWrapped) continue;
+    const wrapped = function (...args) {
+      const button = v108LastClickedButton;
+      v108LastClickedButton = null;
+      const restore = button && button.isConnected
+        ? v108SetButtonBusy(button, V108_BUSY_LABELS[name] || "処理中です")
+        : null;
+      let result;
+      try {
+        result = original.apply(this, args);
+      } catch (err) {
+        restore?.();
+        throw err;
+      }
+      if (result && typeof result.then === "function") {
+        return result.finally(() => restore?.());
+      }
+      restore?.();
+      return result;
+    };
+    wrapped.v108BusyWrapped = true;
+    window[name] = wrapped;
+  }
+
+  // v108: 設定系の自動保存。変更したら少し待って保存し、
+  // 状態を小さく表示する。失敗したら赤字で分かるようにする。
+  const V108_AUTOSAVE_TARGETS = {
+    store: {
+      statusId: "autosave-store-status",
+      save: () => window.saveStoreSettings({ autosave: true }),
+      ids: ["set-store-name", "set-store-address", "set-store-phone",
+        "set-invoice-no", "set-receipt-footer", "set-revenue-stamp-enabled",
+        "set-receipt-discount-names", "set-revenue-stamp-mode",
+        "set-revenue-stamp-office"]
+    },
+    feature: {
+      statusId: "autosave-feature-status",
+      save: () => window.saveFeatureSettings({ autosave: true }),
+      ids: ["feature-mobile-member-payment", "feature-call-display",
+        "feature-pickup-time", "feature-wait-minutes",
+        "feature-order-expiry", "feature-pickup-slot-limit",
+        "feature-order-note-examples", "feature-product-note-examples"]
+    },
+    member: {
+      statusId: "autosave-member-status",
+      save: () => window.saveMemberCardSettings({ autosave: true }),
+      ids: ["set-point-card-enabled", "set-point-rate",
+        "set-balance-card-enabled", "set-balance-expiry-enabled"]
+    }
+  };
+  const v108AutosaveTimers = {};
+  const v108AutosaveRunning = {};
+  const v108AutosavePending = {};
+  function v108SetAutosaveStatus(kind, text, isError = false) {
+    const el = document.getElementById(
+      V108_AUTOSAVE_TARGETS[kind]?.statusId || "");
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = isError ? "var(--red)" : "";
+    el.style.fontWeight = isError ? "bold" : "";
+  }
+  window.v108SetAutosaveStatus = v108SetAutosaveStatus;
+  async function v108RunAutosave(kind) {
+    if (v108AutosaveRunning[kind]) {
+      v108AutosavePending[kind] = true;
+      return;
+    }
+    v108AutosaveRunning[kind] = true;
+    v108SetAutosaveStatus(kind, "保存中です…");
+    try {
+      await V108_AUTOSAVE_TARGETS[kind].save();
+    } catch (err) {
+      console.error("[autosave]", kind, err);
+      v108SetAutosaveStatus(kind,
+        "保存できませんでした。通信状態を確認してください", true);
+    } finally {
+      v108AutosaveRunning[kind] = false;
+      if (v108AutosavePending[kind]) {
+        v108AutosavePending[kind] = false;
+        v108ScheduleAutosave(kind, 100);
+      }
+    }
+  }
+  function v108ScheduleAutosave(kind, delay = 600) {
+    clearTimeout(v108AutosaveTimers[kind]);
+    v108AutosaveTimers[kind] = setTimeout(
+      () => v108RunAutosave(kind), delay);
+  }
+  window.v108ScheduleAutosave = v108ScheduleAutosave;
+  for (const [kind, target] of Object.entries(V108_AUTOSAVE_TARGETS)) {
+    for (const id of target.ids) {
+      const el = document.getElementById(id);
+      if (!el) continue;
+      const eventName = el.type === "checkbox" || el.tagName === "SELECT"
+        ? "change" : "input";
+      el.addEventListener(eventName, () => v108ScheduleAutosave(kind));
+      if (eventName === "input") {
+        el.addEventListener("change", () => v108ScheduleAutosave(kind, 100));
+      }
+    }
+  }
 
   function escapeHtml(str) {
     if (str === null || str === undefined) return "";
