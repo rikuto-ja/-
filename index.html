@@ -234,11 +234,13 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    height: 100px;
+    height: auto;
+    min-height: 100px;
     text-align: left;
     padding: 10px;
   }
   .product-btn .p-name { font-size: 15px; line-height: 1.2; overflow: hidden; }
+  .product-btn .p-image { width: 100%; height: 52px; object-fit: cover; border-radius: 4px; margin-bottom: 6px; }
   .product-btn .p-bottom { display: flex; justify-content: space-between; align-items: flex-end; width: 100%; }
   .product-btn .p-price { font-size: 16px; }
   .product-btn .p-stock { font-size: 12px; color: var(--dark-gray); }
@@ -791,8 +793,11 @@
     border: none; padding: 0; font-size: 14px;
     font-weight: bold; text-decoration: underline;
   }
-  .member-form-grid { align-items: stretch; margin-bottom: 16px; }
-  .member-form-grid > * { flex: 1 1 150px; }
+  .member-form-grid { align-items: flex-end; margin-bottom: 16px; }
+  .member-form-grid > label { flex: 1 1 150px; min-width: 0; }
+  .member-form-grid > label input,
+  .member-form-grid > label select { width: 100%; min-width: 0; box-sizing: border-box; }
+  .member-form-grid > button { flex: 0 0 auto; align-self: flex-end; white-space: nowrap; }
   .member-stat-grid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 10px; margin: 12px 0;
@@ -1514,6 +1519,13 @@
         <div class="v107-subtitle">価格・在庫の追加設定</div>
         <input type="number" id="prod-member-price" placeholder="会員価格（任意）">
         <label style="display:flex; flex-direction:column; gap:4px;">在庫警告数（この個数を下回ったら警告）<input type="number" id="prod-low-stock" min="0" placeholder="任意（空欄は5個）"></label>
+        <label style="display:flex; flex-direction:column; gap:4px;">原価（1個あたり・任意）<input type="number" id="prod-cost-price" min="0" placeholder="粗利の計算に使います"></label>
+        <div class="v107-subtitle">商品画像</div>
+        <div style="grid-column:1/-1; display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+          <img id="prod-image-preview" alt="商品画像" class="hidden" style="width:72px; height:52px; object-fit:cover; border:1px solid var(--border); border-radius:4px;">
+          <input type="file" id="prod-image-file" accept="image/*" style="width:auto; max-width:100%;" onchange="v110ImportProductImage(this)">
+          <button type="button" id="prod-image-delete" class="hidden" onclick="v110DeleteProductImage()">画像を削除</button>
+        </div>
         <div class="v107-subtitle">販売設定</div>
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-sold-out" style="width:auto;"> 売り切れにする</label>
         <label style="display:flex; align-items:center; gap:6px;"><input type="checkbox" id="prod-staff-call-required" style="width:auto;"> セルフレジでは店員呼び出し必須</label>
@@ -1679,6 +1691,7 @@
       <h3>レシート・領収書印字情報</h3>
       <div style="display: grid; gap: 10px; margin-top: 10px;">
         <div><label>店舗名</label><input type="text" id="set-store-name"></div>
+        <div><label>郵便番号</label><input type="text" id="set-store-postal-code" inputmode="numeric" placeholder="例: 123-4567" oninput="v110OnPostalCodeInput(this)"><span class="feature-muted" id="postal-code-status" style="margin-left:8px;"></span></div>
         <div><label>住所</label><input type="text" id="set-store-address"></div>
         <div><label>電話番号</label><input type="text" id="set-store-phone"></div>
         <div><label>インボイス登録番号 (T+13桁)</label><input type="text" id="set-invoice-no" placeholder="T1234567890123"></div>
@@ -1722,7 +1735,7 @@
         </label>
       </div>
       <div id="inventory-list-area">
-        <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">※在庫数が少ない商品が上に表示されます。数値を入力して「更新」を押してください。</p>
+        <p style="font-size: 13px; color: var(--dark-gray); margin-bottom: 8px;">※在庫数が少ない商品が上に表示されます。在庫数は数値を入力して「更新」を押してください。在庫警告数は入力すると自動で保存されます（空欄は5個）。</p>
         <section class="feature-panel" style="margin-bottom:12px;">
           <h3>棚卸し</h3>
           <div class="feature-actions">
@@ -1733,10 +1746,30 @@
           <div id="v103-stocktake-area"></div>
         </section>
         <div id="low-stock-panel" class="feature-panel"></div>
+        <section class="feature-panel" style="margin-bottom:12px;">
+          <h3>廃棄・ロス記録</h3>
+          <div class="v107-subtitle" style="margin-top:0;">記録する</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:end;">
+            <label>商品<select id="v110-waste-product" style="width:auto; min-width:160px;"></select></label>
+            <label>個数<input type="number" id="v110-waste-qty" min="1" value="1" style="width:90px;"></label>
+            <label>理由<select id="v110-waste-reason" style="width:auto;">
+              <option value="期限切れ">期限切れ</option>
+              <option value="破損">破損</option>
+              <option value="紛失">紛失</option>
+              <option value="その他">その他</option>
+            </select></label>
+            <label>メモ（任意）<input type="text" id="v110-waste-memo" style="width:160px;"></label>
+            <button type="button" class="primary" onclick="v110RecordWaste()">廃棄・ロスを記録</button>
+          </div>
+          <div class="v107-subtitle">集計</div>
+          <div id="v110-waste-summary"></div>
+          <div class="v107-subtitle">最近の記録</div>
+          <div id="v110-waste-list"></div>
+        </section>
         <div class="v107-subtitle">在庫一覧</div>
         <table>
           <thead>
-            <tr><th>商品名</th><th>カテゴリ</th><th>現在の在庫</th><th>新しい在庫数</th><th>操作</th></tr>
+            <tr><th>商品名</th><th>カテゴリ</th><th>現在の在庫</th><th>新しい在庫数</th><th>在庫警告数</th><th>操作</th></tr>
           </thead>
           <tbody id="admin-inventory-list"></tbody>
         </table>
@@ -2411,7 +2444,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v108";
+  const APP_VERSION = "v110";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -2905,6 +2938,7 @@
   function createDefaultStoreData() {
     return {
       name: "サンプルストア",
+      postalCode: "",
       address: "",
       phone: "",
       invoiceNo: "",
@@ -5571,6 +5605,7 @@
       const rate = normalizeTaxRate(p.taxRate);
       const displayPrice = productUnitPrice(p, activeMember);
       btn.innerHTML = `
+        ${v110ProductImageHtml(p)}
         <div class="p-name">${escapeHtml(p.name)} <span style="font-size:11px; color:var(--dark-gray);">(${rate}%)</span>${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
         <div class="p-bottom">
           <span class="p-price">¥${Number(displayPrice || 0).toLocaleString()}${activeMember && p.memberPrice != null ? " 会員" : ""}</span>
@@ -5641,6 +5676,7 @@
         lineKey: v83LineKey,
         qty: qtyToAdd,
         taxRate: normalizeTaxRate(product.taxRate),
+        costPrice: product.costPrice ?? null,
         discount: null
       });
     }
@@ -9514,6 +9550,7 @@
       <div class="receipt-center receipt-bold" style="font-size: 16px;">${title}</div>
       ${v108StoreLogoHtml()}
       <div class="receipt-center receipt-bold">${escapeHtml(storeData.name)}</div>
+      ${storeData.postalCode ? `<div class="receipt-center">〒${escapeHtml(v110FormatPostalCode(storeData.postalCode))}</div>` : ""}
       ${storeData.address ? `<div class="receipt-center">${escapeHtml(storeData.address)}</div>` : ""}
       ${storeData.phone ? `<div class="receipt-center">TEL: ${escapeHtml(storeData.phone)}</div>` : ""}
       ${storeData.invoiceNo ? `<div class="receipt-center">登録番号: ${escapeHtml(storeData.invoiceNo)}</div>` : ""}
@@ -12371,6 +12408,7 @@
       return `
         <button type="button" ${operating && !soldOut ? "" : "disabled"} style="padding:10px 4px; font-size:13px;"
           onclick="remoteProductClick('${d.id}',decodeURIComponent('${encodeURIComponent(String(p.id))}'))">
+          ${v110ProductImageHtml(p)}
           ${escapeHtml(p.name)}${soldOut ? ` <span style="color:var(--red); font-weight:bold;">売り切れ</span>` : ""}<br>
           ¥${price.toLocaleString()}${member && p.memberPrice != null ? " 会員" : ""}
           ${Array.isArray(p.options) && p.options.length ? `<br><small>オプション</small>` : ""}
@@ -13037,6 +13075,7 @@
       }
       const displayPrice = productUnitPrice(p, null);
       btn.innerHTML = `
+        ${v110ProductImageHtml(p)}
         <div class="p-name">${escapeHtml(p.name)}${soldOut ? ' <span style="color:var(--red); font-weight:bold;">売り切れ</span>' : ""}</div>
         <div class="p-bottom">
           <span class="p-price">¥${Number(displayPrice || 0).toLocaleString()}</span>
@@ -13418,6 +13457,7 @@
           lineKey,
           qty: Number(i.qty || 1),
           taxRate: rate,
+          costPrice: i.costPrice ?? prod?.costPrice ?? null,
           discount: i.discount ? JSON.parse(JSON.stringify(i.discount)) : null,
           v76FromOrderQty: Number(i.qty || 1)
         });
@@ -14255,7 +14295,7 @@
       tr.dataset.prodIdx = String(idx);
       tr.innerHTML = `
         <td><span class="prod-drag-handle" title="長押しでドラッグ並び替え" aria-label="並び替えハンドル">≡</span></td>
-        <td>${escapeHtml(p.name)}${Array.isArray(p.options) && p.options.length ? `<br><small class="feature-muted">オプション ${p.options.length}件</small>` : ""}${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).length ? `<br><small class="feature-muted">${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).join(" / ")}</small>` : ""}</td>
+        <td>${v110ProductImageHtml(p, true)}${escapeHtml(p.name)}${Array.isArray(p.options) && p.options.length ? `<br><small class="feature-muted">オプション ${p.options.length}件</small>` : ""}${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).length ? `<br><small class="feature-muted">${[p.staffCallRequired ? "店員呼び出し必須" : "", v97ProductHiddenFromSelf(p) ? "セルフ非表示" : "", String(p.noticeText || "").trim() ? "表示文字あり" : ""].filter(Boolean).join(" / ")}</small>` : ""}</td>
         <td>${escapeHtml(p.category || "")}</td>
         <td>¥${Number(p.price || 0).toLocaleString()}</td>
         <td>${rate}%</td>
@@ -14949,6 +14989,13 @@
       return alert("在庫警告数を正しく入力してください");
     }
     const lowStockThreshold = lowStockRaw === "" || lowStockRaw == null ? null : Math.floor(Number(lowStockRaw));
+    const costRaw = document.getElementById("prod-cost-price")?.value;
+    if (costRaw !== "" && costRaw != null
+      && (!Number.isFinite(Number(costRaw)) || Number(costRaw) < 0)) {
+      return alert("原価を正しく入力してください");
+    }
+    const costPrice = costRaw === "" || costRaw == null ? null : Math.round(Number(costRaw));
+    const imageDataUrl = v110ProductImageDataUrl || "";
     if (barcode && (storeData.products || []).some(p =>
       p.id !== id && String(p.barcode || "") === barcode)) {
       return alert("同じバーコードの商品が既にあります");
@@ -14969,7 +15016,7 @@
       const target = storeData.products.find(p => p.id === id);
       v99PriceBefore = { price: target?.price, memberPrice: target?.memberPrice ?? null };
       v99PriceTarget = target;
-      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets };
+      const v95FormValues = { name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, costPrice, imageDataUrl, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets };
       if (v95EditProductSnapshot && String(v95EditProductSnapshot.id) === String(id)) {
         // Only fields edited in this form overwrite; fields another
         // terminal changed while the form was open keep their value.
@@ -14990,7 +15037,7 @@
     } else {
       v99PriceTarget = {
         id: "prod_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets
+        name, price, category, stock, taxRate, barcode, options, memberPrice, lowStockThreshold, costPrice, imageDataUrl, soldOut, staffCallRequired, hiddenFromSelf, noticeText, noticeTargets
       };
       storeData.products.push(v99PriceTarget);
     }
@@ -15029,6 +15076,8 @@
     renderProductOptionEditor([]);
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = "";
+    if (document.getElementById("prod-cost-price")) document.getElementById("prod-cost-price").value = "";
+    v110SetProductImageDataUrl("");
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = false;
     if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = false;
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
@@ -15068,8 +15117,8 @@
     return rows;
   }
   window.downloadProductCsvTemplate = () => {
-    const csv = "商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ\n"
-      + "サンプル商品,500,一般,20,4900000000000,10,,5,\n";
+    const csv = "商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価\n"
+      + "サンプル商品,500,一般,20,4900000000000,10,,5,,300\n";
     const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -15082,11 +15131,11 @@
       const s = String(v ?? "");
       return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     };
-    const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ"];
+    const lines = ["商品名,価格,カテゴリ,在庫,バーコード,税率,会員価格,在庫警告数,売り切れ,原価"];
     (storeData.products || []).forEach(p => {
       lines.push([p.name, p.price, p.category || "", p.stock ?? 0, p.barcode || "",
         p.taxRate ?? 10, p.memberPrice ?? "", p.lowStockThreshold ?? "",
-        p.soldOut ? "売り切れ" : ""].map(esc).join(","));
+        p.soldOut ? "売り切れ" : "", p.costPrice ?? ""].map(esc).join(","));
     });
     const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
@@ -15114,7 +15163,7 @@
       barcode: ["バーコード", "バーコード番号", "barcode"],
       taxRate: ["税率", "消費税率", "taxRate", "tax_rate"],
       memberPrice: ["会員価格", "memberPrice"], lowStockThreshold: ["在庫警告数", "lowStockThreshold"],
-      soldOut: ["売り切れ", "soldOut"]
+      soldOut: ["売り切れ", "soldOut"], costPrice: ["原価", "costPrice"]
     };
     const headers = rows[0].map(h => String(h).trim());
     const col = {};
@@ -15144,6 +15193,7 @@
       const taxVal = numOrUndef(get(row, "taxRate"));
       const memberVal = numOrUndef(get(row, "memberPrice"));
       const lowVal = numOrUndef(get(row, "lowStockThreshold"));
+      const costVal = numOrUndef(get(row, "costPrice"));
       const category = get(row, "category");
       const barcode = get(row, "barcode");
       const soldOutRaw = get(row, "soldOut");
@@ -15156,6 +15206,7 @@
           && (taxVal < 0 || taxVal > 100))
         || memberVal === null || (memberVal !== undefined && memberVal < 0)
         || lowVal === null || (lowVal !== undefined && lowVal < 0)
+        || costVal === null || (costVal !== undefined && costVal < 0)
         || (category && v94ReservedCategoryNames.includes(category));
       if (invalid) {
         errors.push(lineNo);
@@ -15177,6 +15228,7 @@
         taxRate: taxVal === undefined ? undefined : taxVal,
         memberPrice: memberVal === undefined ? undefined : Math.round(memberVal),
         lowStockThreshold: lowVal === undefined ? undefined : Math.floor(lowVal),
+        costPrice: costVal === undefined ? undefined : Math.round(costVal),
         soldOut: soldOutRaw === "" ? undefined
           : ["1", "true", "はい", "売り切れ", "○"].includes(soldOutRaw.toLowerCase())
       });
@@ -15238,6 +15290,7 @@
           taxRate: item.taxRate ?? 10,
           memberPrice: item.memberPrice ?? null,
           lowStockThreshold: item.lowStockThreshold ?? null,
+          costPrice: item.costPrice ?? null,
           soldOut: Boolean(item.soldOut)
         };
         storeData.products.push(created);
@@ -15294,6 +15347,8 @@
     renderProductOptionEditor(p.options || []);
     if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = p.memberPrice ?? "";
     if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = p.lowStockThreshold ?? "";
+    if (document.getElementById("prod-cost-price")) document.getElementById("prod-cost-price").value = p.costPrice ?? "";
+    v110SetProductImageDataUrl(p.imageDataUrl || "");
     if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = Boolean(p.soldOut);
     if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = Boolean(p.staffCallRequired);
     if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = Boolean(p.hiddenFromSelf);
@@ -15336,6 +15391,8 @@
       renderProductOptionEditor([]);
       if (document.getElementById("prod-member-price")) document.getElementById("prod-member-price").value = "";
       if (document.getElementById("prod-low-stock")) document.getElementById("prod-low-stock").value = "";
+      if (document.getElementById("prod-cost-price")) document.getElementById("prod-cost-price").value = "";
+      v110SetProductImageDataUrl("");
       if (document.getElementById("prod-sold-out")) document.getElementById("prod-sold-out").checked = false;
       if (document.getElementById("prod-staff-call-required")) document.getElementById("prod-staff-call-required").checked = false;
       if (document.getElementById("prod-hidden-from-self")) document.getElementById("prod-hidden-from-self").checked = false;
@@ -15368,6 +15425,7 @@
   function renderAdminInventory() {
     applyStockVisibilityState();
     renderLowStockPanel();
+    v110RenderWastePanel();
     const tbody = document.getElementById("admin-inventory-list");
     if (!tbody) return;
     tbody.innerHTML = "";
@@ -15380,6 +15438,7 @@
         <td>${escapeHtml(p.category || "")}</td>
         <td style="font-weight:bold;">${p.stock}</td>
         <td><input type="number" id="inv-input-${p.id}" value="${Number(p.stock || 0)}" min="0" style="width: 100px;" ${storeData.stockEnabled ? "" : "disabled"}></td>
+        <td><input type="number" id="inv-low-${p.id}" value="${p.lowStockThreshold ?? ""}" min="0" placeholder="空欄は5個" style="width: 100px;" ${storeData.stockEnabled ? "" : "disabled"} onchange="updateLowStockThresholdFromInventory('${p.id}')"></td>
         <td><button type="button" class="primary" style="padding:4px 10px; font-size:12px;" ${storeData.stockEnabled ? "" : "disabled"} onclick="updateProductStockFromInventory('${p.id}')">更新</button></td>
       `;
       tbody.appendChild(tr);
@@ -15415,6 +15474,40 @@
     renderAdminProducts();
     const v95SavedProd = (storeData.products || []).find(p => p.id === productId);
     alert(`${prod.name} の在庫を ${v95SavedProd ? v95SavedProd.stock : prod.stock} に更新しました。${v95PendingNote(v95SaveResult)}`);
+  };
+
+  // v109: 在庫タブの在庫警告数。商品編集フォームと同じ値を
+  // 編集し、入力すると自動で保存する。空欄は未設定（5個扱い）。
+  window.updateLowStockThresholdFromInventory = async (productId) => {
+    if (!storeData.stockEnabled) return;
+    const inputEl = document.getElementById(`inv-low-${productId}`);
+    if (!inputEl) return;
+    const raw = String(inputEl.value).trim();
+    if (raw !== "" && (!Number.isFinite(Number(raw)) || Number(raw) < 0)) {
+      renderAdminInventory();
+      return alert("在庫警告数を正しく入力してください");
+    }
+    const nextThreshold = raw === "" ? null : Math.floor(Number(raw));
+    const prod = (storeData.products || []).find(p => p.id === productId);
+    if (!prod) return;
+    if ((prod.lowStockThreshold ?? null) === nextThreshold) return;
+    const prevThreshold = prod.lowStockThreshold ?? null;
+    prod.lowStockThreshold = nextThreshold;
+    try {
+      await saveStoreData();
+    } catch (v109Err) {
+      console.error("[updateLowStockThresholdFromInventory]", v109Err);
+      prod.lowStockThreshold = prevThreshold;
+      renderAdminInventory();
+      return alert("在庫警告数を保存できませんでした。通信状態を確認してください。");
+    }
+    // 商品編集フォームで同じ商品を開いている場合はそちらの欄も揃える
+    if (String(document.getElementById("edit-prod-id")?.value || "")
+        === String(productId)) {
+      const formEl = document.getElementById("prod-low-stock");
+      if (formEl) formEl.value = nextThreshold ?? "";
+    }
+    renderAdminInventory();
   };
 
   // 初期化タブ操作（モーダルを開かず管理画面内で完結）
@@ -17725,6 +17818,10 @@ ${counts}
         row[`税率${r}%対象額`] = Math.round(Number(entry.taxableAmount || 0)) * sign;
         row[`税率${r}%内消費税`] = Math.round(Number(entry.taxAmount || 0)) * sign;
       });
+      const v110RowProfit = v110SaleProfit(s);
+      row["原価合計"] = v110RowProfit.cost * sign;
+      row["粗利"] = v110RowProfit.profit * sign;
+      row["原価未登録売上"] = v110RowProfit.unknownSales * sign;
       row["過払い払い戻し額"] = Math.round(Number(s.overpaymentRefundTotal || 0)) * sign;
       row["支払方法"] = s.paymentMethod || "";
       row["キャッシュレス内訳"] = formatCashlessBreakdownText(s, sign);
@@ -17746,6 +17843,7 @@ ${counts}
     const rateSummaryMap = new Map();
     sortedRates.forEach(r => rateSummaryMap.set(r, { rate: r, taxable: 0, tax: 0 }));
     let validSalesCount = 0, totalDiscountSum = 0, totalTaxSum = 0, grandTotalSum = 0;
+    const v110ExcelProfit = { knownSales: 0, cost: 0, profit: 0, unknownSales: 0 };
     const paymentTotals = {};
     targetRows.forEach(s => {
       const sign = saleSign(s);
@@ -17754,6 +17852,11 @@ ${counts}
       totalDiscountSum += sign * Math.round(Number(s.totalDiscount || 0));
       totalTaxSum += sign * Math.round(Number(s.tax || 0));
       grandTotalSum += sign * Math.round(Number(s.grandTotal || 0));
+      const v110SaleP = v110SaleProfit(s);
+      v110ExcelProfit.knownSales += sign * v110SaleP.knownSales;
+      v110ExcelProfit.cost += sign * v110SaleP.cost;
+      v110ExcelProfit.profit += sign * v110SaleP.profit;
+      v110ExcelProfit.unknownSales += sign * v110SaleP.unknownSales;
       const pays = Array.isArray(s.payments) && s.payments.length
         ? s.payments
         : [{ method: s.paymentMethod || "不明", amount: Number(s.grandTotal || 0) }];
@@ -17820,13 +17923,24 @@ ${counts}
         const rate = normalizeTaxRate(item.taxRate);
         const key = `${item.name}__${rate}`;
         if (!productMap.has(key)) {
-          productMap.set(key, { "商品名": item.name, "税率(%)": rate, "販売数量": 0, "商品売上金額(税込)": 0 });
+          productMap.set(key, { "商品名": item.name, "税率(%)": rate, "販売数量": 0, "商品売上金額(税込)": 0, "原価合計": 0, "粗利": 0, "原価未登録売上": 0 });
         }
         const entry = productMap.get(key);
         entry["販売数量"] += Math.round(Number(item.qty || 0))
           * (Number(s.grandTotal || 0) < 0 ? -1 : sign);
         entry["商品売上金額(税込)"] += sign * Math.abs(v76ItemAmounts[v76ItemIdx] || 0)
           * (Number(s.grandTotal || 0) < 0 ? -1 : 1);
+        const v110ItemCost = v110ItemCostPrice(item);
+        const v110ItemAmount = sign * (v76ItemAmounts[v76ItemIdx] || 0);
+        if (v110ItemCost == null) {
+          entry["原価未登録売上"] += v110ItemAmount;
+        } else {
+          const v110ItemCostTotal = sign
+            * (Number(s.grandTotal || 0) < 0 ? -1 : 1)
+            * v110ItemCost * Math.round(Number(item.qty || 0));
+          entry["原価合計"] += v110ItemCostTotal;
+          entry["粗利"] += v110ItemAmount - v110ItemCostTotal;
+        }
       });
     });
 
@@ -17852,6 +17966,10 @@ ${counts}
     const summaryData = [
       { "項目": "有効取引件数", "値": validSalesCount },
       { "項目": "純売上合計(税込)", "値": grandTotalSum },
+      { "項目": "原価合計", "値": v110ExcelProfit.cost },
+      { "項目": "粗利合計（原価登録分）", "値": v110ExcelProfit.profit },
+      { "項目": "粗利率(%)", "値": v110ExcelProfit.knownSales ? Math.round(v110ExcelProfit.profit / v110ExcelProfit.knownSales * 1000) / 10 : 0 },
+      { "項目": "原価未登録売上", "値": v110ExcelProfit.unknownSales },
       { "項目": "総割引・金額調整額合計", "値": totalDiscountSum },
       { "項目": "内消費税合計", "値": totalTaxSum },
       ...sortedRates.map(r => ({
@@ -18574,6 +18692,7 @@ ${counts}
 
   function loadStoreSettingsToForm() {
     document.getElementById("set-store-name").value = storeData.name || "";
+    document.getElementById("set-store-postal-code").value = storeData.postalCode || "";
     document.getElementById("set-store-address").value = storeData.address || "";
     document.getElementById("set-store-phone").value = storeData.phone || "";
     document.getElementById("set-invoice-no").value = storeData.invoiceNo || "";
@@ -18591,7 +18710,7 @@ ${counts}
     v108RenderStoreLogoSettings();
     const passInput = document.getElementById("ops-staff-pass");
     if (passInput) passInput.value = storeData.staffPass || "";
-    v95SnapshotForm("store", ["set-store-name", "set-store-address",
+    v95SnapshotForm("store", ["set-store-name", "set-store-postal-code", "set-store-address",
       "set-store-phone", "set-invoice-no", "set-receipt-footer",
       "set-revenue-stamp-enabled", "set-receipt-discount-names",
       "set-revenue-stamp-mode", "set-revenue-stamp-office"]);
@@ -18835,6 +18954,7 @@ ${counts}
     const v108Autosave = Boolean(v108Options?.autosave);
     const v95Values = {
       name: ["set-store-name", document.getElementById("set-store-name").value.trim()],
+      postalCode: ["set-store-postal-code", document.getElementById("set-store-postal-code").value.trim()],
       address: ["set-store-address", document.getElementById("set-store-address").value.trim()],
       phone: ["set-store-phone", document.getElementById("set-store-phone").value.trim()],
       invoiceNo: ["set-invoice-no", document.getElementById("set-invoice-no").value.trim()],
@@ -23353,9 +23473,13 @@ ${counts}
     // v104: OFFでも在庫警告の中身は表示する（灰色は親エリア側で付く）。
     const rows = (storeData.products || [])
       .map(p => ({ p, threshold: p.lowStockThreshold ?? 5 }))
-      .filter(({ p, threshold }) => p.soldOut || Number(p.stock || 0) <= Number(threshold))
+      .filter(({ p, threshold }) => p.soldOut || Number(p.stock || 0) < Number(threshold))
       .sort((a, b) => Number(a.p.stock || 0) - Number(b.p.stock || 0));
-    panel.innerHTML = `<h3>在庫警告・発注目安</h3>` + (rows.length
+    panel.innerHTML = `<h3>在庫警告・発注目安</h3>
+      <div class="feature-actions" style="margin-bottom:8px;">
+        <button type="button" ${rows.length && storeData.stockEnabled ? "" : "disabled"} onclick="v110PrintOrderList()">発注リスト印刷</button>
+        <button type="button" ${rows.length && storeData.stockEnabled ? "" : "disabled"} onclick="v110DownloadOrderListCsv()">発注リストCSV出力</button>
+      </div>` + (rows.length
       ? rows.map(({ p, threshold }) => `<div style="display:flex; justify-content:space-between; border-bottom:1px solid #ccc; padding:6px 0;">
           <span>${escapeHtml(p.name)}${p.soldOut ? "（売り切れ）" : ""}</span>
           <strong>残り ${Number(p.stock || 0)} / 目安 ${Math.max(0, Number(threshold) * 2 - Number(p.stock || 0))}個</strong>
@@ -23526,6 +23650,8 @@ ${counts}
         staff_qr_enable: "担当者QR有効化",
         staff_qr_disable: "担当者QR無効化",
         stocktake: "棚卸し",
+        waste_record: "廃棄・ロス記録",
+        order_list: "発注リスト出力",
         mobile_order_accepting: "モバイル注文の受付切替",
         call_display_qr_update: "番号呼び出し画面QR更新",
         customer_display_qr_update: "お客様向け表示QR更新",
@@ -24031,7 +24157,7 @@ ${counts}
         <div style="flex:1; min-width:200px;">${legend}</div>
       </div></section>`;
   }
-  function v103RenderReportExtras(date, netSales, cashExpected, paymentTotals, netSalesRows, crossDayRefunds) {
+  function v103RenderReportExtras(date, netSales, cashExpected, paymentTotals, netSalesRows, crossDayRefunds, staffTotals = {}) {
     const record = v103CashRecord(date);
     const setVal = (id, value) => { const el = byId(id); if (el) el.value = value ?? ""; };
     setVal("v103-cash-opening", record.opening);
@@ -24092,7 +24218,9 @@ ${counts}
           ${v103PieChart("支払い方法別（円グラフ）", Object.entries(paymentTotals))}
           ${v103PieChart("カテゴリ別売上（円グラフ）", Object.entries(categoryTotals))}
           ${v103PieChart("税率別売上（円グラフ）", Object.entries(taxTotals))}
-        </div>`);
+          ${v103PieChart("担当者別売上（円グラフ）", Object.entries(staffTotals))}
+        </div>
+        ${v110WasteReportHtml(date)}`);
     }
   }
 
@@ -24351,7 +24479,28 @@ ${counts}
     const earnedPoints = netSalesRows.reduce((s, sale) =>
         s + (Number(sale.grandTotal || 0) < 0 ? -1 : 1) * Number(sale.earnedPoints || 0), 0)
       - v76CrossDayRefunds.reduce((s, sale) => s + Number(sale.earnedPoints || 0), 0);
-    const lowStock = (storeData.products || []).filter(p => storeData.stockEnabled && Number(p.stock || 0) <= Number(p.lowStockThreshold ?? 5));
+    const lowStock = (storeData.products || []).filter(p => storeData.stockEnabled && Number(p.stock || 0) < Number(p.lowStockThreshold ?? 5));
+    // v110: 担当者別売上（記録OFFの売上は「記録なし」にまとめる）
+    const staffTotals = {};
+    const v110AddStaffTotal = (sale, sign) => {
+      const rawName = String(sale.cashier || "").trim();
+      const label = !rawName || rawName === "記録OFF" ? "記録なし" : rawName;
+      staffTotals[label] = (staffTotals[label] || 0)
+        + sign * Math.round(Number(sale.grandTotal || 0));
+    };
+    netSalesRows.forEach(sale => v110AddStaffTotal(sale, 1));
+    v76CrossDayRefunds.forEach(sale => v110AddStaffTotal(sale, -1));
+    // v110: 粗利（原価が登録されている分だけ。未登録分は別に示す）
+    const profitTotals = { knownSales: 0, cost: 0, profit: 0, unknownSales: 0 };
+    const v110AddProfit = (sale, sign) => {
+      const p = v110SaleProfit(sale);
+      profitTotals.knownSales += sign * p.knownSales;
+      profitTotals.cost += sign * p.cost;
+      profitTotals.profit += sign * p.profit;
+      profitTotals.unknownSales += sign * p.unknownSales;
+    };
+    netSalesRows.forEach(sale => v110AddProfit(sale, 1));
+    v76CrossDayRefunds.forEach(sale => v110AddProfit(sale, -1));
 
     body.innerHTML = `
       <div class="report-grid">
@@ -24372,6 +24521,18 @@ ${counts}
         </div>
       </section>
       <div class="feature-grid">
+        <section class="feature-panel" id="v110-staff-report">
+          <h3>担当者別売上</h3>
+          ${Object.entries(staffTotals).sort((a, b) => b[1] - a[1]).map(([name, amount]) => `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(name)}</span><strong>${yen(amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
+          ${storeData.staffTrackingEnabled ? "" : '<p class="feature-muted">担当者記録がOFFのため「記録なし」にまとまっています</p>'}
+        </section>
+        <section class="feature-panel" id="v110-profit-report">
+          <h3>粗利</h3>
+          <div style="display:flex; justify-content:space-between;"><span>粗利（原価登録分）</span><strong>${yen(profitTotals.profit)}</strong></div>
+          <div style="display:flex; justify-content:space-between;"><span>原価合計</span><strong>${yen(profitTotals.cost)}</strong></div>
+          <div style="display:flex; justify-content:space-between;"><span>粗利率</span><strong>${profitTotals.knownSales ? Math.round(profitTotals.profit / profitTotals.knownSales * 1000) / 10 : 0}%</strong></div>
+          ${profitTotals.unknownSales ? `<div style="display:flex; justify-content:space-between;"><span>原価未登録の売上</span><strong>${yen(profitTotals.unknownSales)}</strong></div>` : ""}
+        </section>
         <section class="feature-panel">
           <h3>支払い方法別</h3>
           ${Object.entries(paymentTotals).sort((a, b) => b[1] - a[1]).map(([method, amount]) => `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(method)}</span><strong>${yen(amount)}</strong></div>`).join("") || '<p class="feature-muted">データなし</p>'}
@@ -24395,7 +24556,7 @@ ${counts}
         </section>
       </div>
       <section class="feature-panel">
-        <h3>時間帯別売上</h3>
+        <h3>時間帯別売上（棒グラフ）</h3>
         ${hourly.map((amount, hour) => amount ? `<div class="bar-row"><span>${hour}時</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(amount / maxHourly * 100)}%"></div></div><strong>${yen(amount)}</strong></div>` : "").join("") || '<p class="feature-muted">データなし</p>'}
       </section>`;
     body.dataset.reportDate = targetDate;
@@ -24405,8 +24566,10 @@ ${counts}
     body.dataset.reportBalanceRefundCash = String(v75eMemberCash.refund);
     body.dataset.reportMemberCashUnknown = v75eMemberCash.unknown ? "1" : "";
     body.dataset.reportCounted = counted == null ? "" : String(counted);
+    body.dataset.reportProfit = String(profitTotals.profit);
+    body.dataset.reportStaff = JSON.stringify(staffTotals);
     v103RenderReportExtras(targetDate, netSales, cashExpected,
-      paymentTotals, netSalesRows, v76CrossDayRefunds);
+      paymentTotals, netSalesRows, v76CrossDayRefunds, staffTotals);
   }
   window.renderReportTab = renderReportTab;
 
@@ -24434,11 +24597,314 @@ ${counts}
   };
 
 
+  // ===== v110: 発注リスト・廃棄ロス・商品画像・原価粗利 =====
+  let v110ProductImageDataUrl = "";
+  function v110ProductImageHtml(product, small = false) {
+    const url = String(product?.imageDataUrl || "");
+    if (!url.startsWith("data:image/")) return "";
+    return small
+      ? `<img src="${url}" alt="" style="width:36px; height:28px; object-fit:cover; border-radius:3px; vertical-align:middle; margin-right:6px;">`
+      : `<img class="p-image" src="${url}" alt="">`;
+  }
+  window.v110ProductImageHtml = v110ProductImageHtml;
+  function v110SetProductImageDataUrl(dataUrl) {
+    v110ProductImageDataUrl = String(dataUrl || "").startsWith("data:image/")
+      ? String(dataUrl) : "";
+    const img = document.getElementById("prod-image-preview");
+    const del = document.getElementById("prod-image-delete");
+    if (img) {
+      img.src = v110ProductImageDataUrl;
+      img.classList.toggle("hidden", !v110ProductImageDataUrl);
+    }
+    if (del) del.classList.toggle("hidden", !v110ProductImageDataUrl);
+  }
+  window.v110SetProductImageDataUrl = v110SetProductImageDataUrl;
+  window.v110DeleteProductImage = () => { v110SetProductImageDataUrl(""); };
+  window.v110ImportProductImage = async (input) => {
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            // ボタン表示に十分な大きさまで縮小し、公開データの
+            // 容量を圧迫しないようにする（1商品あたり約70KB以下）。
+            let maxSide = 320;
+            for (let attempt = 0; attempt < 4; attempt++) {
+              const scale = Math.min(1, maxSide / img.naturalWidth,
+                maxSide / img.naturalHeight);
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+              canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+              const ctx = canvas.getContext("2d");
+              ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+              let out = canvas.toDataURL("image/jpeg", 0.82);
+              if (out.length <= 70000) { resolve(out); return; }
+              maxSide = Math.round(maxSide * 0.7);
+            }
+            reject(new Error("too large"));
+          };
+          img.onerror = () => reject(new Error("image load"));
+          img.src = String(reader.result || "");
+        };
+        reader.onerror = () => reject(new Error("file read"));
+        reader.readAsDataURL(file);
+      });
+      v110SetProductImageDataUrl(dataUrl);
+    } catch (e) {
+      console.error("[v110ImportProductImage]", e);
+      alert("画像を取り込めませんでした。別の画像で試してください。");
+    } finally {
+      if (input) input.value = "";
+    }
+  };
+
+  // 発注リスト: 在庫警告（警告数を下回る／売り切れ）の商品を対象に、
+  // 発注数目安は「警告数の2倍まで補充する数」（最低1個）。
+  function v110OrderListRows() {
+    if (!storeData.stockEnabled) return [];
+    return (storeData.products || [])
+      .map(p => ({ p, threshold: Number(p.lowStockThreshold ?? 5) }))
+      .filter(({ p, threshold }) => p.soldOut || Number(p.stock || 0) < threshold)
+      .sort((a, b) => Number(a.p.stock || 0) - Number(b.p.stock || 0))
+      .map(({ p, threshold }) => ({
+        name: p.name || "",
+        category: p.category || "",
+        barcode: p.barcode || "",
+        stock: Number(p.stock || 0),
+        threshold,
+        suggested: Math.max(1, threshold * 2 - Number(p.stock || 0))
+      }));
+  }
+  window.v110OrderListRows = v110OrderListRows;
+  function v110OrderListCsvText() {
+    const esc = (v) => {
+      const t = String(v ?? "");
+      return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+    };
+    const lines = ["商品名,カテゴリ,バーコード,現在の在庫,在庫警告数,発注数目安"];
+    v110OrderListRows().forEach(r => {
+      lines.push([r.name, r.category, r.barcode, r.stock, r.threshold,
+        r.suggested].map(esc).join(","));
+    });
+    return "\uFEFF" + lines.join("\n");
+  }
+  window.v110OrderListCsvText = v110OrderListCsvText;
+  window.v110DownloadOrderListCsv = () => {
+    if (!v110OrderListRows().length) return alert("発注対象の商品がありません");
+    const blob = new Blob([v110OrderListCsvText()],
+      { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `rapireji-order-list-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    writeAuditLog("order_list", `CSV出力 ${v110OrderListRows().length}件`);
+  };
+  window.v110PrintOrderList = () => {
+    const rows = v110OrderListRows();
+    if (!rows.length) return alert("発注対象の商品がありません");
+    byId("print-area").innerHTML = `
+      <div class="receipt-center receipt-bold" style="font-size:16px;">発注リスト</div>
+      <div class="receipt-center">${escapeHtml(storeData.name || "")}</div>
+      <div class="receipt-center">${new Date().toLocaleString("ja-JP")}</div>
+      <div class="receipt-line"></div>
+      ${rows.map(r => `<div class="receipt-row"><span>${escapeHtml(r.name)}${r.category ? `（${escapeHtml(r.category)}）` : ""}</span><span>残り${r.stock} / 発注目安 ${r.suggested}個</span></div>`).join("")}
+      <div class="receipt-line"></div>
+      <div>発注数目安は在庫警告数の2倍まで補充する数です。</div>`;
+    window.print();
+    writeAuditLog("order_list", `印刷 ${rows.length}件`);
+  };
+
+  // 廃棄・ロス: 理由付きで在庫を減らし、棚卸しの差異とは分けて
+  // 記録・集計する。売上・粗利には含めない。
+  function v110WasteRecords() {
+    return Array.isArray(storeData.wasteRecords) ? storeData.wasteRecords : [];
+  }
+  function v110RenderWastePanel() {
+    const select = document.getElementById("v110-waste-product");
+    if (!select) return;
+    const prev = select.value;
+    select.innerHTML = (storeData.products || []).map(p =>
+      `<option value="${escapeHtml(String(p.id))}">${escapeHtml(p.name)}（残り ${Number(p.stock || 0)}）</option>`).join("");
+    if (prev && (storeData.products || []).some(p => String(p.id) === prev)) {
+      select.value = prev;
+    }
+    const records = v110WasteRecords();
+    const byReason = {};
+    let totalQty = 0, totalCost = 0, unknownQty = 0;
+    records.forEach(r => {
+      const qty = Math.max(0, Number(r.qty || 0));
+      totalQty += qty;
+      const entry = byReason[r.reason || "その他"]
+        || (byReason[r.reason || "その他"] = { qty: 0, cost: 0 });
+      entry.qty += qty;
+      if (r.costPrice == null) unknownQty += qty;
+      else { entry.cost += qty * Number(r.costPrice); totalCost += qty * Number(r.costPrice); }
+    });
+    const summary = document.getElementById("v110-waste-summary");
+    if (summary) {
+      summary.innerHTML = records.length
+        ? Object.entries(byReason).map(([reason, v]) =>
+            `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(reason)}</span><strong>${v.qty}個 / 原価 ${yen(v.cost)}</strong></div>`).join("")
+          + `<div style="display:flex; justify-content:space-between; font-weight:bold;"><span>合計</span><span>${totalQty}個 / 原価 ${yen(totalCost)}${unknownQty ? `（原価未登録 ${unknownQty}個）` : ""}</span></div>`
+        : '<p class="feature-muted">廃棄・ロスの記録はありません</p>';
+    }
+    const list = document.getElementById("v110-waste-list");
+    if (list) {
+      list.innerHTML = records.length
+        ? [...records].slice(-10).reverse().map(r =>
+            `<div style="display:flex; justify-content:space-between; gap:8px; padding:4px 0; border-bottom:1px dashed #bbb;">
+              <span>${r.createdAt ? new Date(r.createdAt).toLocaleString("ja-JP") : ""} ${escapeHtml(r.name || "")} ×${Number(r.qty || 0)}（${escapeHtml(r.reason || "その他")}）${r.memo ? ` ${escapeHtml(r.memo)}` : ""}</span>
+              <span>${escapeHtml(r.cashier || "")}</span>
+            </div>`).join("")
+        : '<p class="feature-muted">記録はありません</p>';
+    }
+  }
+  window.v110RenderWastePanel = v110RenderWastePanel;
+  window.v110RecordWaste = async () => {
+    if (!storeData.stockEnabled) return alert("在庫管理がOFFです");
+    const productId = document.getElementById("v110-waste-product")?.value || "";
+    const qtyRaw = document.getElementById("v110-waste-qty")?.value;
+    const qty = Math.floor(Number(qtyRaw));
+    const reason = document.getElementById("v110-waste-reason")?.value || "その他";
+    const memo = String(document.getElementById("v110-waste-memo")?.value || "").trim();
+    const product = (storeData.products || []).find(p => String(p.id) === productId);
+    if (!product) return alert("商品を選んでください");
+    if (String(qtyRaw).trim() === "" || !Number.isFinite(qty) || qty <= 0) {
+      return alert("個数を正しく入力してください");
+    }
+    if (qty > Number(product.stock || 0)) {
+      return alert(`在庫（${Number(product.stock || 0)}個）より多くは記録できません`);
+    }
+    if (!confirm(`${product.name} を ${qty}個、理由「${reason}」で廃棄・ロスとして記録し、在庫を減らしますか？`)) return;
+    const prevStock = Number(product.stock || 0);
+    const prevRecords = v110WasteRecords();
+    product.stock = prevStock - qty;
+    storeData.wasteRecords = [...prevRecords, {
+      id: "waste_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+      productId: product.id,
+      name: product.name,
+      qty,
+      reason,
+      memo,
+      costPrice: product.costPrice ?? null,
+      cashier: getActiveCashierName(),
+      createdAt: new Date().toISOString()
+    }].slice(-500);
+    try {
+      await saveStoreData();
+    } catch (e) {
+      console.error("[v110RecordWaste]", e);
+      product.stock = prevStock;
+      storeData.wasteRecords = prevRecords;
+      renderAdminInventory();
+      return alert("廃棄・ロスを保存できませんでした。通信状態を確認してください。");
+    }
+    writeAuditLog("waste_record",
+      `${product.name} ×${qty}（${reason}）${memo ? ` ${memo}` : ""}`);
+    const memoEl = document.getElementById("v110-waste-memo");
+    if (memoEl) memoEl.value = "";
+    renderAdminInventory();
+    renderAdminProducts();
+    renderProducts();
+    alert(`${product.name} の廃棄・ロスを記録しました（残り ${Number(product.stock || 0)}個）。`);
+  };
+  function v110WasteReportHtml(date) {
+    const records = v110WasteRecords().filter(r =>
+      r.createdAt && localDateKey(new Date(r.createdAt)) === date);
+    if (!records.length) return "";
+    const byReason = {};
+    records.forEach(r => {
+      const entry = byReason[r.reason || "その他"]
+        || (byReason[r.reason || "その他"] = { qty: 0, cost: 0 });
+      entry.qty += Math.max(0, Number(r.qty || 0));
+      if (r.costPrice != null) entry.cost += Number(r.qty || 0) * Number(r.costPrice);
+    });
+    return `<section class="feature-panel" id="v110-waste-report" style="margin-top:18px;">
+      <h3>廃棄・ロス（対象日）</h3>
+      ${Object.entries(byReason).map(([reason, v]) =>
+        `<div style="display:flex; justify-content:space-between;"><span>${escapeHtml(reason)}</span><strong>${v.qty}個 / 原価 ${yen(v.cost)}</strong></div>`).join("")}
+    </section>`;
+  }
+
+  // 原価・粗利: 販売時点に控えた原価を優先し、無い旧記録は
+  // 現在の商品原価で補う。原価未登録分は粗利に入れず別に示す。
+  function v110ItemCostPrice(item) {
+    if (item?.costPrice != null && Number.isFinite(Number(item.costPrice))) {
+      return Math.round(Number(item.costPrice));
+    }
+    const product = (storeData.products || []).find(p => p.id === item?.productId);
+    return product?.costPrice != null && Number.isFinite(Number(product.costPrice))
+      ? Math.round(Number(product.costPrice)) : null;
+  }
+  window.v110ItemCostPrice = v110ItemCostPrice;
+  function v110SaleProfit(sale) {
+    const amounts = v76SaleItemNetAmounts(sale);
+    const sign = Number(sale?.grandTotal || 0) < 0 ? -1 : 1;
+    let knownSales = 0, cost = 0, unknownSales = 0;
+    (sale?.items || []).forEach((item, idx) => {
+      const amount = amounts[idx] || 0;
+      const unitCost = v110ItemCostPrice(item);
+      if (unitCost == null) { unknownSales += amount; return; }
+      knownSales += amount;
+      cost += sign * unitCost * Math.round(Number(item.qty || 0));
+    });
+    return { knownSales, cost, profit: knownSales - cost, unknownSales };
+  }
+  window.v110SaleProfit = v110SaleProfit;
+
+  // 郵便番号から住所を引く（zipcloud）。失敗したら手入力のまま。
+  function v110FormatPostalCode(value) {
+    const digits = String(value || "").replace(/[^0-9]/g, "");
+    return digits.length === 7
+      ? `${digits.slice(0, 3)}-${digits.slice(3)}`
+      : String(value || "").trim();
+  }
+  window.v110FormatPostalCode = v110FormatPostalCode;
+  let v110PostalTimer = null;
+  let v110PostalLastCode = "";
+  window.v110OnPostalCodeInput = (input) => {
+    const digits = String(input?.value || "").replace(/[^0-9]/g, "");
+    clearTimeout(v110PostalTimer);
+    if (digits.length !== 7) return;
+    v110PostalTimer = setTimeout(() => window.v110LookupPostalCode(digits), 400);
+  };
+  window.v110LookupPostalCode = async (digits) => {
+    const code = String(digits || "").replace(/[^0-9]/g, "");
+    if (code.length !== 7 || code === v110PostalLastCode) return false;
+    const status = document.getElementById("postal-code-status");
+    if (status) status.textContent = "住所を検索中です…";
+    try {
+      const res = await fetch(
+        `https://zipcloud.ibsnet.co.jp/api/search?zipcode=${code}`);
+      const data = await res.json();
+      const hit = data?.results?.[0];
+      if (!hit) throw new Error("not found");
+      const address = `${hit.address1 || ""}${hit.address2 || ""}${hit.address3 || ""}`;
+      const addressEl = document.getElementById("set-store-address");
+      if (addressEl) addressEl.value = address;
+      v110PostalLastCode = code;
+      if (status) status.textContent = "";
+      // 住所欄は上書き可能なまま。自動保存で保存する。
+      v108ScheduleAutosave("store", 100);
+      return true;
+    } catch (e) {
+      console.error("[v110LookupPostalCode]", e);
+      if (status) {
+        status.textContent = "住所を取得できませんでした。手入力してください";
+      }
+      return false;
+    }
+  };
+
   // Public mirror: never publish staffPass, staff settings, raw QR tokens or
   // device settings to customer/display devices.
   async function publicStoreData() {
     const fields = [
-      "name", "address", "phone", "invoiceNo", "receiptFooter",
+      "name", "postalCode", "address", "phone", "invoiceNo", "receiptFooter",
       "stockEnabled", "pointCardEnabled", "balanceCardEnabled", "pointRatePercent",
       "products", "categories", "paymentMethods", "selfCheckoutPaymentMethods",
       "presetDiscounts", "autoDiscounts", "autoDiscountExcludedCategories",
@@ -24454,6 +24920,14 @@ ${counts}
     fields.forEach(field => {
       if (storeData[field] !== undefined) data[field] = storeData[field];
     });
+    // v110: 原価はお客様側（モバイル注文）に見せない。
+    // 商品画像はモバイル注文のボタン表示に使うので残す。
+    if (Array.isArray(data.products)) {
+      data.products = data.products.map(p => {
+        const { costPrice, ...rest } = p || {};
+        return rest;
+      });
+    }
     data.mobileOrderQrTokenHash = storeData.mobileOrderQrToken
       ? await hashText(storeData.mobileOrderQrToken)
       : "";
@@ -24588,7 +25062,7 @@ ${counts}
     "renewCustomerDisplayQr", "renewSelfMonitorQr",
     "executeMemberCharge", "executeChargeFromModal",
     "toggleCashlessSettlement", "syncPosOfflineQueue",
-    "v108DeleteStoreLogo"
+    "v108DeleteStoreLogo", "v110RecordWaste", "v110DeleteProductImage"
   ];
   let v108LastClickedButton = null;
   document.addEventListener("click", (event) => {
@@ -24642,7 +25116,7 @@ ${counts}
     store: {
       statusId: "autosave-store-status",
       save: () => window.saveStoreSettings({ autosave: true }),
-      ids: ["set-store-name", "set-store-address", "set-store-phone",
+      ids: ["set-store-name", "set-store-postal-code", "set-store-address", "set-store-phone",
         "set-invoice-no", "set-receipt-footer", "set-revenue-stamp-enabled",
         "set-receipt-discount-names", "set-revenue-stamp-mode",
         "set-revenue-stamp-office"]
