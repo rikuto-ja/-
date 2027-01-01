@@ -2149,6 +2149,7 @@
           </div>
         </section>
       </div>
+      <div id="qr-trademark-note" style="font-size:11px; color:var(--dark-gray); margin-top:16px;">QRコードは株式会社デンソーウェーブの登録商標です。</div>
     </div>
 
 
@@ -2629,7 +2630,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v125";
+  const APP_VERSION = "v126";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
