@@ -828,6 +828,12 @@
   .order-column { border:2px solid var(--border); border-radius:8px; padding:10px; background:var(--gray); min-height:120px; }
   .order-card { background:#fff; border:2px solid var(--border); border-radius:8px; padding:10px; margin:10px 0; }
   .order-card.ready { outline:4px solid #111; }
+  .order-card.v112-elapsed-warn { border-color:#d9a400; background:#fff8db; }
+  .order-card.v112-elapsed-late { border-color:var(--red); background:#fff1f1; }
+  .order-card.v112-recall-due { outline:4px solid var(--red); }
+  .v112-board-item-row { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:3px 0; }
+  .v112-board-item-row .feature-actions { flex-shrink:0; }
+  .v112-board-item-row button { padding:4px 8px; font-size:12px; }
   .order-code-big { font-size:34px; font-weight:bold; line-height:1; }
   .order-items { font-size:14px; line-height:1.55; margin:8px 0; }
   .report-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin:12px 0; }
@@ -1898,7 +1904,23 @@
             <option value="product">商品ごと</option>
             <option value="category">カテゴリごと</option>
             <option value="option">オプションごと</option>
+            <option value="each">1個ごと</option>
           </select></label>
+          <label>担当区域の分け方 <select id="feature-order-board-staff-unit" style="width:auto;">
+            <option value="category">カテゴリごと</option>
+            <option value="product">商品ごと</option>
+            <option value="option">オプションごと</option>
+          </select></label>
+          <label>注文ボードの並び順 <select id="feature-order-board-sort" style="width:auto;">
+            <option value="received">受付順</option>
+            <option value="pickup">受取希望時刻順</option>
+            <option value="elapsed">経過時間順</option>
+          </select></label>
+          <label><input type="checkbox" id="feature-order-board-each-check" style="width:auto;"> 注文ごと表示でも1個ずつ準備開始・「できた」を付ける</label>
+          <label><input type="checkbox" id="feature-order-board-auto-call" style="width:auto;"> 全てできたら自動で呼び出す</label>
+          <label><input type="checkbox" id="feature-order-board-elapsed-color" style="width:auto;"> 経過時間でカードの色を変える（10分で黄色、20分で赤）</label>
+          <label>再呼び出しの目安（分、0で表示しない） <input type="number" id="feature-order-board-recall-minutes" min="0" placeholder="0"></label>
+          <label><input type="checkbox" id="feature-order-board-ticket-print" style="width:auto;"> 注文票の印刷ボタンを出す</label>
           <div class="v107-subtitle">受け取り</div>
           <label><input type="checkbox" id="feature-pickup-time" style="width:auto;"> 受取時間指定を使う</label>
           <label>目安待ち時間（分） <input type="number" id="feature-wait-minutes" min="0" placeholder="0"></label>
@@ -2257,12 +2279,13 @@
       <div id="order-board-summary" class="feature-muted"></div>
     </div>
     <div class="feature-actions">
-      <label>担当カテゴリ <select id="order-board-staff-category" style="width:auto;" onchange="v111SetBoardStaffCategory(this.value)"><option value="">すべて</option></select></label>
+      <label>担当区域 <select id="order-board-staff-category" style="width:auto;" onchange="v112SetBoardStaffArea(this.value)"><option value="">すべて</option></select></label>
       <button type="button" onclick="refreshOrderBoard()">再読み込み</button>
       <button type="button" class="primary" onclick="closeOrderBoardToPos()">POSに戻る</button>
     </div>
   </div>
   <p class="feature-muted" style="margin:12px 0;">受付・準備中・呼び出し中のモバイル注文を管理します。</p>
+  <div id="order-board-area-badges" class="feature-actions" style="margin:0 0 12px;"></div>
   <div id="order-board-body" class="order-board-grid"></div>
 </div>
 
@@ -2466,7 +2489,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v111";
+  const APP_VERSION = "v112";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -3000,6 +3023,13 @@
       orderCallDisplayEnabled: false,
       orderBoardEnabled: false,
       orderBoardUnit: "order",
+      orderBoardStaffUnit: "category",
+      orderBoardSort: "received",
+      orderBoardEachCheck: false,
+      orderBoardAutoCall: false,
+      orderBoardElapsedColor: false,
+      orderBoardRecallMinutes: 0,
+      orderBoardTicketPrint: false,
       productOptionsEnabled: true,
       pickupTimeEnabled: false,
       pickupSlotLimit: 0,
@@ -21452,7 +21482,15 @@ ${counts}
   function orderCardHtml(order, v111Opts = {}) {
     const expired = order.paymentStatus === "unpaid" && order.expiresAt
       && new Date(order.expiresAt).getTime() < Date.now();
-    const items = (v111Opts.items || order.items || []).map(i => `
+    const v112Entries = v111Opts.entries
+      || v112OrderEntries(order).filter(entry =>
+        !v111Opts.items || v111Opts.items.includes(entry.item));
+    const v112ShowRows = Boolean(v111Opts.entries)
+      || (storeData.orderBoardEachCheck
+        && ["pending", "preparing"].includes(order.status));
+    const items = v112ShowRows
+      ? v112ItemRowsHtml(order, v112Entries)
+      : (v111Opts.items || order.items || []).map(i => `
       <div>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</div>`).join("");
     const actions = [];
     if (!v111Opts.hideActions && order.status === "pending") actions.push(`<button type="button" data-order-action="prepare" data-order-id="${escapeHtml(order.id)}">準備開始</button>`);
@@ -21462,6 +21500,13 @@ ${counts}
       if (order.paymentStatus === "paid") {
         actions.push(`<button type="button" class="primary" data-order-action="handover" data-order-id="${escapeHtml(order.id)}">受け取り完了</button>`);
       }
+    }
+    if (storeData.orderBoardEachCheck && !v111Opts.hideActions
+        && order.status === "preparing" && !v112AllDone(order)) {
+      actions.push(`<button type="button" data-order-action="done-unit" data-order-id="${escapeHtml(order.id)}" data-unit-key="order" data-unit-label="注文全体">まとめてできた</button>`);
+    }
+    if (storeData.orderBoardTicketPrint) {
+      actions.push(`<button type="button" data-order-action="print-ticket" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(v111Opts.groupKey || "")}" data-unit-label="${escapeHtml(v111Opts.groupLabel || "")}">注文票印刷</button>`);
     }
     if (!v111Opts.hideActions) {
       const loadDisabled = order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId;
@@ -21473,7 +21518,7 @@ ${counts}
       actions.push(`<button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${cancelLabel}</button>`);
     }
     return `
-      <article class="order-card ${order.status === "ready" ? "ready" : ""}">
+      <article class="order-card ${order.status === "ready" ? "ready" : ""} ${v112ElapsedClass(order)} ${v112RecallDue(order) ? "v112-recall-due" : ""}">
         <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
           <div class="order-code-big">${escapeHtml(order.orderCode || "----")}</div>
           <div style="text-align:right;">
@@ -21490,83 +21535,273 @@ ${counts}
           合計 ${yen(order.totalAmount)} / 受取目安 ${order.pickupAt ? new Date(order.pickupAt).toLocaleTimeString("ja-JP", {hour:"2-digit", minute:"2-digit"}) : "-"}
           ${expired ? ' / <strong style="color:var(--red);">期限切れ</strong>' : ""}
         </div>
+        ${v112BoardProgressHtml(order, v112Entries)}
+        ${v112RecallDue(order) ? '<div style="color:var(--red); font-weight:bold;">再呼び出しの目安を過ぎています</div>' : ""}
         <div class="feature-actions" style="margin-top:10px;">${actions.join("")}</div>
       </article>`;
   }
 
-  // v111: 注文ボードの単位と担当カテゴリ。
-  // 準備開始済みの単位は注文の boardPreparedUnits に記録し、
-  // 全商品がどれかの単位で準備開始済みになったら注文全体を
-  // 準備中にする（在庫引き・精算はその時点で一度だけ）。
-  let v111BoardStaffCategory = "";
+  // v112: 注文ボードの単位・担当区域・1個ずつチェック。
+  // 準備開始は boardPreparedCounts、「できた」は boardDoneCounts に
+  // 商品行ごとの個数で記録する。v111の boardPreparedUnits は
+  // 読み取り時に全個数へ換算し、書き込み時に個数へ一本化する。
+  // 全商品の準備開始が揃ったら従来の prepareOrder を一度だけ呼ぶので、
+  // 在庫引き・事前支払い精算のタイミングは変わらない。
+  let v112BoardStaffArea = "";
   try {
-    v111BoardStaffCategory = localStorage.getItem(
-      "rapireji_board_staff_category") || "";
+    v112BoardStaffArea = localStorage.getItem(
+      "rapireji_board_staff_area") || "";
+    if (!v112BoardStaffArea) {
+      const legacy = localStorage.getItem(
+        "rapireji_board_staff_category") || "";
+      if (legacy) {
+        v112BoardStaffArea = `category:${encodeURIComponent(legacy)}`;
+      }
+    }
   } catch (_) {}
-  window.v111SetBoardStaffCategory = (value) => {
-    v111BoardStaffCategory = String(value || "");
+  function v112ParseStaffArea(value = v112BoardStaffArea) {
+    const text = String(value || "");
+    const at = text.indexOf(":");
+    if (at < 0) return null;
+    const type = text.slice(0, at);
+    if (!["category", "product", "option"].includes(type)) return null;
+    let raw = text.slice(at + 1);
+    try { raw = decodeURIComponent(raw); } catch (_) {}
+    return raw ? { type, raw } : null;
+  }
+  window.v112SetBoardStaffArea = (value) => {
+    v112BoardStaffArea = String(value || "");
     try {
+      localStorage.setItem("rapireji_board_staff_area",
+        v112BoardStaffArea);
+      const parsed = v112ParseStaffArea();
       localStorage.setItem("rapireji_board_staff_category",
-        v111BoardStaffCategory);
+        parsed?.type === "category" ? parsed.raw : "");
     } catch (_) {}
     renderOrderBoard();
   };
+  // v111互換: カテゴリ名そのものを渡す旧呼び出し。
+  window.v111SetBoardStaffCategory = (value) => {
+    window.v112SetBoardStaffArea(value
+      ? `category:${encodeURIComponent(String(value))}` : "");
+  };
   function v111OrderBoardUnit() {
-    return ["order", "product", "category", "option"]
+    return ["order", "product", "category", "option", "each"]
       .includes(storeData.orderBoardUnit)
       ? storeData.orderBoardUnit : "order";
   }
   window.v111OrderBoardUnit = v111OrderBoardUnit;
+  window.v112OrderBoardUnit = v111OrderBoardUnit;
+  function v112BoardStaffUnit() {
+    return ["category", "product", "option"]
+      .includes(storeData.orderBoardStaffUnit)
+      ? storeData.orderBoardStaffUnit : "category";
+  }
+  window.v112BoardStaffUnit = v112BoardStaffUnit;
   function v111ItemCategory(item) {
     const product = (storeData.products || [])
       .find(p => p.id === item?.productId);
     return String(product?.category || item?.category || "").trim()
       || "未分類";
   }
-  function v111ItemUnitKeys(item) {
+  function v112AreaOfItem(item, type) {
+    if (type === "product") {
+      return {
+        raw: String(item?.productId || item?.name || ""),
+        label: String(item?.name || "")
+      };
+    }
+    if (type === "option") {
+      const label = cartItemOptionText(item) || "オプションなし";
+      return { raw: label, label };
+    }
+    const label = v111ItemCategory(item);
+    return { raw: label, label };
+  }
+  function v112OrderEntries(order) {
+    const seen = new Map();
+    return (order?.items || []).map((item, index) => {
+      const signature = JSON.stringify([
+        item?.productId || "", item?.name || "",
+        cartItemOptionText(item), item?.note || ""]);
+      const occurrence = seen.get(signature) || 0;
+      seen.set(signature, occurrence + 1);
+      return {
+        item,
+        index,
+        qty: Math.max(0, Math.floor(Number(item?.qty || 0))),
+        key: `${encodeURIComponent(signature)}#${occurrence}`
+      };
+    });
+  }
+  window.v112OrderEntries = v112OrderEntries;
+  function v112LegacyPrepared(order, item) {
+    const done = new Set(Array.isArray(order?.boardPreparedUnits)
+      ? order.boardPreparedUnits : []);
     return [
       `product:${item?.productId || item?.name || ""}`,
       `category:${v111ItemCategory(item)}`,
       `option:${cartItemOptionText(item) || "オプションなし"}`
-    ];
+    ].some(key => done.has(key));
   }
-  function v111ItemPrepared(order, item) {
-    const done = new Set(Array.isArray(order?.boardPreparedUnits)
-      ? order.boardPreparedUnits : []);
-    return v111ItemUnitKeys(item).some(key => done.has(key));
+  function v112CountOf(order, entry, kind) {
+    const field = kind === "done"
+      ? "boardDoneCounts" : "boardPreparedCounts";
+    const counts = order?.[field];
+    if (counts && typeof counts === "object"
+        && counts[entry.key] !== undefined) {
+      return Math.min(entry.qty,
+        Math.max(0, Math.floor(Number(counts[entry.key]) || 0)));
+    }
+    if (kind === "prepared" && v112LegacyPrepared(order, entry.item)) {
+      return entry.qty;
+    }
+    return 0;
   }
-  function v111BoardUnitGroups(order) {
-    const unit = v111BoardStaffCategory ? "category" : v111OrderBoardUnit();
+  window.v112PreparedCount = (order, entry) =>
+    v112CountOf(order, entry, "prepared");
+  window.v112DoneCount = (order, entry) =>
+    v112CountOf(order, entry, "done");
+  function v112EntriesProgress(order, entries, kind) {
+    return {
+      done: entries.reduce(
+        (sum, entry) => sum + v112CountOf(order, entry, kind), 0),
+      total: entries.reduce((sum, entry) => sum + entry.qty, 0)
+    };
+  }
+  function v112AllPrepared(order) {
+    const entries = v112OrderEntries(order);
+    const progress = v112EntriesProgress(order, entries, "prepared");
+    return progress.total > 0 && progress.done >= progress.total;
+  }
+  function v112AllDone(order) {
+    const entries = v112OrderEntries(order);
+    const progress = v112EntriesProgress(order, entries, "done");
+    return progress.total > 0 && progress.done >= progress.total;
+  }
+  window.v112AllPrepared = v112AllPrepared;
+  window.v112AllDone = v112AllDone;
+  function v112StaffEntries(order) {
+    const area = v112ParseStaffArea();
+    const entries = v112OrderEntries(order);
+    if (!area) return entries;
+    return entries.filter(entry =>
+      v112AreaOfItem(entry.item, area.type).raw === area.raw);
+  }
+  function v112BoardGroups(order) {
+    const area = v112ParseStaffArea();
+    const entries = v112StaffEntries(order);
+    let unit = v111OrderBoardUnit();
+    if (unit === "order" && area) unit = area.type;
     const groups = new Map();
-    (order.items || []).forEach(item => {
-      if (v111BoardStaffCategory
-          && v111ItemCategory(item) !== v111BoardStaffCategory) return;
+    entries.forEach(entry => {
       let key, label;
-      if (unit === "product") {
-        key = `product:${item.productId || item.name || ""}`;
-        label = item.name || "";
-      } else if (unit === "category") {
-        label = v111ItemCategory(item);
-        key = `category:${label}`;
-      } else if (unit === "option") {
-        label = cartItemOptionText(item) || "オプションなし";
-        key = `option:${label}`;
-      } else {
+      if (unit === "each") {
+        key = `each:${entry.key}`;
+        label = entry.item.name || "";
+      } else if (unit === "order") {
         key = "order";
         label = "注文全体";
+      } else {
+        const areaValue = v112AreaOfItem(entry.item, unit);
+        key = `${unit}:${areaValue.raw}`;
+        label = areaValue.label;
       }
-      if (!groups.has(key)) groups.set(key, { key, label, items: [] });
-      groups.get(key).items.push(item);
+      if (!groups.has(key)) {
+        groups.set(key, { key, label, entries: [], items: [] });
+      }
+      groups.get(key).entries.push(entry);
+      groups.get(key).items.push(entry.item);
     });
     return [...groups.values()];
   }
-  window.v111BoardUnitGroups = v111BoardUnitGroups;
-  function v111UnitCardHtml(order, group, groupCount, doneCount) {
-    const done = group.items.every(item => v111ItemPrepared(order, item));
-    const items = group.items.map(i => `
-      <div>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</div>`).join("");
+  window.v112BoardGroups = v112BoardGroups;
+  window.v111BoardUnitGroups = v112BoardGroups;
+  function v112DoneControlsEnabled() {
+    return Boolean(storeData.orderBoardEachCheck)
+      || v111OrderBoardUnit() !== "order"
+      || Boolean(v112ParseStaffArea());
+  }
+  function v112ItemRowsHtml(order, entries) {
+    const kind = order.status === "pending" ? "prepared"
+      : order.status === "preparing" ? "done" : "";
+    const showControls = Boolean(kind) && (kind === "prepared"
+      ? Boolean(storeData.orderBoardEachCheck)
+        || v111OrderBoardUnit() !== "order"
+        || Boolean(v112ParseStaffArea())
+      : v112DoneControlsEnabled());
+    return entries.map(entry => {
+      const item = entry.item;
+      const count = kind ? v112CountOf(order, entry, kind) : 0;
+      const action = kind === "prepared" ? "prepare-each" : "done-each";
+      const undoAction = kind === "prepared"
+        ? "undo-prepare-each" : "undo-done-each";
+      const buttonLabel = kind === "prepared"
+        ? "1個準備開始" : "1個できた";
+      const controls = showControls ? `
+        <span class="feature-actions">
+          ${count > 0 ? `<button type="button" data-order-action="${undoAction}" data-order-id="${escapeHtml(order.id)}" data-entry-key="${escapeHtml(entry.key)}">戻す</button>` : ""}
+          ${count < entry.qty ? `<button type="button" data-order-action="${action}" data-order-id="${escapeHtml(order.id)}" data-entry-key="${escapeHtml(entry.key)}">${buttonLabel}</button>` : ""}
+        </span>` : "";
+      const progress = kind
+        ? `<small> ${kind === "prepared" ? "準備開始" : "できた"} ${count}/${entry.qty}個</small>`
+        : "";
+      return `
+      <div class="v112-board-item-row">
+        <div>${escapeHtml(item.name)} ×${item.qty}${progress}${cartItemOptionText(item) ? `<br><small>${escapeHtml(cartItemOptionText(item))}</small>` : ""}${item.note ? `<br><small>${escapeHtml(item.note)}</small>` : ""}</div>
+        ${controls}
+      </div>`;
+    }).join("");
+  }
+  window.v112ItemRowsHtml = v112ItemRowsHtml;
+  function v112BoardProgressHtml(order, entries) {
+    if (!["pending", "preparing"].includes(order.status)) return "";
+    if (!storeData.orderBoardEachCheck
+        && v111OrderBoardUnit() === "order"
+        && !v112ParseStaffArea()) return "";
+    const kind = order.status === "pending" ? "prepared" : "done";
+    const progress = v112EntriesProgress(order, entries, kind);
+    if (!progress.total) return "";
+    return `<div class="feature-muted">${kind === "prepared"
+      ? "準備開始済み" : "できた"} ${progress.done}/${progress.total}個</div>`;
+  }
+  function v112ElapsedMinutes(order) {
+    const start = new Date(order?.createdAt || Date.now()).getTime();
+    return Math.max(0, Math.floor((Date.now() - start) / 60000));
+  }
+  function v112ElapsedClass(order) {
+    if (!storeData.orderBoardElapsedColor
+        || !["pending", "preparing"].includes(order?.status)) return "";
+    const minutes = v112ElapsedMinutes(order);
+    if (minutes >= 20) return "v112-elapsed-late";
+    if (minutes >= 10) return "v112-elapsed-warn";
+    return "";
+  }
+  window.v112ElapsedClass = v112ElapsedClass;
+  function v112RecallDue(order) {
+    const minutes = Math.floor(
+      Number(storeData.orderBoardRecallMinutes || 0));
+    if (!(minutes > 0) || order?.status !== "ready"
+        || !order.calledAt) return false;
+    return Date.now() - new Date(order.calledAt).getTime()
+      >= minutes * 60000;
+  }
+  window.v112RecallDue = v112RecallDue;
+  function v112UnitCardHtml(order, group, groupCount, doneGroupCount) {
+    const kind = order.status === "pending" ? "prepared" : "done";
+    const progress = v112EntriesProgress(order, group.entries, kind);
+    const groupDone = progress.total > 0
+      && progress.done >= progress.total;
+    const groupAction = kind === "prepared"
+      ? "prepare-unit" : "done-unit";
+    const groupLabel = kind === "prepared"
+      ? "まとめて準備開始" : "まとめてできた";
+    const doneLabel = kind === "prepared" ? "準備開始済み" : "できた";
+    const ticket = storeData.orderBoardTicketPrint
+      ? `<button type="button" data-order-action="print-ticket" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">注文票印刷</button>`
+      : "";
     return `
-      <article class="order-card">
+      <article class="order-card ${v112ElapsedClass(order)}">
         <div style="display:flex; justify-content:space-between; gap:8px; align-items:start;">
           <div class="order-code-big">${escapeHtml(order.orderCode || "----")}</div>
           <div style="text-align:right;">
@@ -21575,94 +21810,274 @@ ${counts}
           </div>
         </div>
         <div><strong>${escapeHtml(group.label)}</strong></div>
-        <div class="order-items">${items || "商品なし"}</div>
+        <div class="order-items">${v112ItemRowsHtml(order, group.entries) || "商品なし"}</div>
         ${group.items.some(i => i.staffCheckRequired)
           ? '<div style="color:var(--red); font-weight:bold;">店員確認が必要な商品があります</div>' : ""}
         ${order.note ? `<div><strong>メモ:</strong> ${escapeHtml(order.note)}</div>` : ""}
-        <div class="feature-muted">準備開始済み ${doneCount}/${groupCount}単位</div>
-        <div class="feature-actions" style="margin-top:10px;">${done
-          ? '<span class="feature-badge paid">準備開始済み</span>'
-          : `<button type="button" data-order-action="prepare-unit" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">準備開始</button>`}</div>
+        <div class="feature-muted">${doneLabel} ${progress.done}/${progress.total}個（${doneGroupCount}/${groupCount}単位）</div>
+        <div class="feature-actions" style="margin-top:10px;">${groupDone
+          ? `<span class="feature-badge paid">${doneLabel}</span>`
+          : `<button type="button" data-order-action="${groupAction}" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">${groupLabel}</button>`}${ticket}</div>
       </article>`;
   }
-  async function v111PrepareOrderUnit(order, unitKey, unitLabel) {
-    if (v75eOrderInFlight.has(order.id)) return;
-    v75eOrderInFlight.add(order.id);
-    try {
-      await updateDoc(doc(db, "stores", storeId, "orders", order.id), {
-        boardPreparedUnits: arrayUnion(unitKey),
+  window.v112UnitCardHtml = v112UnitCardHtml;
+  async function v112AutoCallIfAllDone(order) {
+    let called = false;
+    await runTransaction(db, async (tx) => {
+      const ref = doc(db, "stores", storeId, "orders", order.id);
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const fresh = { id: snap.id, ...snap.data() };
+      if (fresh.status !== "preparing" || !v112AllDone(fresh)) return;
+      tx.update(ref, {
+        status: "ready",
+        calledAt: new Date().toISOString(),
+        callCount: Math.round(Number(fresh.callCount || 0)) + 1,
         updatedAt: new Date().toISOString()
       });
+      called = true;
+    });
+    if (called) {
       writeAuditLog("order_prepare",
-        `${order.orderCode} ${unitLabel || unitKey}`);
-      let fresh = order;
-      try {
-        const snap = await getDoc(
-          doc(db, "stores", storeId, "orders", order.id));
-        if (snap.exists()) fresh = { id: snap.id, ...snap.data() };
-      } catch (_) {}
-      const allDone = (fresh.items || []).length > 0
-        && (fresh.items || []).every(
-          item => v111ItemPrepared(fresh, item));
-      v75eOrderInFlight.delete(order.id);
-      if (fresh.status === "pending" && allDone) {
-        await prepareOrder(fresh);
-      } else {
+        `${order.orderCode} 全てできたため自動で呼び出し`);
+    }
+    await refreshOrderBoard();
+    return called;
+  }
+  async function v112UpdateBoardCheck(order, kind, mode, options = {}) {
+    if (v75eOrderInFlight.has(order.id)) return;
+    v75eOrderInFlight.add(order.id);
+    let fresh = order;
+    let changed = false;
+    try {
+      await runTransaction(db, async (tx) => {
+        const ref = doc(db, "stores", storeId, "orders", order.id);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        fresh = { id: snap.id, ...snap.data() };
+        const expectedStatus = kind === "prepared"
+          ? "pending" : "preparing";
+        if (fresh.status !== expectedStatus) return;
+        const entries = v112OrderEntries(fresh);
+        const counts = {};
+        entries.forEach(entry => {
+          counts[entry.key] = v112CountOf(fresh, entry, kind);
+        });
+        let targets = [];
+        if (mode === "group") {
+          if (options.groupKey === "order") {
+            targets = entries;
+          } else {
+            const group = v112BoardGroups(fresh)
+              .find(g => g.key === options.groupKey);
+            targets = group?.entries || [];
+          }
+          targets.forEach(entry => { counts[entry.key] = entry.qty; });
+        } else {
+          const entry = entries.find(e => e.key === options.entryKey);
+          if (!entry) return;
+          targets = [entry];
+          counts[entry.key] = mode === "undo"
+            ? Math.max(0, counts[entry.key] - 1)
+            : Math.min(entry.qty, counts[entry.key] + 1);
+        }
+        if (!targets.length) return;
+        const field = kind === "done"
+          ? "boardDoneCounts" : "boardPreparedCounts";
+        const patch = {
+          [field]: counts,
+          updatedAt: new Date().toISOString()
+        };
+        if (kind === "prepared") patch.boardPreparedUnits = [];
+        tx.update(ref, patch);
+        fresh = { ...fresh, ...patch };
+        changed = true;
+      });
+      if (!changed) {
         await refreshOrderBoard();
+        return;
       }
+      writeAuditLog("order_prepare",
+        `${fresh.orderCode} ${options.label || ""} ${kind === "prepared"
+          ? "準備開始" : "できた"}`.trim());
+      if (kind === "prepared" && fresh.status === "pending"
+          && v112AllPrepared(fresh)) {
+        v75eOrderInFlight.delete(order.id);
+        await prepareOrder(fresh);
+        return;
+      }
+      if (kind === "done" && storeData.orderBoardAutoCall
+          && fresh.status === "preparing" && v112AllDone(fresh)) {
+        await v112AutoCallIfAllDone(fresh);
+        return;
+      }
+      await refreshOrderBoard();
     } finally {
       v75eOrderInFlight.delete(order.id);
     }
   }
+  window.v112UpdateBoardCheck = v112UpdateBoardCheck;
+  async function v111PrepareOrderUnit(order, unitKey, unitLabel) {
+    await v112UpdateBoardCheck(order, "prepared", "group", {
+      groupKey: unitKey, label: unitLabel || unitKey
+    });
+  }
   window.v111PrepareOrderUnit = v111PrepareOrderUnit;
+  function v112PrintOrderTicket(order, groupKey = "", groupLabel = "") {
+    let entries = v112StaffEntries(order);
+    let label = groupLabel;
+    if (groupKey && groupKey !== "order") {
+      const group = v112BoardGroups(order)
+        .find(g => g.key === groupKey);
+      if (group) {
+        entries = group.entries;
+        label = label || group.label;
+      }
+    }
+    const area = document.getElementById("print-area");
+    if (!area) return;
+    const rows = entries.map(entry => {
+      const item = entry.item;
+      return `<div class="receipt-row"><span>${escapeHtml(item.name)} ×${item.qty}</span><span>${escapeHtml(v111ItemCategory(item))}</span></div>`
+        + (cartItemOptionText(item)
+          ? `<div style="font-size:11px;">　${escapeHtml(cartItemOptionText(item))}</div>` : "")
+        + (item.note
+          ? `<div style="font-size:11px;">　${escapeHtml(item.note)}</div>` : "");
+    }).join("");
+    area.innerHTML = `
+      <div class="receipt-center receipt-bold" style="font-size:16px;">注文票</div>
+      <div class="receipt-center" style="font-size:28px; font-weight:bold; margin:8px 0;">${escapeHtml(order.orderCode || "----")}</div>
+      ${label ? `<div class="receipt-center receipt-bold">${escapeHtml(label)}</div>` : ""}
+      <div class="receipt-line"></div>
+      ${rows || "<div>商品なし</div>"}
+      <div class="receipt-line"></div>
+      ${order.note ? `<div>メモ: ${escapeHtml(order.note)}</div>` : ""}
+      <div>受取目安: ${order.pickupAt ? new Date(order.pickupAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "-"}</div>
+      <div>${escapeHtml(orderPaymentLabel(order))}</div>
+      <div class="receipt-center">${new Date().toLocaleString("ja-JP")}</div>`;
+    window.print();
+  }
+  window.v112PrintOrderTicket = v112PrintOrderTicket;
 
   function renderOrderBoard() {
+    const staffUnit = v112BoardStaffUnit();
+    let area = v112ParseStaffArea();
+    if (area && area.type !== staffUnit) {
+      // 担当区域の分け方が変わったら、前の区域の絞り込みは外す。
+      v112BoardStaffArea = "";
+      area = null;
+      try {
+        localStorage.setItem("rapireji_board_staff_area", "");
+        localStorage.setItem("rapireji_board_staff_category", "");
+      } catch (_) {}
+    }
     const staffSelect = byId("order-board-staff-category");
     if (staffSelect) {
-      const categories = [...new Set([
-        ...(storeData.categories || []),
-        ...(storeData.products || []).map(
-          p => String(p.category || "").trim() || "未分類")
-      ].filter(Boolean))];
-      if (v111BoardStaffCategory
-          && !categories.includes(v111BoardStaffCategory)) {
-        categories.push(v111BoardStaffCategory);
+      const values = new Map();
+      const addValue = (raw, label) => {
+        if (raw) values.set(String(raw), String(label || raw));
+      };
+      if (staffUnit === "category") {
+        (storeData.categories || []).forEach(c => addValue(c, c));
+        (storeData.products || []).forEach(p =>
+          addValue(String(p.category || "").trim() || "未分類"));
+      } else if (staffUnit === "product") {
+        (storeData.products || []).forEach(p => addValue(p.id, p.name));
+      } else {
+        (storeData.products || []).forEach(p =>
+          (p.options || []).forEach(option =>
+            addValue(option.name, option.name)));
+        addValue("オプションなし", "オプションなし");
       }
+      orderBoardOrders.forEach(order =>
+        (order.items || []).forEach(item => {
+          const value = v112AreaOfItem(item, staffUnit);
+          addValue(value.raw, value.label);
+        }));
+      if (area) addValue(area.raw,
+        values.get(area.raw) || area.raw);
       staffSelect.innerHTML = '<option value="">すべて</option>'
-        + categories.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}担当</option>`).join("");
-      staffSelect.value = v111BoardStaffCategory;
+        + [...values.entries()].map(([raw, label]) =>
+          `<option value="${escapeHtml(`${staffUnit}:${encodeURIComponent(raw)}`)}">${escapeHtml(label)}担当</option>`).join("");
+      staffSelect.value = v112BoardStaffArea;
     }
-    const boardOrders = v111BoardStaffCategory
-      ? orderBoardOrders.filter(o => (o.items || []).some(
-          item => v111ItemCategory(item) === v111BoardStaffCategory))
+    const badgesEl = byId("order-board-area-badges");
+    if (badgesEl) {
+      const counts = new Map();
+      orderBoardOrders
+        .filter(order => ["pending", "preparing"].includes(order.status))
+        .forEach(order => {
+          const kind = order.status === "pending"
+            ? "prepared" : "done";
+          v112OrderEntries(order).forEach(entry => {
+            const remaining = entry.qty
+              - v112CountOf(order, entry, kind);
+            if (remaining <= 0) return;
+            const value = v112AreaOfItem(entry.item, staffUnit);
+            const current = counts.get(value.raw)
+              || { label: value.label, count: 0 };
+            current.count += remaining;
+            counts.set(value.raw, current);
+          });
+        });
+      badgesEl.innerHTML = [...counts.entries()]
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([raw, value]) =>
+          `<button type="button" class="feature-badge${area?.raw === raw ? " paid" : ""}" onclick="v112SetBoardStaffArea('${escapeHtml(`${staffUnit}:${encodeURIComponent(raw)}`)}')">${escapeHtml(value.label)} ${value.count}個</button>`)
+        .join("");
+    }
+    const boardOrders = area
+      ? orderBoardOrders.filter(order =>
+          v112StaffEntries(order).length > 0)
       : orderBoardOrders;
+    const sortMode = ["received", "pickup", "elapsed"]
+      .includes(storeData.orderBoardSort)
+      ? storeData.orderBoardSort : "received";
+    const sortOrders = (orders) => [...orders].sort((a, b) => {
+      if (sortMode === "pickup") {
+        const aTime = a.pickupAt || "9999";
+        const bTime = b.pickupAt || "9999";
+        return String(aTime).localeCompare(String(bTime))
+          || String(a.createdAt || "")
+            .localeCompare(String(b.createdAt || ""));
+      }
+      return String(a.createdAt || "")
+        .localeCompare(String(b.createdAt || ""));
+    });
     const groups = [
       ["pending", "受付"],
       ["preparing", "準備中"],
       ["ready", "呼び出し中"]
     ];
     const html = groups.map(([status, label]) => {
-      const orders = boardOrders.filter(o => o.status === status);
+      const orders = sortOrders(
+        boardOrders.filter(o => o.status === status));
       const itemCounts = {};
-      orders.forEach(o => (o.items || []).forEach(i => {
-        if (v111BoardStaffCategory
-            && v111ItemCategory(i) !== v111BoardStaffCategory) return;
-        itemCounts[i.name] = (itemCounts[i.name] || 0) + Number(i.qty || 0);
+      orders.forEach(order => v112StaffEntries(order).forEach(entry => {
+        itemCounts[entry.item.name] =
+          (itemCounts[entry.item.name] || 0) + entry.qty;
       }));
-      const summary = Object.entries(itemCounts).map(([name, qty]) => `${name}×${qty}`).join(" / ");
-      const cards = status === "pending"
-          && (v111BoardStaffCategory || v111OrderBoardUnit() !== "order")
+      const summary = Object.entries(itemCounts)
+        .map(([name, qty]) => `${name}×${qty}`).join(" / ");
+      const useUnitCards = status !== "ready"
+        && (Boolean(area) || v111OrderBoardUnit() !== "order");
+      const cards = useUnitCards
         ? orders.flatMap(order => {
-            const unitGroups = v111BoardUnitGroups(order);
-            const doneCount = unitGroups.filter(group => group.items
-              .every(item => v111ItemPrepared(order, item))).length;
-            return unitGroups.map(group => v111UnitCardHtml(
-              order, group, unitGroups.length, doneCount));
+            const unitGroups = v112BoardGroups(order);
+            const kind = status === "pending" ? "prepared" : "done";
+            const doneGroupCount = unitGroups.filter(group => {
+              const progress = v112EntriesProgress(
+                order, group.entries, kind);
+              return progress.total > 0
+                && progress.done >= progress.total;
+            }).length;
+            return unitGroups.map(group => v112UnitCardHtml(
+              order, group, unitGroups.length, doneGroupCount));
           }).join("")
-        : orders.map(order => v111BoardStaffCategory
+        : orders.map(order => area
             ? orderCardHtml(order, {
-                items: (order.items || []).filter(item =>
-                  v111ItemCategory(item) === v111BoardStaffCategory),
+                entries: v112StaffEntries(order),
+                items: v112StaffEntries(order).map(entry => entry.item),
                 hideActions: true
               })
             : orderCardHtml(order)).join("");
@@ -21672,7 +22087,13 @@ ${counts}
         ${cards || '<p class="feature-muted">注文はありません</p>'}
       </section>`;
     }).join("");
-    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件${v111BoardStaffCategory ? ` / ${v111BoardStaffCategory}担当のみ表示` : ""}`;
+    const areaLabel = area
+      ? v112AreaOfItem(
+          boardOrders[0]?.items?.find(item =>
+            v112AreaOfItem(item, area.type).raw === area.raw)
+            || {}, area.type).label || area.raw
+      : "";
+    const summaryText = `未完了 ${orderBoardOrders.length}件 / 呼び出し中 ${orderBoardOrders.filter(o => o.status === "ready").length}件${area ? ` / ${areaLabel}担当のみ表示` : ""}`;
     const bodyEl = byId("order-board-body");
     if (bodyEl) bodyEl.innerHTML = html;
     const summaryEl = byId("order-board-summary");
@@ -22675,6 +23096,30 @@ ${counts}
       } else if (btn.dataset.orderAction === "prepare-unit") {
         await v111PrepareOrderUnit(order, btn.dataset.unitKey,
           btn.dataset.unitLabel);
+      } else if (btn.dataset.orderAction === "prepare-each") {
+        await v112UpdateBoardCheck(order, "prepared", "each", {
+          entryKey: btn.dataset.entryKey, label: "1個"
+        });
+      } else if (btn.dataset.orderAction === "undo-prepare-each") {
+        await v112UpdateBoardCheck(order, "prepared", "undo", {
+          entryKey: btn.dataset.entryKey, label: "1個戻す"
+        });
+      } else if (btn.dataset.orderAction === "done-unit") {
+        await v112UpdateBoardCheck(order, "done", "group", {
+          groupKey: btn.dataset.unitKey,
+          label: btn.dataset.unitLabel
+        });
+      } else if (btn.dataset.orderAction === "done-each") {
+        await v112UpdateBoardCheck(order, "done", "each", {
+          entryKey: btn.dataset.entryKey, label: "1個"
+        });
+      } else if (btn.dataset.orderAction === "undo-done-each") {
+        await v112UpdateBoardCheck(order, "done", "undo", {
+          entryKey: btn.dataset.entryKey, label: "1個戻す"
+        });
+      } else if (btn.dataset.orderAction === "print-ticket") {
+        v112PrintOrderTicket(order, btn.dataset.unitKey || "",
+          btn.dataset.unitLabel || "");
       } else if (btn.dataset.orderAction === "call" || btn.dataset.orderAction === "recall") {
         await updateOrderStatus(order.id, {
           status: "ready",
@@ -23514,7 +23959,11 @@ ${counts}
     const values = {
       "feature-mobile-member-payment": storeData.mobileMemberPaymentEnabled,
       "feature-call-display": storeData.orderCallDisplayEnabled,
-      "feature-pickup-time": storeData.pickupTimeEnabled
+      "feature-pickup-time": storeData.pickupTimeEnabled,
+      "feature-order-board-each-check": storeData.orderBoardEachCheck,
+      "feature-order-board-auto-call": storeData.orderBoardAutoCall,
+      "feature-order-board-elapsed-color": storeData.orderBoardElapsedColor,
+      "feature-order-board-ticket-print": storeData.orderBoardTicketPrint
     };
     Object.entries(values).forEach(([id, value]) => {
       const el = byId(id);
@@ -23523,7 +23972,10 @@ ${counts}
     if (byId("feature-wait-minutes")) byId("feature-wait-minutes").value = storeData.estimatedWaitMinutes ?? 0;
     if (byId("feature-order-expiry")) byId("feature-order-expiry").value = storeData.orderExpiryMinutes ?? 0;
     if (byId("feature-pickup-slot-limit")) byId("feature-pickup-slot-limit").value = storeData.pickupSlotLimit ?? 0;
-    if (byId("feature-order-board-unit")) byId("feature-order-board-unit").value = ["order", "product", "category", "option"].includes(storeData.orderBoardUnit) ? storeData.orderBoardUnit : "order";
+    if (byId("feature-order-board-unit")) byId("feature-order-board-unit").value = ["order", "product", "category", "option", "each"].includes(storeData.orderBoardUnit) ? storeData.orderBoardUnit : "order";
+    if (byId("feature-order-board-staff-unit")) byId("feature-order-board-staff-unit").value = ["category", "product", "option"].includes(storeData.orderBoardStaffUnit) ? storeData.orderBoardStaffUnit : "category";
+    if (byId("feature-order-board-sort")) byId("feature-order-board-sort").value = ["received", "pickup", "elapsed"].includes(storeData.orderBoardSort) ? storeData.orderBoardSort : "received";
+    if (byId("feature-order-board-recall-minutes")) byId("feature-order-board-recall-minutes").value = storeData.orderBoardRecallMinutes ?? 0;
     if (byId("feature-order-note-examples")) byId("feature-order-note-examples").value = storeData.orderNoteExamples ?? "";
     if (byId("feature-product-note-examples")) byId("feature-product-note-examples").value = storeData.productNoteExamples ?? "";
     syncFeatureUi();
@@ -23531,7 +23983,10 @@ ${counts}
       "feature-call-display", "feature-pickup-time",
       "feature-wait-minutes",
       "feature-order-expiry", "feature-pickup-slot-limit",
-      "feature-order-board-unit",
+      "feature-order-board-unit", "feature-order-board-staff-unit",
+      "feature-order-board-sort", "feature-order-board-each-check",
+      "feature-order-board-auto-call", "feature-order-board-elapsed-color",
+      "feature-order-board-recall-minutes", "feature-order-board-ticket-print",
       "feature-order-note-examples",
       "feature-product-note-examples"]);
   }
@@ -23541,10 +23996,12 @@ ${counts}
     const v95WaitRaw = byId("feature-wait-minutes")?.value;
     const v95ExpiryRaw = byId("feature-order-expiry")?.value;
     const v99SlotLimitRaw = byId("feature-pickup-slot-limit")?.value;
+    const v112RecallRaw = byId("feature-order-board-recall-minutes")?.value;
     for (const [v95Id, v95Raw, v95Label] of [
       ["feature-wait-minutes", v95WaitRaw, "待ち時間"],
       ["feature-order-expiry", v95ExpiryRaw, "注文有効期限"],
-      ["feature-pickup-slot-limit", v99SlotLimitRaw, "受け取り枠の上限"]]) {
+      ["feature-pickup-slot-limit", v99SlotLimitRaw, "受け取り枠の上限"],
+      ["feature-order-board-recall-minutes", v112RecallRaw, "再呼び出しの目安"]]) {
       if (v95FormChanged("feature", v95Id)
         && (String(v95Raw ?? "").trim() === ""
           || !Number.isFinite(Number(v95Raw))
@@ -23565,7 +24022,14 @@ ${counts}
       estimatedWaitMinutes: ["feature-wait-minutes", Math.floor(Number(v95WaitRaw))],
       orderExpiryMinutes: ["feature-order-expiry", Math.floor(Number(v95ExpiryRaw))],
       pickupSlotLimit: ["feature-pickup-slot-limit", Math.floor(Number(v99SlotLimitRaw))],
-      orderBoardUnit: ["feature-order-board-unit", ["order", "product", "category", "option"].includes(byId("feature-order-board-unit")?.value) ? byId("feature-order-board-unit").value : "order"],
+      orderBoardUnit: ["feature-order-board-unit", ["order", "product", "category", "option", "each"].includes(byId("feature-order-board-unit")?.value) ? byId("feature-order-board-unit").value : "order"],
+      orderBoardStaffUnit: ["feature-order-board-staff-unit", ["category", "product", "option"].includes(byId("feature-order-board-staff-unit")?.value) ? byId("feature-order-board-staff-unit").value : "category"],
+      orderBoardSort: ["feature-order-board-sort", ["received", "pickup", "elapsed"].includes(byId("feature-order-board-sort")?.value) ? byId("feature-order-board-sort").value : "received"],
+      orderBoardEachCheck: ["feature-order-board-each-check", Boolean(byId("feature-order-board-each-check")?.checked)],
+      orderBoardAutoCall: ["feature-order-board-auto-call", Boolean(byId("feature-order-board-auto-call")?.checked)],
+      orderBoardElapsedColor: ["feature-order-board-elapsed-color", Boolean(byId("feature-order-board-elapsed-color")?.checked)],
+      orderBoardRecallMinutes: ["feature-order-board-recall-minutes", Math.floor(Number(v112RecallRaw))],
+      orderBoardTicketPrint: ["feature-order-board-ticket-print", Boolean(byId("feature-order-board-ticket-print")?.checked)],
       orderNoteExamples: ["feature-order-note-examples", normalizeExamples(byId("feature-order-note-examples")?.value)],
       productNoteExamples: ["feature-product-note-examples", normalizeExamples(byId("feature-product-note-examples")?.value)]
     };
@@ -25329,7 +25793,10 @@ ${counts}
       ids: ["feature-mobile-member-payment", "feature-call-display",
         "feature-pickup-time", "feature-wait-minutes",
         "feature-order-expiry", "feature-pickup-slot-limit",
-        "feature-order-board-unit",
+        "feature-order-board-unit", "feature-order-board-staff-unit",
+      "feature-order-board-sort", "feature-order-board-each-check",
+      "feature-order-board-auto-call", "feature-order-board-elapsed-color",
+      "feature-order-board-recall-minutes", "feature-order-board-ticket-print",
         "feature-order-note-examples", "feature-product-note-examples"]
     },
     member: {
