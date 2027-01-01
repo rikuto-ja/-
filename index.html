@@ -2641,9 +2641,9 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v133";
+  const APP_VERSION = "v134";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -2806,17 +2806,6 @@
       throw new Error(
         "QRコードが更新されました。新しいQRコードを読み取り直してください。");
     }
-  }
-
-  if (isCustomerOrderMode && targetStoreId) {
-    onSnapshot(doc(db, "publicStores", targetStoreId), (snap) => {
-      if (!snap.exists()) {
-        applyMobileQrLockState("");
-        return;
-      }
-      const data = snap.data() || {};
-      applyMobileQrLockState(data.mobileOrderQrTokenHash || "");
-    });
   }
 
   const DEVICE_STORAGE_KEY = "rapiregi_device_id";
@@ -3139,6 +3128,32 @@
         V125_INVENTORY_LOCK_HEARTBEAT_MS);
     }
   }
+  // v134: 在庫ロック監視は、管理画面で在庫タブ（商品タブの在庫欄も
+  // 同じロック対象）を開いている時だけ購読する。常時購読すると
+  // 他端末の端末状態書き込みのたびに全POSで読み取りが発生する。
+  function v134SyncInventoryLockListener() {
+    const adminOpen = !document.getElementById("admin-modal")
+      ?.classList.contains("hidden");
+    const wanted = Boolean(adminOpen && (
+      document.getElementById("tab-inventory")
+        ?.classList.contains("active")
+      || document.getElementById("tab-products")
+        ?.classList.contains("active")));
+    if (wanted) {
+      v125StartInventoryLockListener();
+      return;
+    }
+    if (v125InventoryLockUnsubscribe) {
+      // 自分のロックは手放さない（保存中の解除は従来どおり）。
+      v125InventoryLockUnsubscribe();
+      v125InventoryLockUnsubscribe = null;
+      v125InventoryLockStoreId = "";
+    }
+    if (v125InventoryLockSweepTimer) {
+      clearInterval(v125InventoryLockSweepTimer);
+      v125InventoryLockSweepTimer = null;
+    }
+  }
   function v125StopInventoryLockListener() {
     const released = v125ReleaseInventoryLock(null, true);
     if (v125InventoryLockUnsubscribe) {
@@ -3213,34 +3228,76 @@
   }
 
   let customerDisplayPublishTimer = null;
+  // v134: 端末状態は変化があった時だけ書く。定期的な書き込み
+  // （心拍）はしない。連続するカート操作は350msの窓でまとめる。
+  let v134LastPublishFingerprint = "";
+  let v134PendingPublishFingerprint = "";
+  let v134LastPublishSentAt = 0;
   function publishCustomerDisplayState(state) {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
+    const customerState = {
+      ...state,
+      selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "", remoteCommandAcks: [], appVersion: "", resetRefundNotice: null, v103HeldCarts: [] }
+    };
+    const v75cSelfCheckoutState = {
+      ...state,
+      appVersion: APP_VERSION,
+      selfCheckout: {
+        ...(state.selfCheckout || {}),
+        appVersion: APP_VERSION,
+        remoteCommandAcks: v75cRemoteCommandAcks.slice(-100),
+        lastRemoteCommandId: v75cLastSuccessfulRemoteCommandId
+          || state.selfCheckout?.lastRemoteCommandId || ""
+      }
+    };
+    const v134Payload = {
+      appVersion: APP_VERSION,
+      customerDisplay: { ...customerState, registerId: deviceId, updatedAt: "" },
+      selfCheckoutState: { ...v75cSelfCheckoutState, registerId: deviceId, updatedAt: "" }
+    };
+    let v134Fingerprint = "";
+    try {
+      v134Fingerprint = JSON.stringify([storeId, deviceId, v134Payload]);
+    } catch (_) {
+      v134Fingerprint = "";
+    }
+    if (v134Fingerprint
+        && v134Fingerprint === v134LastPublishFingerprint) {
+      // 前回書いた内容に戻った場合は、保留中の書き込みも取り消す。
+      if (v134PendingPublishFingerprint
+          && v134PendingPublishFingerprint !== v134Fingerprint) {
+        clearTimeout(customerDisplayPublishTimer);
+        customerDisplayPublishTimer = null;
+        v134PendingPublishFingerprint = "";
+      }
+      return;
+    }
+    if (v134Fingerprint
+        && v134Fingerprint === v134PendingPublishFingerprint) return;
+    v134PendingPublishFingerprint = v134Fingerprint;
     clearTimeout(customerDisplayPublishTimer);
+    const v134Elapsed = Date.now() - v134LastPublishSentAt;
+    const v134Delay = v134LastPublishSentAt && v134Elapsed < 350
+      ? 350 - v134Elapsed : 120;
     customerDisplayPublishTimer = setTimeout(() => {
-      const customerState = {
-        ...state,
-        selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "", remoteCommandAcks: [], appVersion: "", resetRefundNotice: null, v103HeldCarts: [] }
-      };
-      const v75cSelfCheckoutState = {
-        ...state,
-        appVersion: APP_VERSION,
-        selfCheckout: {
-          ...(state.selfCheckout || {}),
-          appVersion: APP_VERSION,
-          remoteCommandAcks: v75cRemoteCommandAcks.slice(-100),
-          lastRemoteCommandId: v75cLastSuccessfulRemoteCommandId
-            || state.selfCheckout?.lastRemoteCommandId || ""
-        }
-      };
-      setDoc(getDeviceOpsDocRef(storeId), {
-        appVersion: APP_VERSION,
-        customerDisplay: { ...customerState, registerId: deviceId, updatedAt: new Date().toISOString() },
-        selfCheckoutState: { ...v75cSelfCheckoutState, registerId: deviceId, updatedAt: new Date().toISOString() }
-      }, { merge: true }).catch((err) => {
-        console.error("[customerDisplay] error", err);
-        showAuthExpiredNotice(err);
-      });
-    }, 120);
+      customerDisplayPublishTimer = null;
+      if (v134PendingPublishFingerprint !== v134Fingerprint) return;
+      v134PendingPublishFingerprint = "";
+      v134LastPublishFingerprint = v134Fingerprint;
+      v134LastPublishSentAt = Date.now();
+      const v134Now = new Date().toISOString();
+      v134Payload.customerDisplay.updatedAt = v134Now;
+      v134Payload.selfCheckoutState.updatedAt = v134Now;
+      setDoc(getDeviceOpsDocRef(storeId), v134Payload,
+        { merge: true }).catch((err) => {
+          console.error("[customerDisplay] error", err);
+          // 書けなかった分は、次に変化があった時に書き直せるよう戻す。
+          if (v134LastPublishFingerprint === v134Fingerprint) {
+            v134LastPublishFingerprint = "";
+          }
+          showAuthExpiredNotice(err);
+        });
+    }, v134Delay);
   }
   let lastCompletedPublishState = null;
   let v82LastResetRefundNotice = null;
@@ -4305,6 +4362,7 @@
       console.error("[offlineQueue] save error:", e);
     }
     updatePosOfflineQueueUI();
+    publishCurrentCustomerDisplay();
     return ok;
   }
 
@@ -5439,7 +5497,7 @@
 
   function startSharedStoreSettingsListener() {
     if (!currentUser || !storeId || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
-    v125StartInventoryLockListener();
+    v134SyncInventoryLockListener();
     if (sharedStoreSettingsUnsubscribe) sharedStoreSettingsUnsubscribe();
     sharedStoreSettingsUnsubscribe = onSnapshot(doc(db, "stores", storeId), (snap) => {
       if (!snap.exists()) return;
@@ -11364,8 +11422,22 @@
     if (view === "register") v108RenderMemberFormFields("reg");
   }
 
-  async function loadMemberDirectory() {
+  // v134: 会員一覧は60秒キャッシュする。会員詳細は従来どおり
+  // 開くたびにその会員だけ読み直すので、残高表示は古くならない。
+  let v134MemberDirectoryLoadedAt = 0;
+  let v134MemberDirectoryStoreId = "";
+  async function loadMemberDirectory(force = false) {
     if (!storeId) return;
+    if (!force && v134MemberDirectoryStoreId === storeId
+        && v134MemberDirectoryLoadedAt
+        && Date.now() - v134MemberDirectoryLoadedAt < 60000) {
+      renderMemberTable();
+      if (managedMember) {
+        const fresh = memberDirectory.find(m => m.id === managedMember.id);
+        if (fresh) { managedMember = fresh; renderManagedMember(); }
+      }
+      return;
+    }
     const v128Seq = ++v128MemberLoadSeq;
     const v125MembersBody = document.getElementById("members-table-body");
     if (v125MembersBody) {
@@ -11382,6 +11454,8 @@
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
       if (v128Seq !== v128MemberLoadSeq) return;
       memberDirectory = v128Loaded;
+      v134MemberDirectoryLoadedAt = Date.now();
+      v134MemberDirectoryStoreId = storeId;
     } catch (e) {
       if (v128Seq !== v128MemberLoadSeq) return;
       if (v125MembersBody) {
@@ -11552,8 +11626,27 @@
       const transactionId = String(log.transactionId || detail.match(/TX-[A-Za-z0-9-]+/)?.[0] || "");
       const orderId = String(log.orderId || "");
       const orderCode = String(log.orderCode || detail.match(/注文番号\s*([0-9]{4})/)?.[1] || "");
-      const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
-      const sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const v134SalesCol = collection(db, "stores", storeId, "sales");
+      const v134Candidates = new Map();
+      const v134Queries = [];
+      if (transactionId) {
+        v134Queries.push(query(v134SalesCol,
+          where("transactionId", "==", transactionId)));
+      }
+      if (orderId) {
+        v134Queries.push(query(v134SalesCol,
+          where("orderIds", "array-contains", orderId)));
+      }
+      if (orderCode) {
+        v134Queries.push(query(v134SalesCol,
+          where("orderCodes", "array-contains", orderCode)));
+      }
+      for (const q of v134Queries) {
+        const snap = await getDocs(q);
+        snap.docs.forEach(d =>
+          v134Candidates.set(d.id, { id: d.id, ...d.data() }));
+      }
+      const sales = [...v134Candidates.values()];
       let sale = sales.find(s => transactionId && s.transactionId === transactionId)
         || sales.find(s => transactionId && Array.isArray(s.payments)
           && s.payments.some(p => p.settlementKey === transactionId))
@@ -12334,9 +12427,10 @@
         }
       });
     }, () => {});
+    // v134: 端末状態の定期書き込みはしない。未送信件数の表示だけ
+    // ローカルで更新する。
     setInterval(() => {
       updatePosOfflineQueueUI();
-      publishCurrentCustomerDisplay();
     }, 15000);
   }
   async function applyRemoteMember(memberCode) {
@@ -12877,7 +12971,6 @@
   }
 
   const selfMonitorPendingCommandByDevice = {};
-  const selfMonitorCommandWarningByDevice = {};
   window.sendRemoteCommand = async (registerId, type, extra = {}) => {
     // v124: 管轄を開いたままQRが更新されたら操作できない。
     if (isSelfMonitorMode && !v105CheckSelfMonitorQr()) {
@@ -12887,7 +12980,6 @@
       .find(d => d.id === registerId);
     if (!v76Device) {
       alert("端末の版を確認できないため操作できません。両方の端末を同じ版に再読み込みしてください。");
-      selfMonitorCommandWarningByDevice[registerId] = true;
       if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
       return { ok: false, reason: "version-unknown", commandId: "" };
     }
@@ -12902,8 +12994,7 @@
           : v80VersionNumber(v76Version) < v80VersionNumber(APP_VERSION)
             ? "この端末の版が古いため操作できません。両方の端末を同じ版に再読み込みしてください。"
             : "管轄端末（この画面）の版が古いため操作できません。両方の端末を同じ版に再読み込みしてください。");
-        selfMonitorCommandWarningByDevice[registerId] = true;
-        if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
+          if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
         return { ok: false, reason: "version-mismatch", commandId: "" };
       }
     }
@@ -12915,7 +13006,6 @@
     const v75cPending = selfMonitorPendingCommandByDevice[registerId]
       || (selfMonitorPendingCommandByDevice[registerId] = {});
     v75cPending[commandId] = Date.now();
-    delete selfMonitorCommandWarningByDevice[registerId];
     try {
       await setDoc(doc(db, "stores", storeId, "devices", registerId), {
         remoteCommand: v75cCommand,
@@ -12926,7 +13016,6 @@
       console.error("[sendRemoteCommand] error", err);
       showAuthExpiredNotice(err);
       delete v75cPending[commandId];
-      selfMonitorCommandWarningByDevice[registerId] = true;
       if (typeof renderSelfMonitorCards === "function") renderSelfMonitorCards();
       return { ok: false, reason: "send-failed", commandId };
     }
@@ -13375,7 +13464,6 @@
     if (!pending) return published;
     if (Date.now() - pending.at > 20000) {
       delete selfMonitorPendingCheckoutByDevice[d.id];
-      selfMonitorCommandWarningByDevice[d.id] = true;
       return published;
     }
     const sameSplitBill = JSON.stringify(published.splitBill || null)
@@ -13581,7 +13669,6 @@
         delete selfMonitorPendingAutoByDevice[d.id];
       } else if (Date.now() - pending.at > 20000) {
         delete selfMonitorPendingAutoByDevice[d.id];
-        selfMonitorCommandWarningByDevice[d.id] = true;
       } else {
         entries = pending.entries;
       }
@@ -13605,7 +13692,6 @@
     if (pending && Date.now() - pending.at >= 15000 && !pendingFresh
         && (!published || published.memberCode !== pending.memberCode)) {
       delete selfMonitorPendingMemberByDevice[d.id];
-      selfMonitorCommandWarningByDevice[d.id] = true;
     }
     const member = published || (pendingFresh ? pending : null);
     const parts = member ? [`会員: ${member.name} (${member.memberCode})${pendingFresh && !published ? "（反映中）" : ""}`] : ["会員カード: 未読取"];
@@ -13766,10 +13852,6 @@
     const ms = Date.parse(raw);
     return Number.isFinite(ms) ? ms : 0;
   }
-  function selfMonitorDeviceStale(d) {
-    const ms = selfMonitorDeviceUpdatedMs(d);
-    return !ms || Date.now() - ms > 45000;
-  }
   function selfMonitorWarningHtml(d) {
     const ack = d.selfCheckoutState?.selfCheckout?.lastRemoteCommandId || "";
     const v75cAcks = Array.isArray(d.selfCheckoutState?.selfCheckout?.remoteCommandAcks)
@@ -13781,27 +13863,23 @@
         delete v75cPending[v75cCommandId];
       } else if (v75cAck && !v75cAck.ok) {
         delete v75cPending[v75cCommandId];
-        selfMonitorCommandWarningByDevice[d.id] = true;
       }
     });
     if (!Object.keys(v75cPending).length) {
       delete selfMonitorPendingCommandByDevice[d.id];
     }
-    const commandNotDelivered = Boolean(selfMonitorCommandWarningByDevice[d.id])
-      || Object.values(v75cPending).some(at => Date.now() - at > 20000);
     const v75cDeviceVersion = d.selfCheckoutState?.selfCheckout?.appVersion
       || d.selfCheckoutState?.appVersion || d.appVersion || "";
     const ms = selfMonitorDeviceUpdatedMs(d);
     const timeText = ms ? new Date(ms).toLocaleTimeString("ja-JP") : "不明";
-    const stale = selfMonitorDeviceStale(d);
     const queueCount = Math.round(Number(d.selfCheckoutState?.selfCheckout?.offlineQueueCount || 0));
+    // v134: 定期書き込みをしないため、最終更新は「最後に状態が
+    // 変わった時刻」。古いこと自体は異常ではないので赤くしない。
     const lines = [
-      `<div style="font-size:12px; color:${stale ? "var(--red)" : "var(--dark-gray)"}; margin:4px 0;">最終更新: ${escapeHtml(timeText)}</div>`
+      `<div style="font-size:12px; color:var(--dark-gray); margin:4px 0;">最終更新: ${escapeHtml(timeText)}</div>`
     ];
     if (v75cDeviceVersion !== APP_VERSION) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">${!v75cDeviceVersion ? "端末の版を確認できません" : v80VersionNumber(v75cDeviceVersion) < v80VersionNumber(APP_VERSION) ? "この端末の版が古いです" : "管轄端末（この画面）の版が古いです"}</div>`);
-    if (stale) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">通信が途絶えています</div>`);
     if (queueCount > 0) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">未送信のデータがあります（${queueCount}件）</div>`);
-    if (commandNotDelivered) lines.push(`<div style="color:var(--red); font-weight:bold; margin:4px 0;">操作が端末に届いていない可能性があります</div>`);
     const v82Notice = d.selfCheckoutState?.selfCheckout?.resetRefundNotice;
     if (v82Notice && Number(v82Notice.amount || 0) > 0) {
       lines.push(`<div style="font-weight:bold; margin:4px 0;">会計途中のリセット分 ¥${Math.round(Number(v82Notice.amount)).toLocaleString()} を払い戻しとして記録しました</div>`);
@@ -13939,9 +14017,7 @@
           return info.active || info.returnable;
         });
         if (selfMonitorDevices.length !== before
-            || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)
-            || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).active && selfMonitorDeviceStale(d))
-            || Object.values(selfMonitorPendingCommandByDevice).some(p => Object.values(p || {}).some(at => Date.now() - at > 20000))) {
+            || selfMonitorDevices.some(d => selfMonitorExitedInfo(d).returnable)) {
           renderSelfMonitorCards();
         }
       }, 10000);
@@ -14499,12 +14575,16 @@
     const docRef = doc(db, "publicStores", storeId);
     unsubscribeStoreProducts = onSnapshot(docRef, (snap) => {
       if (!snap.exists()) {
+        // v134: QR無効化監視もこの購読で処理する。
+        applyMobileQrLockState("");
         v125ProductsLoading = false;
         document.getElementById("cust-store-name").textContent = "店舗側で一度POSにログインしてください";
         renderCustProducts();
         return;
       }
       storeData = { ...createDefaultStoreData(), ...snap.data() };
+      // v134: 商品表示とQR無効化監視を同じ購読で処理する。
+      applyMobileQrLockState(snap.data()?.mobileOrderQrTokenHash || "");
       v125ProductsLoading = false;
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
@@ -15313,6 +15393,7 @@
     v101SetSalesReturn(null);
     // v124: 販売履歴の取得を待たずに先にメニューを開く。
     document.getElementById("admin-modal").classList.remove("hidden");
+    v134SyncInventoryLockListener();
     renderAdminProducts();
     ensureProductOptionEditor();
     renderAdminInventory();
@@ -15324,7 +15405,12 @@
     applyAdminMenuVisibility();
     syncPosActionStatesForMode();
     collapseAdminTabGroups();
-    await renderAdminSales();
+    // v134: メニューを開いただけでは販売履歴を取得しない。
+    // 販売履歴タブが開いている時だけ、キャッシュを使って表示する。
+    if (document.getElementById("tab-sales")
+        ?.classList.contains("active")) {
+      await renderAdminSales(false);
+    }
   };
 
   // v101: 販売履歴へ飛んだ元の画面へ戻るための保持。
@@ -15341,12 +15427,19 @@
     // 「解除」しても予約行が消えたままにならないようにする。
     let v102ReservationSales = [];
     try {
-      const v102OrdersSnap = await getDocs(
-        collection(db, "stores", storeId, "orders"));
+      const v134OrdersCol = collection(db, "stores", storeId, "orders");
+      const [v134ActiveSnap, v134RecentSnap] = await Promise.all([
+        getDocs(query(v134OrdersCol,
+          where("status", "in", ["pending", "preparing", "ready"]))),
+        getDocs(query(v134OrdersCol,
+          orderBy("createdAt", "desc"), limit(100)))
+      ]);
+      const v134OrderMap = new Map();
+      [...v134ActiveSnap.docs, ...v134RecentSnap.docs].forEach(d =>
+        v134OrderMap.set(d.id, { id: d.id, ...d.data() }));
       const v102ConfirmedOrderIds = new Set(
         sales.flatMap(x => Array.isArray(x.orderIds) ? x.orderIds : []));
-      v102ReservationSales = v102OrdersSnap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
+      v102ReservationSales = [...v134OrderMap.values()]
         .filter(order =>
           (["pending", "preparing", "ready"].includes(order.status)
             && ["paid", "partial"].includes(order.paymentStatus)
@@ -15444,8 +15537,12 @@
       loadMemberDirectory().catch(e => { console.error(e); alert("会員一覧の読み込みに失敗しました。"); });
     }
     if (normalizedId === "tab-report") renderReportTab();
-    if (normalizedId === "tab-mobile-orders") void renderMobileOrdersTab(true);
+    if (normalizedId === "tab-mobile-orders") void renderMobileOrdersTab(false);
     if (normalizedId === "tab-mobile-qr") renderFeatureSettings();
+    if (normalizedId === "tab-sales" && !keepSalesReturn) {
+      void renderAdminSales(false);
+    }
+    v134SyncInventoryLockListener();
   };
 
   window.handleProdTaxPresetChange = () => {
@@ -19076,10 +19173,55 @@ ${counts}
     };
   }
 
+  // v134: 注文に対応する販売記録だけを対象取得する。
+  async function v134FindSaleForOrder(order) {
+    if (!order) return null;
+    const salesCol = collection(db, "stores", storeId, "sales");
+    if (order.saleId) {
+      const snap = await getDoc(doc(salesCol, order.saleId));
+      if (snap.exists()) return { id: snap.id, ...snap.data() };
+    }
+    const queries = [];
+    if (order.saleTransactionId) {
+      queries.push(query(salesCol,
+        where("transactionId", "==", order.saleTransactionId)));
+    }
+    if (order.id) {
+      queries.push(query(salesCol,
+        where("orderIds", "array-contains", order.id)));
+    }
+    if (order.orderCode) {
+      queries.push(query(salesCol,
+        where("orderCodes", "array-contains", String(order.orderCode))));
+      const numericCode = Number(order.orderCode);
+      if (Number.isFinite(numericCode)) {
+        queries.push(query(salesCol,
+          where("orderCodes", "array-contains", numericCode)));
+      }
+    }
+    const found = new Map();
+    for (const q of queries) {
+      const snap = await getDocs(q);
+      snap.docs.forEach(d => found.set(d.id, { id: d.id, ...d.data() }));
+      const exact = [...found.values()].find(sale =>
+        (order.saleTransactionId
+          && sale.transactionId === order.saleTransactionId)
+        || (Array.isArray(sale.orderIds)
+          && sale.orderIds.includes(order.id)));
+      if (exact) return exact;
+    }
+    const candidates = [...found.values()];
+    if (!candidates.length) return null;
+    const orderTime = Date.parse(order.createdAt || "") || 0;
+    return candidates.sort((a, b) =>
+      Math.abs((Date.parse(a.createdAt || "") || 0) - orderTime)
+      - Math.abs((Date.parse(b.createdAt || "") || 0) - orderTime))[0];
+  }
+
   let v75dOrdersFetchFailed = false;
   let v95SalesFetchFailed = false;
-  async function v75dRefreshSalesForOutput() {
-    await renderAdminSales();
+  async function v75dRefreshSalesForOutput(options = {}) {
+    await renderAdminSales(true, options);
     if (v95SalesFetchFailed) throw new Error("販売履歴を取得できませんでした");
     if (v75dOrdersFetchFailed) throw new Error("予約注文を取得できませんでした");
     const v75dHasFilter = Boolean(
@@ -19092,7 +19234,37 @@ ${counts}
     }
   }
 
-  async function renderAdminSales() {
+  // v134: 販売履歴の取得範囲を分ける。通常表示は直近500件、
+  // 日付範囲指定時はその期間、レポートは対象期間、Excel全期間は
+  // 全件。開き直しは60秒キャッシュを使う。
+  let v134SalesLoadedAt = 0;
+  let v134SalesLoadedStoreId = "";
+  let v134SalesFetchScope = "";
+  function v134SalesDateScope() {
+    const start = document.getElementById("sales-filter-start")?.value || "";
+    const end = document.getElementById("sales-filter-end")?.value || "";
+    return start || end ? `date:${start}:${end}` : "";
+  }
+  async function renderAdminSales(force = true, options = {}) {
+    const v134Scope = options.scopeKey
+      || v134SalesDateScope() || "recent500";
+    if (!force && v134SalesLoadedStoreId === storeId
+        && v134SalesLoadedAt
+        && Date.now() - v134SalesLoadedAt < 60000
+        && v134SalesFetchScope === v134Scope) {
+      const v134HasFilter = Boolean(
+        document.getElementById("sales-filter-start")?.value
+        || document.getElementById("sales-filter-end")?.value
+        || document.getElementById("sales-filter-txid")?.value
+        || document.getElementById("sales-filter-member")?.value);
+      if (v134HasFilter && typeof window.applySalesFilter === "function") {
+        window.applySalesFilter();
+      } else {
+        filteredSales = [...loadedSales];
+        renderSalesTable(filteredSales);
+      }
+      return;
+    }
     const v125Seq = ++v125SalesLoadSeq;
     const v125SalesBody = document.getElementById("admin-sales-list");
     if (v125SalesBody) {
@@ -19103,22 +19275,71 @@ ${counts}
     if (v125SalesSummary) v125SalesSummary.textContent = v125LoadingText;
     let v128SalesFailed = false;
     let v128OrdersFailed = false;
-    const [salesSnap, ordersSnap] = await Promise.all([
-      // No orderBy: Firestore excludes documents missing createdAt,
-      // which would hide legacy/imported sales from history/Excel.
-      // Sorting happens client-side below. A fetch failure must not
-      // stop the whole admin modal from opening.
-      getDocs(collection(db, "stores", storeId, "sales")).catch(e => {
-        console.error("[renderAdminSales sales]", e);
-        v128SalesFailed = true;
-        return { docs: [] };
-      }),
-      getDocs(collection(db, "stores", storeId, "orders")).catch(e => {
-        console.error("[renderAdminSales orders]", e);
-        v128OrdersFailed = true;
-        return { docs: [] };
-      })
+    const v134SalesCol = collection(db, "stores", storeId, "sales");
+    const v134OrdersCol = collection(db, "stores", storeId, "orders");
+    const v134Range = (() => {
+      if (options.reportDate) {
+        const start = new Date(`${options.reportDate}T00:00:00`);
+        start.setDate(start.getDate() - 7);
+        const end = new Date(`${options.reportDate}T00:00:00`);
+        end.setDate(end.getDate() + 1);
+        return { start, end };
+      }
+      const startVal = document.getElementById("sales-filter-start")?.value || "";
+      const endVal = document.getElementById("sales-filter-end")?.value || "";
+      if (!startVal && !endVal) return null;
+      return {
+        start: startVal ? new Date(`${startVal}T00:00:00`) : null,
+        end: endVal
+          ? new Date(new Date(`${endVal}T00:00:00`).getTime() + 86400000)
+          : null
+      };
+    })();
+    const v134RangeQuery = (col, field) => {
+      const constraints = [];
+      if (v134Range?.start) {
+        constraints.push(where(field, ">=", v134Range.start.toISOString()));
+      }
+      if (v134Range?.end) {
+        constraints.push(where(field, "<", v134Range.end.toISOString()));
+      }
+      return query(col, ...constraints);
+    };
+    const v134SalesQueries = v134Scope === "all"
+      ? [v134SalesCol]
+      : v134Range
+        ? [v134RangeQuery(v134SalesCol, "createdAt"),
+           v134RangeQuery(v134SalesCol, "refundedAt")]
+        : [query(v134SalesCol, orderBy("createdAt", "desc"), limit(500))];
+    const v134OrderQueries = [
+      query(v134OrdersCol,
+        where("status", "in", ["pending", "preparing", "ready"])),
+      v134Range
+        ? v134RangeQuery(v134OrdersCol, "createdAt")
+        : query(v134OrdersCol, orderBy("createdAt", "desc"), limit(100))
+    ];
+    const v134MergeDocs = (snaps) => {
+      const byIdMap = new Map();
+      snaps.forEach(snap => snap.docs.forEach(d =>
+        byIdMap.set(d.id, { id: d.id, ...d.data() })));
+      return [...byIdMap.values()];
+    };
+    const [v134SalesDocs, v134OrderDocs] = await Promise.all([
+      Promise.all(v134SalesQueries.map(q => getDocs(q))).then(v134MergeDocs)
+        .catch(e => {
+          console.error("[renderAdminSales sales]", e);
+          v128SalesFailed = true;
+          return [];
+        }),
+      Promise.all(v134OrderQueries.map(q => getDocs(q))).then(v134MergeDocs)
+        .catch(e => {
+          console.error("[renderAdminSales orders]", e);
+          v128OrdersFailed = true;
+          return [];
+        })
     ]);
+    const salesSnap = { docs: v134SalesDocs.map(data => ({ id: data.id, data: () => data })) };
+    const ordersSnap = { docs: v134OrderDocs.map(data => ({ id: data.id, data: () => data })) };
     if (v125Seq !== v125SalesLoadSeq) return;
     v95SalesFetchFailed = v128SalesFailed;
     v75dOrdersFetchFailed = v128OrdersFailed;
@@ -19146,6 +19367,11 @@ ${counts}
     loadedSales = [...confirmedSales, ...reservationSales,
       ...v108CancelledSales]
       .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    if (!v128SalesFailed && !v128OrdersFailed) {
+      v134SalesLoadedAt = Date.now();
+      v134SalesLoadedStoreId = storeId;
+      v134SalesFetchScope = v134Scope;
+    }
     filteredSales = [...loadedSales];
     // Keep an active filter applied across re-renders (admin reopen,
     // refund, settlement toggle) instead of silently showing all.
@@ -19382,6 +19608,16 @@ ${counts}
   window.applySalesFilter = () => {
     const startVal = document.getElementById("sales-filter-start").value;
     const endVal = document.getElementById("sales-filter-end").value;
+    // v134: 日付範囲が取得済み範囲と違う場合は、その期間だけ
+    // 取得し直す（直近500件の外にある古い履歴も見られる）。
+    const v134WantedScope = v134SalesDateScope() || "recent500";
+    if (v134SalesFetchScope
+        && v134SalesFetchScope !== v134WantedScope
+        && !v134SalesFetchScope.startsWith("report:")
+        && v134SalesFetchScope !== "all") {
+      void renderAdminSales(true);
+      return;
+    }
     const txQuery = (document.getElementById("sales-filter-txid")?.value || "").trim().toLowerCase();
     const memberQuery = (document.getElementById("sales-filter-member")?.value || "").trim().toLowerCase();
     // v105: 日付範囲は開始日の0時から終了日の終わりまで含める。
@@ -19416,6 +19652,12 @@ ${counts}
     if (txInput) txInput.value = "";
     const memberInput = document.getElementById("sales-filter-member");
     if (memberInput) memberInput.value = "";
+    // v134: 期間で絞って取得していた場合は直近表示へ戻す。
+    if (v134SalesFetchScope.startsWith("date:")
+        || v134SalesFetchScope.startsWith("report:")) {
+      void renderAdminSales(true);
+      return;
+    }
     filteredSales = [...loadedSales];
     renderSalesTable(filteredSales);
   };
@@ -19629,7 +19871,12 @@ ${counts}
       || document.getElementById("sales-filter-txid")?.value
       || document.getElementById("sales-filter-member")?.value);
     try {
-      await v75dRefreshSalesForOutput();
+      const v134ExcelStart = document.getElementById("sales-filter-start").value;
+      const v134ExcelEnd = document.getElementById("sales-filter-end").value;
+      await v75dRefreshSalesForOutput(
+        v134ExcelStart || v134ExcelEnd
+          ? { scopeKey: `date:${v134ExcelStart}:${v134ExcelEnd}` }
+          : { scopeKey: "all" });
     } catch (err) {
       console.error("[exportSalesToExcel] sales fetch error:", err);
       return alert("販売履歴を取得できませんでした。通信状況を確認してください。");
@@ -21772,6 +22019,7 @@ ${counts}
       }
     }
     document.getElementById(id)?.classList.add("hidden");
+    if (id === "admin-modal") v134SyncInventoryLockListener();
     if (id === "checkout-modal") {
       v80PersistPendingCheckout();
       publishCurrentCustomerDisplay();
@@ -24998,16 +25246,7 @@ ${counts}
 
     if (isPaid) {
       try {
-        let sale = null;
-        const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
-        salesSnap.forEach(d => {
-          const candidate = { id: d.id, ...d.data() };
-          if (!sale && (
-            candidate.id === order.saleId
-            || (order.saleTransactionId && candidate.transactionId === order.saleTransactionId)
-            || (Array.isArray(candidate.orderIds) && candidate.orderIds.includes(order.id))
-          )) sale = candidate;
-        });
+        let sale = await v134FindSaleForOrder(order);
         if (!sale) {
           let member = null;
           if (order.memberId) {
@@ -25164,19 +25403,26 @@ ${counts}
     if (force || !v105MobileOrdersLoaded) {
       const v128Seq = ++v128MobileOrdersSeq;
       body.innerHTML = v125LoadingHtml();
-      let v128SalesFailed = false;
       try {
-        const [snap, salesSnap] = await Promise.all([
-          getDocs(collection(db, "stores", storeId, "orders")),
-          getDocs(collection(db, "stores", storeId, "sales"))
-            .catch(() => { v128SalesFailed = true; return { docs: [] }; })
+        // v134: 進行中の注文は全部、完了・キャンセルは直近100件。
+        // 販売履歴の全件取得はしない（対応記録の有無は注文側の
+        // saleId 等で判定し、開く時に対象取得する）。
+        const v134OrdersCol = collection(db, "stores", storeId, "orders");
+        const [activeSnap, recentSnap] = await Promise.all([
+          getDocs(query(v134OrdersCol,
+            where("status", "in", ["pending", "preparing", "ready"]))),
+          getDocs(query(v134OrdersCol,
+            orderBy("createdAt", "desc"), limit(100)))
         ]);
         if (v128Seq !== v128MobileOrdersSeq) return;
-        v105MobileSalesFetchFailed = v128SalesFailed;
-        v99MobileOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        v105MobileSalesFetchFailed = false;
+        const v134OrderMap = new Map();
+        [...activeSnap.docs, ...recentSnap.docs].forEach(d =>
+          v134OrderMap.set(d.id, { id: d.id, ...d.data() }));
+        v99MobileOrders = [...v134OrderMap.values()]
           .sort((a, b) => String(b.createdAt || "")
             .localeCompare(String(a.createdAt || "")));
-        v105MobileOrderSales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        v105MobileOrderSales = [];
         v105MobileOrdersLoaded = true;
       } catch (e) {
         if (v128Seq !== v128MobileOrdersSeq) return;
@@ -25231,17 +25477,15 @@ ${counts}
             && order.paymentStatus === "paid")
           || (order.paymentStatus === "unpaid" && order.expiresAt
             && new Date(order.expiresAt).getTime() < Date.now()));
-        const v101HasSale = v102SalesFetchFailed
-          || v101MobileOrderSales.some(sale =>
-          (order.saleId && sale.id === order.saleId)
-          || (order.saleTransactionId && sale.transactionId === order.saleTransactionId)
-          || (Array.isArray(sale.orderIds) && sale.orderIds.includes(order.id))
-          || (order.orderCode && Array.isArray(sale.orderCodes)
-            && sale.orderCodes.map(String).includes(String(order.orderCode))))
+        const v101HasSale = Boolean(order.saleId
+          || order.saleTransactionId
+          || order.checkoutCompletedAt
+          || (order.status === "completed"
+            && ["paid", "partial"].includes(order.paymentStatus))
           || (["pending", "preparing", "ready"].includes(order.status)
             && ["paid", "partial"].includes(order.paymentStatus)
             && !order.saleTransactionId)
-          || v108IsUnpaidCancelledOrder(order);
+          || v108IsUnpaidCancelledOrder(order));
         return `<tr>
           <td><strong>${escapeHtml(order.orderCode || "----")}</strong>${(order.items || []).some(i => i.staffCheckRequired) ? '<br><small style="color:var(--red); font-weight:bold;">店員確認が必要</small>' : ""}${active ? `<br><button type="button" style="padding:4px 8px; font-size:12px; margin-top:4px;" ${v129LoadDisabled ? "disabled" : ""} onclick="loadMobileOrderFromList('${order.id}')">レジに取り込む</button>` : ""}</td>
           <td>${escapeHtml(orderStatusLabel(order.status))}</td>
@@ -25263,20 +25507,8 @@ ${counts}
     const order = v99MobileOrders.find(o => o.id === orderId);
     if (!order) return;
     try {
-      const salesSnap = await getDocs(collection(db, "stores", storeId, "sales"));
-      const sales = salesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-      let sale = sales.find(s => order.saleId && s.id === order.saleId)
-        || sales.find(s => order.saleTransactionId
-          && s.transactionId === order.saleTransactionId)
-        || sales.find(s => Array.isArray(s.orderIds) && s.orderIds.includes(order.id));
-      if (!sale && order.orderCode) {
-        const orderTime = Date.parse(order.createdAt || "") || 0;
-        sale = sales
-          .filter(s => Array.isArray(s.orderCodes)
-            && s.orderCodes.map(String).includes(String(order.orderCode)))
-          .sort((a, b) => Math.abs((Date.parse(a.createdAt || "") || 0) - orderTime)
-            - Math.abs((Date.parse(b.createdAt || "") || 0) - orderTime))[0] || null;
-      }
+      let sale = await v134FindSaleForOrder(order);
+      const sales = sale ? [sale] : [];
       if (!sale
           && ["pending", "preparing", "ready"].includes(order.status)
           && ["paid", "partial"].includes(order.paymentStatus)
@@ -26918,7 +27150,9 @@ ${counts}
     const body = byId("audit-log-body");
     body.innerHTML = v125LoadingHtml();
     try {
-      const snap = await getDocs(collection(db, "stores", storeId, "auditLogs"));
+      const snap = await getDocs(query(
+        collection(db, "stores", storeId, "auditLogs"),
+        orderBy("createdAt", "desc"), limit(100)));
       if (v128Seq !== v128AuditLogsSeq) return;
       const logs = snap.docs.map(d => d.data())
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
@@ -27784,7 +28018,10 @@ ${counts}
     const dateInput = byId("report-date");
     if (dateInput && !dateInput.value) dateInput.value = localDateKey(new Date());
     try {
-      await v75dRefreshSalesForOutput();
+      await v75dRefreshSalesForOutput({
+        scopeKey: `report:${dateInput?.value || localDateKey(new Date())}`,
+        reportDate: dateInput?.value || localDateKey(new Date())
+      });
     } catch (err) {
       console.error("[renderReportTab] sales fetch error:", err);
       if (v95Seq !== v95ReportSeq) return;
