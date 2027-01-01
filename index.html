@@ -1697,7 +1697,7 @@
       <h3>レシート・領収書印字情報</h3>
       <div style="display: grid; gap: 10px; margin-top: 10px;">
         <div><label>店舗名</label><input type="text" id="set-store-name"></div>
-        <div><label>郵便番号</label><input type="text" id="set-store-postal-code" inputmode="numeric" placeholder="例: 123-4567" oninput="v110OnPostalCodeInput(this)"><span class="feature-muted" id="postal-code-status" style="margin-left:8px;"></span></div>
+        <div><label>郵便番号</label><input type="text" id="set-store-postal-code" inputmode="numeric" placeholder="例: 1234567" oninput="v110OnPostalCodeInput(this)"><button type="button" onclick="v113SearchPostalAddress()">住所を検索</button><span class="feature-muted" id="postal-code-status" style="margin-left:8px;"></span></div>
         <div><label>住所</label><input type="text" id="set-store-address"></div>
         <div><label>電話番号</label><input type="text" id="set-store-phone"></div>
         <div><label>インボイス登録番号 (T+13桁)</label><input type="text" id="set-invoice-no" placeholder="T1234567890123"></div>
@@ -1899,7 +1899,7 @@
           <label><input type="checkbox" id="feature-mobile-member-payment" style="width:auto;"> お客様端末で会員QR払いを許可</label>
           <label><input type="checkbox" id="feature-call-display" style="width:auto;"> 呼び出し画面を使う</label>
           <div class="v107-subtitle">注文ボード</div>
-          <label>表示・準備開始の単位 <select id="feature-order-board-unit" style="width:auto;">
+          <label>表示・準備完了の単位 <select id="feature-order-board-unit" style="width:auto;">
             <option value="order">注文ごと</option>
             <option value="product">商品ごと</option>
             <option value="category">カテゴリごと</option>
@@ -1916,8 +1916,8 @@
             <option value="pickup">受取希望時刻順</option>
             <option value="elapsed">経過時間順</option>
           </select></label>
-          <label><input type="checkbox" id="feature-order-board-each-check" style="width:auto;"> 注文ごと表示でも1個ずつ準備開始・「できた」を付ける</label>
-          <label><input type="checkbox" id="feature-order-board-auto-call" style="width:auto;"> 全てできたら自動で呼び出す</label>
+          <label><input type="checkbox" id="feature-order-board-each-check" style="width:auto;"> 注文ごと表示でも1個ずつ準備完了を付ける</label>
+          <label><input type="checkbox" id="feature-order-board-auto-call" style="width:auto;"> 全て準備完了したら自動で呼び出す</label>
           <label><input type="checkbox" id="feature-order-board-elapsed-color" style="width:auto;"> 経過時間でカードの色を変える（10分で黄色、20分で赤）</label>
           <label>再呼び出しの目安（分、0で表示しない） <input type="number" id="feature-order-board-recall-minutes" min="0" placeholder="0"></label>
           <label><input type="checkbox" id="feature-order-board-ticket-print" style="width:auto;"> 注文票の印刷ボタンを出す</label>
@@ -2284,7 +2284,7 @@
       <button type="button" class="primary" onclick="closeOrderBoardToPos()">POSに戻る</button>
     </div>
   </div>
-  <p class="feature-muted" style="margin:12px 0;">受付・準備中・呼び出し中のモバイル注文を管理します。</p>
+  <p class="feature-muted" style="margin:12px 0;">受付・準備完了・呼び出し中のモバイル注文を管理します。</p>
   <div id="order-board-area-badges" class="feature-actions" style="margin:0 0 12px;"></div>
   <div id="order-board-body" class="order-board-grid"></div>
 </div>
@@ -2489,7 +2489,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v112";
+  const APP_VERSION = "v114";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -13361,7 +13361,7 @@
     if (meta?.memberPaymentSettlementStatus === "reserved"
       && fresh.memberPaymentSettlementStatus !== "reserved") return true;
     // v102: モバイル注文一覧での編集（増減額・商品差し替え）も
-    // 読み込み済みカートを古くする。コメント・準備開始では
+    // 読み込み済みカートを古くする。コメント・準備完了では
     // 金額も明細も変わらないため、金額系と明細の指紋で判定する。
     const v102Money = (o) => [
       o?.totalAmount, o?.paidAmount, o?.amountDue,
@@ -18759,7 +18759,8 @@ ${counts}
 
   function loadStoreSettingsToForm() {
     document.getElementById("set-store-name").value = storeData.name || "";
-    document.getElementById("set-store-postal-code").value = storeData.postalCode || "";
+    document.getElementById("set-store-postal-code").value =
+      v110FormatPostalCode(storeData.postalCode || "");
     document.getElementById("set-store-address").value = storeData.address || "";
     document.getElementById("set-store-phone").value = storeData.phone || "";
     document.getElementById("set-invoice-no").value = storeData.invoiceNo || "";
@@ -19021,7 +19022,7 @@ ${counts}
     const v108Autosave = Boolean(v108Options?.autosave);
     const v95Values = {
       name: ["set-store-name", document.getElementById("set-store-name").value.trim()],
-      postalCode: ["set-store-postal-code", document.getElementById("set-store-postal-code").value.trim()],
+      postalCode: ["set-store-postal-code", v110FormatPostalCode(document.getElementById("set-store-postal-code").value)],
       address: ["set-store-address", document.getElementById("set-store-address").value.trim()],
       phone: ["set-store-phone", document.getElementById("set-store-phone").value.trim()],
       invoiceNo: ["set-invoice-no", document.getElementById("set-invoice-no").value.trim()],
@@ -21218,7 +21219,7 @@ ${counts}
   function orderStatusLabel(status) {
     return {
       pending: "受付済み",
-      preparing: "準備中",
+      preparing: "準備完了",
       ready: "呼び出しされています！",
       completed: "受渡完了",
       cancelled: "キャンセル",
@@ -21487,23 +21488,19 @@ ${counts}
         !v111Opts.items || v111Opts.items.includes(entry.item));
     const v112ShowRows = Boolean(v111Opts.entries)
       || (storeData.orderBoardEachCheck
-        && ["pending", "preparing"].includes(order.status));
+        && order.status === "pending");
     const items = v112ShowRows
       ? v112ItemRowsHtml(order, v112Entries)
       : (v111Opts.items || order.items || []).map(i => `
       <div>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</div>`).join("");
     const actions = [];
-    if (!v111Opts.hideActions && order.status === "pending") actions.push(`<button type="button" data-order-action="prepare" data-order-id="${escapeHtml(order.id)}">準備開始</button>`);
+    if (!v111Opts.hideActions && order.status === "pending") actions.push(`<button type="button" data-order-action="prepare" data-order-id="${escapeHtml(order.id)}">準備完了</button>`);
     if (!v111Opts.hideActions && order.status === "preparing") actions.push(`<button type="button" class="primary" data-order-action="call" data-order-id="${escapeHtml(order.id)}">呼び出す</button>`);
     if (!v111Opts.hideActions && order.status === "ready") {
       actions.push(`<button type="button" data-order-action="recall" data-order-id="${escapeHtml(order.id)}">再呼び出し</button>`);
       if (order.paymentStatus === "paid") {
         actions.push(`<button type="button" class="primary" data-order-action="handover" data-order-id="${escapeHtml(order.id)}">受け取り完了</button>`);
       }
-    }
-    if (storeData.orderBoardEachCheck && !v111Opts.hideActions
-        && order.status === "preparing" && !v112AllDone(order)) {
-      actions.push(`<button type="button" data-order-action="done-unit" data-order-id="${escapeHtml(order.id)}" data-unit-key="order" data-unit-label="注文全体">まとめてできた</button>`);
     }
     if (storeData.orderBoardTicketPrint) {
       actions.push(`<button type="button" data-order-action="print-ticket" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(v111Opts.groupKey || "")}" data-unit-label="${escapeHtml(v111Opts.groupLabel || "")}">注文票印刷</button>`);
@@ -21536,17 +21533,22 @@ ${counts}
           ${expired ? ' / <strong style="color:var(--red);">期限切れ</strong>' : ""}
         </div>
         ${v112BoardProgressHtml(order, v112Entries)}
+        ${v114BoardWaitingHtml(order, v111Opts)}
         ${v112RecallDue(order) ? '<div style="color:var(--red); font-weight:bold;">再呼び出しの目安を過ぎています</div>' : ""}
         <div class="feature-actions" style="margin-top:10px;">${actions.join("")}</div>
       </article>`;
   }
 
   // v112: 注文ボードの単位・担当区域・1個ずつチェック。
-  // 準備開始は boardPreparedCounts、「できた」は boardDoneCounts に
-  // 商品行ごとの個数で記録する。v111の boardPreparedUnits は
-  // 読み取り時に全個数へ換算し、書き込み時に個数へ一本化する。
-  // 全商品の準備開始が揃ったら従来の prepareOrder を一度だけ呼ぶので、
-  // 在庫引き・事前支払い精算のタイミングは変わらない。
+  // v114: ボタンは準備が終わってから押される実態に合わせ、
+  // 「準備完了」1段階にした。完了は boardPreparedCounts に
+  // 商品行ごとの個数で記録する（旧「できた」boardDoneCounts は
+  // 読み捨て）。v111の boardPreparedUnits は読み取り時に全個数へ
+  // 換算し、書き込み時に個数へ一本化する。
+  // 自分の担当分が終わっても他が残っていれば「ほかの担当者の
+  // 準備を待っています」と出し、全担当分が揃ったら従来の
+  // prepareOrder を一度だけ呼んで在庫引き・事前支払い精算をし、
+  // 準備完了の列で呼び出し・レジ読み込みができるようにする。
   let v112BoardStaffArea = "";
   try {
     v112BoardStaffArea = localStorage.getItem(
@@ -21717,34 +21719,25 @@ ${counts}
   }
   window.v112BoardGroups = v112BoardGroups;
   window.v111BoardUnitGroups = v112BoardGroups;
-  function v112DoneControlsEnabled() {
-    return Boolean(storeData.orderBoardEachCheck)
-      || v111OrderBoardUnit() !== "order"
-      || Boolean(v112ParseStaffArea());
-  }
   function v112ItemRowsHtml(order, entries) {
-    const kind = order.status === "pending" ? "prepared"
-      : order.status === "preparing" ? "done" : "";
-    const showControls = Boolean(kind) && (kind === "prepared"
-      ? Boolean(storeData.orderBoardEachCheck)
+    const kind = order.status === "pending" ? "prepared" : "";
+    const showControls = Boolean(kind)
+      && (Boolean(storeData.orderBoardEachCheck)
         || v111OrderBoardUnit() !== "order"
-        || Boolean(v112ParseStaffArea())
-      : v112DoneControlsEnabled());
+        || Boolean(v112ParseStaffArea()));
     return entries.map(entry => {
       const item = entry.item;
       const count = kind ? v112CountOf(order, entry, kind) : 0;
-      const action = kind === "prepared" ? "prepare-each" : "done-each";
-      const undoAction = kind === "prepared"
-        ? "undo-prepare-each" : "undo-done-each";
-      const buttonLabel = kind === "prepared"
-        ? "1個準備開始" : "1個できた";
+      const action = "prepare-each";
+      const undoAction = "undo-prepare-each";
+      const buttonLabel = "1個準備完了";
       const controls = showControls ? `
         <span class="feature-actions">
           ${count > 0 ? `<button type="button" data-order-action="${undoAction}" data-order-id="${escapeHtml(order.id)}" data-entry-key="${escapeHtml(entry.key)}">戻す</button>` : ""}
           ${count < entry.qty ? `<button type="button" data-order-action="${action}" data-order-id="${escapeHtml(order.id)}" data-entry-key="${escapeHtml(entry.key)}">${buttonLabel}</button>` : ""}
         </span>` : "";
       const progress = kind
-        ? `<small> ${kind === "prepared" ? "準備開始" : "できた"} ${count}/${entry.qty}個</small>`
+        ? `<small> 準備完了 ${count}/${entry.qty}個</small>`
         : "";
       return `
       <div class="v112-board-item-row">
@@ -21755,16 +21748,31 @@ ${counts}
   }
   window.v112ItemRowsHtml = v112ItemRowsHtml;
   function v112BoardProgressHtml(order, entries) {
-    if (!["pending", "preparing"].includes(order.status)) return "";
+    if (order.status !== "pending") return "";
     if (!storeData.orderBoardEachCheck
         && v111OrderBoardUnit() === "order"
         && !v112ParseStaffArea()) return "";
-    const kind = order.status === "pending" ? "prepared" : "done";
-    const progress = v112EntriesProgress(order, entries, kind);
+    const progress = v112EntriesProgress(order, entries, "prepared");
     if (!progress.total) return "";
-    return `<div class="feature-muted">${kind === "prepared"
-      ? "準備開始済み" : "できた"} ${progress.done}/${progress.total}個</div>`;
+    return `<div class="feature-muted">準備完了 ${progress.done}/${progress.total}個</div>`;
   }
+  // 自分の担当分は終わったが、ほかの担当分が残っている待ち状態と、
+  // 全担当分が揃って呼び出しを待っている状態の表示。
+  function v114BoardWaitingHtml(order, opts = {}) {
+    if (order.status === "preparing") {
+      return opts.hideActions
+        ? '<div style="font-weight:bold;">準備完了（呼び出し待ち）</div>'
+        : "";
+    }
+    if (order.status !== "pending") return "";
+    const progress = v112EntriesProgress(
+      order, v112OrderEntries(order), "prepared");
+    if (progress.done > 0 && progress.done < progress.total) {
+      return '<div style="font-weight:bold;">ほかの担当者の準備を待っています</div>';
+    }
+    return "";
+  }
+  window.v114BoardWaitingHtml = v114BoardWaitingHtml;
   function v112ElapsedMinutes(order) {
     const start = new Date(order?.createdAt || Date.now()).getTime();
     return Math.max(0, Math.floor((Date.now() - start) / 60000));
@@ -21788,15 +21796,13 @@ ${counts}
   }
   window.v112RecallDue = v112RecallDue;
   function v112UnitCardHtml(order, group, groupCount, doneGroupCount) {
-    const kind = order.status === "pending" ? "prepared" : "done";
+    const kind = "prepared";
     const progress = v112EntriesProgress(order, group.entries, kind);
     const groupDone = progress.total > 0
       && progress.done >= progress.total;
-    const groupAction = kind === "prepared"
-      ? "prepare-unit" : "done-unit";
-    const groupLabel = kind === "prepared"
-      ? "まとめて準備開始" : "まとめてできた";
-    const doneLabel = kind === "prepared" ? "準備開始済み" : "できた";
+    const groupAction = "prepare-unit";
+    const groupLabel = "まとめて準備完了";
+    const doneLabel = "準備完了";
     const ticket = storeData.orderBoardTicketPrint
       ? `<button type="button" data-order-action="print-ticket" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">注文票印刷</button>`
       : "";
@@ -21815,9 +21821,12 @@ ${counts}
           ? '<div style="color:var(--red); font-weight:bold;">店員確認が必要な商品があります</div>' : ""}
         ${order.note ? `<div><strong>メモ:</strong> ${escapeHtml(order.note)}</div>` : ""}
         <div class="feature-muted">${doneLabel} ${progress.done}/${progress.total}個（${doneGroupCount}/${groupCount}単位）</div>
+        ${groupDone && doneGroupCount < groupCount
+          ? '<div style="font-weight:bold;">ほかの担当者の準備を待っています</div>'
+          : ""}
         <div class="feature-actions" style="margin-top:10px;">${groupDone
           ? `<span class="feature-badge paid">${doneLabel}</span>`
-          : `<button type="button" data-order-action="${groupAction}" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">${groupLabel}</button>`}${ticket}</div>
+          : `<button type="button" data-order-action="${groupAction}" data-order-id="${escapeHtml(order.id)}" data-unit-key="${escapeHtml(group.key)}" data-unit-label="${escapeHtml(group.label)}">${groupLabel}</button>`}${ticket}<button type="button" data-order-action="load" data-order-id="${escapeHtml(order.id)}" ${(order.paymentStatus === "paid" || order.checkoutCompletedAt || order.saleTransactionId) ? "disabled" : ""}>レジに読み込む</button><button type="button" class="danger" data-order-action="cancel" data-order-id="${escapeHtml(order.id)}">${["paid", "partial"].includes(order.paymentStatus) && !isReservedMemberPayment(order) ? "払い戻し" : "キャンセル"}</button></div>
       </article>`;
   }
   window.v112UnitCardHtml = v112UnitCardHtml;
@@ -21828,7 +21837,7 @@ ${counts}
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
       const fresh = { id: snap.id, ...snap.data() };
-      if (fresh.status !== "preparing" || !v112AllDone(fresh)) return;
+      if (fresh.status !== "preparing" || !v112AllPrepared(fresh)) return;
       tx.update(ref, {
         status: "ready",
         calledAt: new Date().toISOString(),
@@ -21839,7 +21848,7 @@ ${counts}
     });
     if (called) {
       writeAuditLog("order_prepare",
-        `${order.orderCode} 全てできたため自動で呼び出し`);
+        `${order.orderCode} 全て準備完了したため自動で呼び出し`);
     }
     await refreshOrderBoard();
     return called;
@@ -21855,9 +21864,7 @@ ${counts}
         const snap = await tx.get(ref);
         if (!snap.exists()) return;
         fresh = { id: snap.id, ...snap.data() };
-        const expectedStatus = kind === "prepared"
-          ? "pending" : "preparing";
-        if (fresh.status !== expectedStatus) return;
+        if (fresh.status !== "pending") return;
         const entries = v112OrderEntries(fresh);
         const counts = {};
         entries.forEach(entry => {
@@ -21882,13 +21889,11 @@ ${counts}
             : Math.min(entry.qty, counts[entry.key] + 1);
         }
         if (!targets.length) return;
-        const field = kind === "done"
-          ? "boardDoneCounts" : "boardPreparedCounts";
         const patch = {
-          [field]: counts,
+          boardPreparedCounts: counts,
+          boardPreparedUnits: [],
           updatedAt: new Date().toISOString()
         };
-        if (kind === "prepared") patch.boardPreparedUnits = [];
         tx.update(ref, patch);
         fresh = { ...fresh, ...patch };
         changed = true;
@@ -21898,17 +21903,13 @@ ${counts}
         return;
       }
       writeAuditLog("order_prepare",
-        `${fresh.orderCode} ${options.label || ""} ${kind === "prepared"
-          ? "準備開始" : "できた"}`.trim());
-      if (kind === "prepared" && fresh.status === "pending"
-          && v112AllPrepared(fresh)) {
+        `${fresh.orderCode} ${options.label || ""} 準備完了`.trim());
+      if (fresh.status === "pending" && v112AllPrepared(fresh)) {
         v75eOrderInFlight.delete(order.id);
         await prepareOrder(fresh);
-        return;
-      }
-      if (kind === "done" && storeData.orderBoardAutoCall
-          && fresh.status === "preparing" && v112AllDone(fresh)) {
-        await v112AutoCallIfAllDone(fresh);
+        if (storeData.orderBoardAutoCall) {
+          await v112AutoCallIfAllDone(fresh);
+        }
         return;
       }
       await refreshOrderBoard();
@@ -22005,10 +22006,9 @@ ${counts}
     if (badgesEl) {
       const counts = new Map();
       orderBoardOrders
-        .filter(order => ["pending", "preparing"].includes(order.status))
+        .filter(order => order.status === "pending")
         .forEach(order => {
-          const kind = order.status === "pending"
-            ? "prepared" : "done";
+          const kind = "prepared";
           v112OrderEntries(order).forEach(entry => {
             const remaining = entry.qty
               - v112CountOf(order, entry, kind);
@@ -22046,7 +22046,7 @@ ${counts}
     });
     const groups = [
       ["pending", "受付"],
-      ["preparing", "準備中"],
+      ["preparing", "準備完了"],
       ["ready", "呼び出し中"]
     ];
     const html = groups.map(([status, label]) => {
@@ -22059,12 +22059,12 @@ ${counts}
       }));
       const summary = Object.entries(itemCounts)
         .map(([name, qty]) => `${name}×${qty}`).join(" / ");
-      const useUnitCards = status !== "ready"
+      const useUnitCards = status === "pending"
         && (Boolean(area) || v111OrderBoardUnit() !== "order");
       const cards = useUnitCards
         ? orders.flatMap(order => {
             const unitGroups = v112BoardGroups(order);
-            const kind = status === "pending" ? "prepared" : "done";
+            const kind = "prepared";
             const doneGroupCount = unitGroups.filter(group => {
               const progress = v112EntriesProgress(
                 order, group.entries, kind);
@@ -22193,11 +22193,22 @@ ${counts}
     v75eOrderInFlight.add(order.id);
     try {
       const now = new Date().toISOString();
-      // 受付（pending）からの遷移だけを claim する。すでに準備中・呼び出し中・
+      // 受付（pending）からの遷移だけを claim する。すでに準備完了・呼び出し中・
       // 完了・キャンセルの注文では在庫・精算を再実行しない。
+      // 注文全体の「準備完了」ボタンから来た場合も、個数記録を
+      // 全個数に揃えてから遷移する。
+      const v114Counts = {};
+      v112OrderEntries(order).forEach(entry => {
+        v114Counts[entry.key] = entry.qty;
+      });
       const v75eClaim = await v75eClaimOrder(order.id, {
         fromStatuses: ["pending"],
-        patch: { status: "preparing", preparingAt: now },
+        patch: {
+          status: "preparing",
+          preparingAt: now,
+          boardPreparedCounts: v114Counts,
+          boardPreparedUnits: []
+        },
         deductStock: true
       });
       if (!v75eClaim.claimed) {
@@ -22243,7 +22254,7 @@ ${counts}
           });
         } catch (e) {
           // 他端末が先に精算済みなら二重に売上を作らず表示だけ更新する。
-          // 精算自体が失敗した場合は準備中のまま残り、受け取り完了時に精算される。
+          // 精算自体が失敗した場合は準備完了のまま残り、受け取り完了時に精算される。
           if (e?.v75eAlreadySettled) {
             await refreshOrderBoard();
             return;
@@ -22305,7 +22316,7 @@ ${counts}
         await refreshOrderBoard();
         return;
       }
-      // 未精算（準備開始時の精算が失敗した場合など）: 先に在庫だけを
+      // 未精算（準備完了時の精算が失敗した場合など）: 先に在庫だけを
       // claim してから精算する。途中で失敗しても再試行で在庫は引かれない。
       const v75eClaim = await v75eClaimOrder(v75eFresh.id, {
         fromStatuses: ["pending", "preparing", "ready"],
@@ -23102,19 +23113,6 @@ ${counts}
         });
       } else if (btn.dataset.orderAction === "undo-prepare-each") {
         await v112UpdateBoardCheck(order, "prepared", "undo", {
-          entryKey: btn.dataset.entryKey, label: "1個戻す"
-        });
-      } else if (btn.dataset.orderAction === "done-unit") {
-        await v112UpdateBoardCheck(order, "done", "group", {
-          groupKey: btn.dataset.unitKey,
-          label: btn.dataset.unitLabel
-        });
-      } else if (btn.dataset.orderAction === "done-each") {
-        await v112UpdateBoardCheck(order, "done", "each", {
-          entryKey: btn.dataset.entryKey, label: "1個"
-        });
-      } else if (btn.dataset.orderAction === "undo-done-each") {
-        await v112UpdateBoardCheck(order, "done", "undo", {
           entryKey: btn.dataset.entryKey, label: "1個戻す"
         });
       } else if (btn.dataset.orderAction === "print-ticket") {
@@ -24287,7 +24285,7 @@ ${counts}
         member_balance_refund_restricted: "残高払い戻し（法対象状態）",
         member_qr_disable: "会員QR無効化", member_qr_reissue: "会員QR再発行",
         order_board_settings: "注文ボード設定", order_cancel: "注文キャンセル",
-        order_handover: "注文受け渡し", order_prepare: "注文準備開始",
+        order_handover: "注文受け渡し", order_prepare: "注文準備完了",
         sale_cancel: "キャンセル", sale_refund: "払い戻し",
         overpayment_refund: "過払い払い戻し",
         category_rename: "カテゴリ名変更",
@@ -25523,37 +25521,99 @@ ${counts}
   window.v110SaleProfit = v110SaleProfit;
 
   // 郵便番号から住所を引く（zipcloud）。失敗したら手入力のまま。
+  // 全角数字・全角ハイフンでも動くよう正規化し、fetchが失敗したら
+  // JSONP（scriptタグ）でもう一度試す。
+  function v113NormalizePostalDigits(value) {
+    return String(value || "")
+      .replace(/[０-９]/g,
+        ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[^0-9]/g, "");
+  }
+  window.v113NormalizePostalDigits = v113NormalizePostalDigits;
   function v110FormatPostalCode(value) {
-    const digits = String(value || "").replace(/[^0-9]/g, "");
+    const digits = v113NormalizePostalDigits(value);
     return digits.length === 7
       ? `${digits.slice(0, 3)}-${digits.slice(3)}`
       : String(value || "").trim();
   }
   window.v110FormatPostalCode = v110FormatPostalCode;
   let v110PostalTimer = null;
-  let v110PostalLastCode = "";
+  let v113PostalInFlight = "";
+  let v113PostalLastSuccess = "";
   window.v110OnPostalCodeInput = (input) => {
-    const digits = String(input?.value || "").replace(/[^0-9]/g, "");
+    const digits = v113NormalizePostalDigits(input?.value);
     clearTimeout(v110PostalTimer);
     if (digits.length !== 7) return;
-    v110PostalTimer = setTimeout(() => window.v110LookupPostalCode(digits), 400);
+    // ハイフンを付けなくても、7桁そろったら表示を整える。
+    const formatted = v110FormatPostalCode(digits);
+    if (input && input.value !== formatted) input.value = formatted;
+    if (digits === v113PostalLastSuccess) return;
+    v110PostalTimer = setTimeout(() => window.v110LookupPostalCode(digits), 300);
   };
-  window.v110LookupPostalCode = async (digits) => {
-    const code = String(digits || "").replace(/[^0-9]/g, "");
-    if (code.length !== 7 || code === v110PostalLastCode) return false;
+  window.v113SearchPostalAddress = () => {
+    const input = document.getElementById("set-store-postal-code");
+    const digits = v113NormalizePostalDigits(input?.value);
+    const status = document.getElementById("postal-code-status");
+    if (digits.length !== 7) {
+      if (status) status.textContent = "郵便番号を7桁で入力してください";
+      return false;
+    }
+    if (input) input.value = v110FormatPostalCode(digits);
+    return window.v110LookupPostalCode(digits, { force: true });
+  };
+  function v113PostalJsonp(code) {
+    return new Promise((resolve, reject) => {
+      const name = `v113PostalCb${Date.now()}${
+        Math.floor(Math.random() * 1000000)}`;
+      const script = document.createElement("script");
+      const cleanup = () => {
+        clearTimeout(timer);
+        delete window[name];
+        script.remove();
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("jsonp timeout"));
+      }, 8000);
+      window[name] = (data) => {
+        cleanup();
+        resolve(data);
+      };
+      script.onerror = () => {
+        cleanup();
+        reject(new Error("jsonp load error"));
+      };
+      script.src = "https://zipcloud.ibsnet.co.jp/api/search"
+        + `?zipcode=${code}&callback=${name}`;
+      document.head.appendChild(script);
+    });
+  }
+  window.v110LookupPostalCode = async (digits, options = {}) => {
+    const code = v113NormalizePostalDigits(digits);
+    if (code.length !== 7) return false;
+    if (!options.force && code === v113PostalLastSuccess) return true;
+    if (code === v113PostalInFlight) return false;
+    v113PostalInFlight = code;
     const status = document.getElementById("postal-code-status");
     if (status) status.textContent = "住所を検索中です…";
     try {
-      const res = await fetch(
-        `https://zipcloud.ibsnet.co.jp/api/search?zipcode=${code}`);
-      const data = await res.json();
+      let data = null;
+      try {
+        const res = await fetch(
+          `https://zipcloud.ibsnet.co.jp/api/search?zipcode=${code}`);
+        if (res && res.ok === false) throw new Error(`http ${res.status}`);
+        data = await res.json();
+      } catch (fetchErr) {
+        console.error("[v110LookupPostalCode] fetch", fetchErr);
+        data = await v113PostalJsonp(code);
+      }
       const hit = data?.results?.[0];
       if (!hit) throw new Error("not found");
       const address = `${hit.address1 || ""}${hit.address2 || ""}${hit.address3 || ""}`;
       const addressEl = document.getElementById("set-store-address");
       if (addressEl) addressEl.value = address;
-      v110PostalLastCode = code;
-      if (status) status.textContent = "";
+      v113PostalLastSuccess = code;
+      if (status) status.textContent = "住所を入力しました";
       // 住所欄は上書き可能なまま。自動保存で保存する。
       v108ScheduleAutosave("store", 100);
       return true;
@@ -25563,6 +25623,8 @@ ${counts}
         status.textContent = "住所を取得できませんでした。手入力してください";
       }
       return false;
+    } finally {
+      if (v113PostalInFlight === code) v113PostalInFlight = "";
     }
   };
 
