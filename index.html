@@ -2540,7 +2540,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v118";
+  const APP_VERSION = "v119";
   function v80VersionNumber(v) {
     const m = String(v || "").match(/(\d+)/);
     return m ? Number(m[1]) : 0;
@@ -26197,9 +26197,11 @@ ${counts}
   }
   window.v110SaleProfit = v110SaleProfit;
 
-  // 郵便番号から住所を引く（zipcloud）。失敗したら手入力のまま。
-  // 全角数字・全角ハイフンでも動くよう正規化し、fetchが失敗したら
-  // JSONP（scriptタグ）でもう一度試す。
+  // 郵便番号から住所を引く。主経路はCloudflare Pages/CDNで配信される
+  // jpzipの静的JSON（3桁prefixごとのファイル、CORS許可）。失敗・
+  // 該当なしの時はzipcloudのfetch→JSONP（scriptタグ）へ落とす。
+  // 全部失敗したら手入力のまま。全角数字・全角ハイフンでも動くよう
+  // 正規化する。
   function v113NormalizePostalDigits(value) {
     return String(value || "")
       .replace(/[０-９]/g,
@@ -26265,6 +26267,51 @@ ${counts}
       document.head.appendChild(script);
     });
   }
+  const v119JpzipCache = new Map();
+  function v119PostalFetchJson(url) {
+    const controller = typeof AbortController !== "undefined"
+      ? new AbortController() : null;
+    const timer = controller
+      ? setTimeout(() => controller.abort(), 8000) : null;
+    return fetch(url, controller ? { signal: controller.signal } : undefined)
+      .then(async (res) => {
+        if (res && res.ok === false) throw new Error(`http ${res.status}`);
+        return res.json();
+      })
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+  function v119AddressFromJpzipEntry(entry) {
+    if (!entry) return "";
+    const town = (Array.isArray(entry.towns) ? entry.towns : [])
+      .map(t => String(t?.town || "").trim()).find(Boolean) || "";
+    return `${entry.prefecture || ""}${entry.city || ""}${town}`;
+  }
+  window.v119AddressFromJpzipEntry = v119AddressFromJpzipEntry;
+  async function v119LookupPostalViaJpzip(code) {
+    const prefix = code.slice(0, 3);
+    if (!v119JpzipCache.has(prefix)) {
+      v119JpzipCache.set(prefix, await v119PostalFetchJson(
+        `https://jpzip.nadai.dev/p/${prefix}.json`));
+    }
+    const address = v119AddressFromJpzipEntry(
+      v119JpzipCache.get(prefix)?.[code]);
+    if (!address) throw new Error("jpzip not found");
+    return address;
+  }
+  window.v119LookupPostalViaJpzip = v119LookupPostalViaJpzip;
+  async function v119LookupPostalViaZipcloud(code) {
+    let data = null;
+    try {
+      data = await v119PostalFetchJson(
+        `https://zipcloud.ibsnet.co.jp/api/search?zipcode=${code}`);
+    } catch (fetchErr) {
+      console.error("[v119LookupPostalViaZipcloud] fetch", fetchErr);
+      data = await v113PostalJsonp(code);
+    }
+    const hit = data?.results?.[0];
+    if (!hit) throw new Error("zipcloud not found");
+    return `${hit.address1 || ""}${hit.address2 || ""}${hit.address3 || ""}`;
+  }
   window.v110LookupPostalCode = async (digits, options = {}) => {
     const code = v113NormalizePostalDigits(digits);
     if (code.length !== 7) return false;
@@ -26274,19 +26321,13 @@ ${counts}
     const status = document.getElementById("postal-code-status");
     if (status) status.textContent = "住所を検索中です…";
     try {
-      let data = null;
+      let address = "";
       try {
-        const res = await fetch(
-          `https://zipcloud.ibsnet.co.jp/api/search?zipcode=${code}`);
-        if (res && res.ok === false) throw new Error(`http ${res.status}`);
-        data = await res.json();
-      } catch (fetchErr) {
-        console.error("[v110LookupPostalCode] fetch", fetchErr);
-        data = await v113PostalJsonp(code);
+        address = await v119LookupPostalViaJpzip(code);
+      } catch (jpzipErr) {
+        console.error("[v110LookupPostalCode] jpzip", jpzipErr);
+        address = await v119LookupPostalViaZipcloud(code);
       }
-      const hit = data?.results?.[0];
-      if (!hit) throw new Error("not found");
-      const address = `${hit.address1 || ""}${hit.address2 || ""}${hit.address3 || ""}`;
       const addressEl = document.getElementById("set-store-address");
       if (addressEl) addressEl.value = address;
       v113PostalLastSuccess = code;
