@@ -195,7 +195,7 @@
     object-fit: cover;
   }
   #barcode-reader-box {
-    height: min(320px, 50dvh);
+    height: min(560px, 62dvh);
     overflow: hidden;
     position: relative;
   }
@@ -1215,7 +1215,6 @@
   </div>
 
   <div id="customer-order-complete-view" class="hidden" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 24px; text-align: center;">
-    <p id="completed-order-heading" style="font-size: 18px; margin-bottom: 8px;">ご注文が完了しました</p>
     <p id="completed-order-status-text" style="font-size: 15px; font-weight:bold;">受付済みです</p>
     <p id="completed-order-pickup-guidance" style="font-size: 14px; color: var(--dark-gray);">受け取り時にレジでQRコードを読み取ってください</p>
     <div id="completed-order-qr-wrap" style="border: 3px solid var(--border); border-radius: 8px; padding: 16px 36px; margin: 20px 0;">
@@ -2644,7 +2643,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v131";
+  const APP_VERSION = "v132";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -10767,10 +10766,61 @@
     const d = snap.docs[0];
     return ensureMemberProfile({ id: d.id, ...d.data() });
   }
-  async function loadMemberByCodeForPos(code) {
-    return v121WithMemberLoading(() => v121LoadMemberByCodeForPosInner(code));
+  async function loadMemberByCodeForPos(code, options = {}) {
+    return v121WithMemberLoading(
+      () => v121LoadMemberByCodeForPosInner(code, options));
   }
-  async function v121LoadMemberByCodeForPosInner(code) {
+  // v132: 事前支払いした会員カードを受け取り用QRの代わりにする。
+  // POSのバーコード読み取りでトークン付き会員QRを読み、カートが
+  // 空の時にだけ、その会員の事前支払い済みモバイル注文を探して
+  // 取り込み確認を出す。キャンセルすれば会員適用だけが行われる。
+  async function v132MaybeLoadPrepaidOrderForMember(member) {
+    if (!member || isTestMode) return false;
+    if (isSelfCheckout && !staffOperating) return false;
+    if (cart.length || loadedOrderDocIds.length) return false;
+    if (!document.getElementById("checkout-modal")
+        ?.classList.contains("hidden")) return false;
+    let orders;
+    try {
+      orders = await fetchActiveOrders();
+    } catch (e) {
+      console.error("[v132MaybeLoadPrepaidOrderForMember]", e);
+      return false;
+    }
+    const mine = orders.filter(o =>
+      (o.memberId === member.id
+        || (o.memberCode && o.memberCode === member.memberCode))
+      && (["paid", "partial"].includes(o.paymentStatus)
+        || o.memberPaymentSettlementStatus === "reserved")
+      && !o.checkoutCompletedAt
+      && (storeData.orderBoardEnabled || !o.saleTransactionId));
+    if (!mine.length) return false;
+    let acted = false;
+    for (const order of mine) {
+      const label = `注文番号 ${order.orderCode}（${orderPaymentLabel(order)} / 合計 ${yen(order.totalAmount)}）`;
+      if (storeData.orderBoardEnabled && order.paymentStatus === "paid") {
+        if (order.status !== "ready") {
+          v131Toast(`事前支払い済みのモバイル注文（${label}）は${order.status === "preparing" ? "準備中" : "受付済み"}です。`);
+          continue;
+        }
+        if (!confirm(`事前支払い済みのモバイル注文があります。\n${label}\nこの注文を受け取り完了にしますか？\nキャンセルすると会員適用だけ行います。`)) continue;
+        await handoverOrder(order, { skipConfirm: true });
+        acted = true;
+      } else {
+        if (!confirm(`事前支払い済みのモバイル注文があります。\n${label}\nこの注文をレジに取り込みますか？\nキャンセルすると会員適用だけ行います。`)) continue;
+        const loaded = await loadOrderIntoCart(order.id, order, {
+          skipPendingConfirm: true
+        });
+        if (loaded) {
+          acted = true;
+          v131Toast(`会員カードを確認しました。注文番号「${order.orderCode}」を読み込みました。`);
+        }
+      }
+    }
+    if (acted) v125CloseCameraForOrderRead();
+    return acted;
+  }
+  async function v121LoadMemberByCodeForPosInner(code, options = {}) {
     const parsed = parseMemberQrPayload(code);
     if (!parsed.memberCode) {
       v131Toast("会員QRを読み取れませんでした。", "error");
@@ -10803,6 +10853,9 @@
     updateCheckoutDisplay();
     renderProducts();
     v131Toast(`会員QRを読み取りました: ${member.name || ""} (${member.memberCode || parsed.memberCode})`);
+    if (options.pickupCheck && parsed.token) {
+      await v132MaybeLoadPrepaidOrderForMember(member);
+    }
     return true;
   }
 
@@ -21073,10 +21126,14 @@ ${counts}
     return [];
   }
   // 読み取り枠（白枠）が表示エリアからはみ出さない大きさにする。
-  function v90Qrbox(maxWidth, maxHeight) {
+  // v132: 固定上限をやめ、表示エリアに対する割合で決める。
+  // iPadのような大きい画面では枠も大きくなる。
+  function v90Qrbox() {
     return (viewfinderWidth, viewfinderHeight) => ({
-      width: Math.max(80, Math.min(maxWidth, Math.floor(viewfinderWidth * 0.85))),
-      height: Math.max(60, Math.min(maxHeight, Math.floor(viewfinderHeight * 0.7)))
+      width: Math.min(viewfinderWidth,
+        Math.max(80, Math.floor(viewfinderWidth * 0.94))),
+      height: Math.min(viewfinderHeight,
+        Math.max(60, Math.floor(viewfinderHeight * 0.9)))
     });
   }
   async function v90StartCamera(instance, config, onScan) {
@@ -21130,7 +21187,7 @@ ${counts}
         }
         await v90StartCamera(
           html5QrCodeInstance,
-          { fps: 10, qrbox: v90Qrbox(240, 140) },
+          { fps: 10, qrbox: v90Qrbox() },
           (decodedText) => {
             applyScannedBarcode(decodedText);
           }
@@ -21532,7 +21589,7 @@ ${counts}
       const memberCode = parsedMemberQr.memberCode;
       console.log("[handlePosBarcodeScan] memberCode:", memberCode);
 
-      void loadMemberByCodeForPos(code);
+      void loadMemberByCodeForPos(code, { pickupCheck: true });
       return;
     }
 
@@ -21604,7 +21661,7 @@ ${counts}
       }
       await v90StartCamera(
         posLeftQrInstance,
-        { fps: 10, qrbox: v90Qrbox(220, 140) },
+        { fps: 10, qrbox: v90Qrbox() },
         (decodedText) => {
           const now = Date.now();
           if (now - lastPosScanTime < 1200) return;
@@ -23452,11 +23509,6 @@ ${counts}
         v125CodeDisplay.style.marginTop = v124QrPayload ? "8px" : "0";
       }
     }
-    byId("completed-order-heading").textContent = order.status === "ready"
-      ? "呼び出しされています！"
-      : order.checkoutCompletedAt
-        ? "お会計が終わりました"
-        : "ご注文を受け付けました";
     byId("completed-order-status-text").textContent = order.status === "ready"
       ? "呼び出しされています！"
       : order.status === "preparing"
@@ -24736,7 +24788,7 @@ ${counts}
     }
   }
 
-  async function handoverOrder(order) {
+  async function handoverOrder(order, options = {}) {
     if (v75eOrderInFlight.has(order.id)) return;
     v75eOrderInFlight.add(order.id);
     try {
@@ -24756,7 +24808,8 @@ ${counts}
         await loadOrderIntoCart(v75eFresh.id, v75eFresh);
         return;
       }
-      if (!confirm(`注文番号 ${v75eFresh.orderCode} を受け取り完了にしますか？`)) return;
+      if (!options.skipConfirm
+        && !confirm(`注文番号 ${v75eFresh.orderCode} を受け取り完了にしますか？`)) return;
       const now = new Date().toISOString();
       if (v75eFresh.saleTransactionId) {
         // 精算済み: 完了への遷移と在庫引き（未実施の場合のみ）を一度だけ行う。
