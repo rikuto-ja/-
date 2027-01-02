@@ -2645,7 +2645,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, startAfter, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v137";
+  const APP_VERSION = "v138";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -3524,7 +3524,6 @@
   }
   let lastCompletedPublishState = null;
   let v82LastResetRefundNotice = null;
-  let v84LastPrepaidAlertKey = "";
   function publishCurrentCustomerDisplay() {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     if (lastCompletedPublishState
@@ -3538,16 +3537,9 @@
     const v76PrepaidPaid = splitPayments
       .filter(p => p.prepaid)
       .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-    // 事前支払い超過でも表示公開は止めず、警告は状態が変わった時だけ出す。
-    if (v76PrepaidPaid > totals.grandTotal) {
-      const v84PrepaidKey = `${v76PrepaidPaid}:${totals.grandTotal}`;
-      if (v84LastPrepaidAlertKey !== v84PrepaidKey) {
-        v84LastPrepaidAlertKey = v84PrepaidKey;
-        alert(`事前支払い済み額（¥${v76PrepaidPaid.toLocaleString()}）が合計（¥${totals.grandTotal.toLocaleString()}）を超えています。「過払い分を払い戻す」で差額を払い戻してから会計を完了してください。`);
-      }
-    } else {
-      v84LastPrepaidAlertKey = "";
-    }
+    // v138: 事前支払い超過でも勝手に操作・警告表示はしない。
+    // カート／会計画面の過払い表示と「過払い分を払い戻す」ボタンで
+    // 誘導し、ボタンを押すまで払い戻し処理はしない。
     const remaining = Math.max(0, totals.grandTotal - splitPaid);
     publishCustomerDisplayState({
       selfCheckout: {
@@ -4017,10 +4009,12 @@
     }
     return true;
   }
-  // v137: 過払いの返却先が会員カード（残高・ポイント・予約解除・
-  // 付与ポイントの差し引き）だけなら、セルフレジでお客様が操作して
-  // いても店員を呼ばずに自動で払い戻す。現金・キャッシュレスが
-  // 混ざる場合は従来どおり店員対応にする。
+  // v138: 過払いは個数減・割引変更・再描画では勝手に払い戻さない。
+  // 「過払い分を払い戻す」ボタンを押すまで操作しない。返却先が
+  // 会員カード（残高・ポイント・予約解除・付与ポイントの差し引き）
+  // だけなら、セルフレジでお客様がボタンを押しても店員を呼ばずに
+  // 払い戻す。現金・キャッシュレス等が混ざる場合は、ボタンを
+  // 押した時点で店員呼び出しにする。
   function v137OverpaymentPlanIsMemberOnly(plan) {
     return Array.isArray(plan) && plan.length > 0 && plan.every(a =>
       ["カード残高利用", "ポイント利用"].includes(a.method)
@@ -4029,46 +4023,36 @@
         || a.pointsReturn > 0 || a.earnedClawBack > 0));
   }
   window.v137OverpaymentPlanIsMemberOnly = v137OverpaymentPlanIsMemberOnly;
-  let v137AutoOverpaymentRefundScheduled = false;
-  let v137AutoOverpaymentRefundFailedAt = 0;
-  function v137ScheduleAutoOverpaymentRefund() {
-    if (v137AutoOverpaymentRefundScheduled
-      || v84OverpaymentRefundInProgress) return;
-    // 失敗直後の再描画で自動再試行を繰り返さない（手動ボタンは使える）。
-    if (Date.now() - v137AutoOverpaymentRefundFailedAt < 5000) return;
-    if (v81OverpaidAmount() <= 0) return;
-    const plan = v84OverpaymentPlan();
-    if (!plan.length) return;
-    if (v84IsCustomerSelfOperation()
-      && !v137OverpaymentPlanIsMemberOnly(plan)) return;
-    const remote = Boolean(v84RemoteCommandExecuting || staffOperating);
-    v137AutoOverpaymentRefundScheduled = true;
-    setTimeout(async () => {
-      v137AutoOverpaymentRefundScheduled = false;
-      if (v81OverpaidAmount() <= 0) return;
-      const ok = await window.refundOverpayment(
-        { skipConfirm: true, auto: true, remote });
-      if (!ok && v81OverpaidAmount() > 0) {
-        v137AutoOverpaymentRefundFailedAt = Date.now();
-      }
-      if (!ok && v81OverpaidAmount() > 0
-        && v84IsCustomerSelfOperation()) {
-        v131Toast("払い戻しを自動で処理できませんでした。店員を呼び出しますので、そのまま少々お待ちください。", "error");
-        if (typeof window.triggerStaffCall === "function") {
-          window.triggerStaffCall();
-        }
-      }
-    }, 0);
+  // セルフレジで過払いが残る間は、会計ボタンから先へ進めず
+  // 「過払い分を払い戻す」ボタンを押すよう誘導する。ボタン自体は
+  // 灰色っぽく見せ、押したら理由を知らせる（管轄リモート操作と
+  // スタッフ画面では通常どおり進める）。
+  function v138OverpaymentCheckoutBlocked() {
+    return v84IsCustomerSelfOperation() && v81OverpaidAmount() > 0;
   }
-  window.v137ScheduleAutoOverpaymentRefund =
-    v137ScheduleAutoOverpaymentRefund;
+  function v138SyncOverpaymentCheckoutButtons() {
+    const blocked = v138OverpaymentCheckoutBlocked();
+    ["main-action-btn", "checkout-confirm-btn"].forEach(id => {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.style.opacity = blocked ? "0.45" : "";
+      btn.setAttribute("aria-disabled", blocked ? "true" : "false");
+    });
+  }
+  function v138GuideToOverpaymentRefund() {
+    if (!v138OverpaymentCheckoutBlocked()) return false;
+    v138SyncOverpaymentCheckoutButtons();
+    v131Toast("先に「過払い分を払い戻す」ボタンを押してください。", "error");
+    return true;
+  }
+  window.v138GuideToOverpaymentRefund = v138GuideToOverpaymentRefund;
   function v137OverpaymentNoticeHtml(amount, buttonStyle) {
-    if (isSelfCheckout && !staffOperating) {
-      return v137OverpaymentPlanIsMemberOnly(v84OverpaymentPlan())
-        ? `一部過払い金 ¥${amount.toLocaleString()} を会員カードへ払い戻しします。`
-        : `過払い分 ¥${amount.toLocaleString()} を払い戻してください。店員をお呼びください。`;
-    }
-    return `過払い分 ¥${amount.toLocaleString()} を払い戻してください。`
+    const selfMemberOnly = v84IsCustomerSelfOperation()
+      && v137OverpaymentPlanIsMemberOnly(v84OverpaymentPlan());
+    const text = selfMemberOnly
+      ? `一部過払い金 ¥${amount.toLocaleString()} を会員カードへ払い戻します。`
+      : `過払い分 ¥${amount.toLocaleString()} を払い戻してください。`;
+    return text
       + `<button type="button" class="danger" style="${buttonStyle}" onclick="refundOverpayment()">過払い分を払い戻す</button>`;
   }
   function v84OverpaymentRefundTotal() {
@@ -4267,15 +4251,20 @@
       v131Toast("払い戻す過払い分はありません。", "error");
       return false;
     }
-    // v137: セルフレジでも返却先が会員カードだけなら店員を呼ばずに
-    // 払い戻す。現金・キャッシュレスが混ざる場合は店員呼び出し。
+    // v138: セルフレジで「過払い分を払い戻す」を押した場合、返却先が
+    // 会員カードだけなら店員を呼ばずに払い戻す。現金・キャッシュレス
+    // 等が混ざる場合は、その時点で店員呼び出しにする。
+    const v138MemberOnly = v137OverpaymentPlanIsMemberOnly(plan);
+    const v138SelfMemberOnly = !options.remote
+      && v84IsCustomerSelfOperation() && v138MemberOnly;
     if (!options.remote && v84IsCustomerSelfOperation()
-      && !v137OverpaymentPlanIsMemberOnly(plan)) {
+      && !v138MemberOnly) {
       v84BlockSelfRefundOperation();
       return false;
     }
     const total = plan.reduce((sum, a) => sum + a.amount, 0);
-    if (!options.skipConfirm) {
+    // セルフ会員のみはボタン押下自体を意思表示として確認を挟まない。
+    if (!options.skipConfirm && !v138SelfMemberOnly) {
       if (!confirm(`過払い分 ¥${total.toLocaleString()} を払い戻してください。\nこの分を払い戻しとして記録しますか？`)) {
         return false;
       }
@@ -4588,11 +4577,11 @@
         && splitBillPersonPaymentsTotal() > 0)
         ? `\n確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`
         : "";
-      if (options.auto && v137OverpaymentPlanIsMemberOnly(plan)) {
-        // v137: 会員カードへの自動払い戻しは残高・ポイントへ戻し
-        // 済みなので、表記だけ出して止めない。
+      if (v138MemberOnly && !options.remote) {
+        // 会員カードへの払い戻しは残高・ポイントへ戻し済みなので、
+        // 表記だけ出して止めない。
         v131Toast(`一部過払い金 ¥${total.toLocaleString()} を会員カードへ払い戻しました。${v88PersonNote}`);
-      } else if (!options.skipConfirm || options.auto) {
+      } else if (!options.skipConfirm) {
         alert(`過払い分 ¥${total.toLocaleString()} を払い戻してください。${v88PersonNote}`);
       }
       // v137: 払い戻した結果、払う額が0円になってもそのまま会計を
@@ -4639,9 +4628,9 @@
       const prepaid = v135ePrepaidTotal();
       const grandTotal = calculateTotals().grandTotal;
       const payableAfterPrepaid = Math.max(0, grandTotal - prepaid);
-      // v135: 事前支払い超過分も過払いに含める。セルフでは
-      // v81GuardPaidTotal が変更を無効化し、店員モードでは
-      // 「過払い分を払い戻す」で差額を返してから完了できる。
+      // v135: 事前支払い超過分も過払いに含める。セルフでも数量減等の
+      // 変更は止めず、「過払い分を払い戻す」ボタンを押すまで返却
+      // しない（会員カードのみならそのまま返却、他は店員呼び出し）。
       return Math.max(0, confirmed - payableAfterPrepaid)
         + Math.max(0, prepaid - grandTotal);
     } catch (_) {
@@ -4698,11 +4687,12 @@
       const v87Share = Math.ceil(v87Amount / v87RemainingPeople);
       v87ShareBelowPersonPaid = v87PersonPaid > v87Share;
     }
+    // v138: 過払いになる数量減・割引変更はセルフでも止めない。
+    // ただし割り勘の確定前内訳が分担額を超える場合は、払い戻し
+    // ボタンでは解消できないため従来どおり変更を戻して店員を呼ぶ。
     if (v84IsCustomerSelfOperation()
-      && (v81OverpaidAmount() > 0 || v87ShareBelowPersonPaid)
-      && calculateTotals().grandTotal < Number(before.grandTotal || 0)
-      && (v87ShareBelowPersonPaid
-        || !v137OverpaymentPlanIsMemberOnly(v84OverpaymentPlan()))) {
+      && v87ShareBelowPersonPaid
+      && calculateTotals().grandTotal < Number(before.grandTotal || 0)) {
       v81RestoreCartSnapshot(before);
       renderCart();
       if (typeof updateCheckoutDisplay === "function") updateCheckoutDisplay();
@@ -4714,13 +4704,8 @@
       || v84OverpaymentRefunds.length) {
       v80PersistPendingCheckout();
     }
-    // v137: 合計が減って過払いになったら自動で払い戻す（残高カード
-    // なら残高へ戻し、付与ポイントも差し引く）。セルフレジで現金・
-    // キャッシュレスが混ざる場合は上のガードで変更自体を止めている。
-    if (calculateTotals().grandTotal < Number(before.grandTotal || 0)
-      && v81OverpaidAmount() > 0) {
-      v137ScheduleAutoOverpaymentRefund();
-    }
+    // v138: 合計が減って過払いになっても勝手に払い戻さない。
+    // 「過払い分を払い戻す」ボタンを押すまで操作しない。
     return true;
   }
   // POSの併用払い／割り勘ボタンは、押されている状態を黒く示す（管轄と同じ primary）。
@@ -8033,9 +8018,9 @@
         ? v137OverpaymentNoticeHtml(v84OverpaidNow,
             "padding:4px 10px; font-size:13px; margin-left:6px;")
         : "";
-      // v137: 管理画面の自動割引変更や読み込み直し等、数量・割引
-      // 操作以外で過払いになった場合も自動で払い戻す。
-      if (v84OverpaidNow > 0) v137ScheduleAutoOverpaymentRefund();
+      // v138: 管理画面の自動割引変更や読み込み直し等で過払いに
+      // なっても勝手に払い戻さない。会計ボタンの誘導表示だけ同期。
+      v138SyncOverpaymentCheckoutButtons();
     }
     const v84ResetBtn = document.getElementById("btn-reset-cart");
     if (v84ResetBtn) {
@@ -9778,6 +9763,9 @@
     if (isRefundMode) {
       return window.processSelectedRefund();
     }
+    // v138: セルフで過払いが残る間はお会計へ進めず、先に
+    // 「過払い分を払い戻す」ボタンを押すよう誘導する。
+    if (v138GuideToOverpaymentRefund()) return;
     if (v102GateCartForSelfCheckout(() => window.openCheckoutModal())) {
       return;
     }
@@ -10050,6 +10038,7 @@
             "padding:6px 14px; font-size:14px; margin-top:6px;")
         : "";
     }
+    v138SyncOverpaymentCheckoutButtons();
     v81SyncCheckoutModeButtons();
 
     if (isCash) {
@@ -11051,6 +11040,10 @@
   }
 
   window.completeCheckout = async () => {
+    // v138: 会計モーダル内でも、セルフで過払いが残る間は確定せず
+    // 「過払い分を払い戻す」ボタンを押すよう誘導する。払い戻し後も
+    // この会計確定ボタンを押すまで完了しない（v137仕様を維持）。
+    if (v138GuideToOverpaymentRefund()) return;
     if (v102GateCartForSelfCheckout(() => window.completeCheckout())) {
       return;
     }
@@ -13580,6 +13573,10 @@
       staffOperating = Boolean(cmd.on);
       document.getElementById("staff-operating-overlay")?.classList.toggle("hidden", !staffOperating);
       syncPosLeftViewMode();
+      renderCart();
+      if (!document.getElementById("checkout-modal")?.classList.contains("hidden")) {
+        updateCheckoutDisplay();
+      }
       if (staffOperating) {
         staffCallActive = false;
         document.getElementById("staff-call-overlay")?.classList.add("hidden");
