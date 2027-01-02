@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>らぴレジ</title>
 <!-- QRコード生成ライブラリ -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" integrity="sha384-3zSEDfvllQohrq0PHL1fOXJuC/jSOO34H46t6UQfobFOmxE5BpjjaIJY5F2/bMnU" crossorigin="anonymous"></script>
 <!-- 郵便番号→住所検索ライブラリ（YubinBango、CDN配信） -->
-<script src="https://cdn.jsdelivr.net/gh/yubinbango/yubinbango@master/yubinbango.js" charset="UTF-8"></script>
+<script src="https://cdn.jsdelivr.net/gh/yubinbango/yubinbango@4e3880c199f0a287fcb364408924eaaf129fb287/yubinbango.js" charset="UTF-8" integrity="sha384-ATdnaJcZQ3xtr69GXLeIriV4HEOCCLnxaPjhl8+S2cWvpnTZUtdG8iJMJK61YtzA" crossorigin="anonymous"></script>
 <!-- Excel(.xlsx)出力用ライブラリ -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" integrity="sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" crossorigin="anonymous"></script>
 <!-- バーコード読み取り用ライブラリ -->
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
 <style>
   :root {
     --bg: #ffffff;
@@ -1600,6 +1600,7 @@
 
     <!-- タブ1：商品・在庫管理 -->
     <div id="tab-products" class="admin-section active">
+      <div id="v135b-store-capacity" class="feature-muted" style="margin:0 0 10px;"></div>
       <details id="prod-list-details" class="v96-admin-details" style="margin-top:0;">
         <summary>商品一覧（<span id="prod-list-count">0</span>件）</summary>
         <div class="v96-details-body">
@@ -1832,6 +1833,7 @@
         </thead>
         <tbody id="admin-sales-list"><tr><td colspan="7" class="feature-muted" role="status">読み込み中です</td></tr></tbody>
       </table>
+      <div id="v135b-sales-sentinel" style="text-align:center;margin:10px 0;"></div>
     </div>
 
     <!-- タブ5：店舗・レシート設定 -->
@@ -2641,9 +2643,9 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, startAfter, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v134";
+  const APP_VERSION = "v135";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -2822,10 +2824,16 @@
 
   // v125: 在庫入力欄の端末間ロック。カーソルを置いた端末が自分の
   // device ドキュメントに編集中の欄を書き、他の端末はそれを見て
-  // 同じ欄を灰色で無効にする。5秒ごとの心拍が止まって20秒たつと
-  // 自動で解けるので、端末を閉じてもロックは残らない。
+  // 同じ欄を灰色で無効にする。
+  // v135: 定期的な心拍書き込みは廃止した。ロックには90秒の期限を
+  // 付け、入力があった時だけ期限を延ばして書き直す（残り30秒を
+  // 切った時だけ）。何も入力しなければ書き込みは発生せず、端末を
+  // 閉じた場合は期限切れで自動的に解ける。完全に無期限にすると
+  // 閉じた端末のロックが永久に残るため、期限自体は必要。
   const V125_INVENTORY_LOCK_HEARTBEAT_MS = 5000;
   const V125_INVENTORY_LOCK_STALE_MS = 20000;
+  const V135B_INVENTORY_LOCK_LEASE_MS = 90000;
+  const V135B_INVENTORY_LOCK_RENEW_MS = 30000;
   let v125InventoryLocksByDevice = new Map();
   let v125OwnInventoryLock = null;
   let v125InventoryLockHeartbeat = null;
@@ -2854,8 +2862,13 @@
     return `${normalizedField}:${productId}`;
   }
   function v125InventoryLockIsActive(entry, now = Date.now()) {
-    return Boolean(entry && entry.key
-      && now - Number(entry.seenAt || 0) < V125_INVENTORY_LOCK_STALE_MS);
+    if (!entry || !entry.key) return false;
+    // v135: 期限付きロックは期限で判定する。期限のない旧形式は
+    // 従来どおり最終確認時刻から20秒で判定する。
+    if (Number(entry.expiresAt || 0) > 0) {
+      return Number(entry.expiresAt) > now;
+    }
+    return now - Number(entry.seenAt || 0) < V125_INVENTORY_LOCK_STALE_MS;
   }
   function v125InventoryLockWinner(key) {
     const now = Date.now();
@@ -2915,23 +2928,181 @@
     });
   }
   function v125StartInventoryLockHeartbeat() {
-    if (v125InventoryLockHeartbeat) return;
-    v125InventoryLockHeartbeat = setInterval(() => {
-      if (!v125OwnInventoryLock) return;
-      const now = Date.now();
-      // 心拍が止まっていた間に他端末が取得していたら、古い
-      // claimedAt で勝ち返さないよう取り直し扱いにする。
-      if (v128InventoryLockLastPublishOkAt
-          && now - v128InventoryLockLastPublishOkAt
-            > V125_INVENTORY_LOCK_STALE_MS) {
-        v125OwnInventoryLock.claimedAt = now;
-      }
-      v125OwnInventoryLock.updatedAt = now;
-      v125OwnInventoryLock.expiresAt =
-        now + V125_INVENTORY_LOCK_STALE_MS;
-      v125PublishInventoryLock();
-    }, V125_INVENTORY_LOCK_HEARTBEAT_MS);
+    // v135: 定期書き込みはしない。期限の更新は入力時
+    // （v135bTouchInventoryLock）だけが行う。
+    if (v125InventoryLockHeartbeat) {
+      clearInterval(v125InventoryLockHeartbeat);
+      v125InventoryLockHeartbeat = null;
+    }
   }
+  function v135bTouchInventoryLock(el) {
+    const productId = el?.dataset?.v125ProductId || "";
+    const field = el?.dataset?.v125InventoryField || "";
+    if (!productId || !field || el.disabled) return;
+    const key = v125InventoryLockKey(productId, field);
+    const now = Date.now();
+    if (!v125OwnInventoryLock || v125OwnInventoryLock.key !== key
+        || Number(v125OwnInventoryLock.expiresAt || 0) <= now) {
+      // ロックが切れていたら取り直す（他端末が先に取っていれば
+      // v125AcquireInventoryLock 側で編集を止める）。
+      if (v125OwnInventoryLock && v125OwnInventoryLock.key === key) {
+        v125OwnInventoryLock = null;
+      }
+      v125AcquireInventoryLock(el);
+      return;
+    }
+    if (Number(v125OwnInventoryLock.expiresAt || 0) - now
+        > V135B_INVENTORY_LOCK_RENEW_MS) return;
+    v125OwnInventoryLock.updatedAt = now;
+    v125OwnInventoryLock.expiresAt = now + V135B_INVENTORY_LOCK_LEASE_MS;
+    void v125PublishInventoryLock();
+  }
+  window.v135bTouchInventoryLock = v135bTouchInventoryLock;
+  // v135: 二重編集防止。商品・カテゴリ・担当者・自動割引・
+  // モバイル注文・会員の編集画面を開いた端末がロックを公開し、
+  // 他の端末では同じ対象の編集を開けない／保存できない。
+  // 期限90秒・入力時だけ更新は在庫ロックと同じ考え方。
+  let v135cEditLocksByDevice = new Map();
+  const v135cOwnEditLocks = new Map();
+  function v135cPublishEditLocks() {
+    if (!storeId) return Promise.resolve(true);
+    return setDoc(getDeviceOpsDocRef(storeId), {
+      editLocks: {
+        [v128InventoryTabId]: v135cOwnEditLocks.size
+          ? Object.fromEntries([...v135cOwnEditLocks.entries()]
+            .map(([k, v]) => [k, { ...v }]))
+          : null
+      },
+      appVersion: APP_VERSION
+    }, { merge: true }).then(() => true).catch((err) => {
+      console.error("[editLocks]", err);
+      showAuthExpiredNotice(err);
+      return false;
+    });
+  }
+  function v135cEditLockWinner(key) {
+    const now = Date.now();
+    const candidates = [...v135cEditLocksByDevice.values()]
+      .filter(entry => entry.key === key
+        && v125InventoryLockIsActive(entry, now));
+    const own = v135cOwnEditLocks.get(key);
+    if (own && !candidates.some(
+        entry => entry.deviceId === v128InventoryLockOwnerId)) {
+      candidates.push({ ...own });
+    }
+    candidates.sort((a, b) =>
+      (Number(a.claimedAt || 0) - Number(b.claimedAt || 0))
+      || String(a.deviceId).localeCompare(String(b.deviceId)));
+    return candidates[0] || null;
+  }
+  function v135cLockedByOther(key) {
+    const winner = v135cEditLockWinner(key);
+    return winner && winner.deviceId !== v128InventoryLockOwnerId
+      ? winner : null;
+  }
+  window.v135cLockedByOther = v135cLockedByOther;
+  function v135cAcquireEditLock(key, label) {
+    if (!key) return true;
+    v125StartInventoryLockListener();
+    if (v135cOwnEditLocks.has(key)) {
+      v135cTouchEditLock(key);
+      return true;
+    }
+    if (v135cLockedByOther(key)) {
+      alert(`「${label}」は他の端末で編集中です。終わるまで待ってください。`);
+      return false;
+    }
+    const now = Date.now();
+    v135cOwnEditLocks.set(key, {
+      key, label: String(label || ""),
+      deviceId: v128InventoryLockOwnerId,
+      claimedAt: now, updatedAt: now,
+      expiresAt: now + V135B_INVENTORY_LOCK_LEASE_MS
+    });
+    void v135cPublishEditLocks();
+    return true;
+  }
+  window.v135cAcquireEditLock = v135cAcquireEditLock;
+  function v135cReleaseEditLock(key) {
+    if (!key || !v135cOwnEditLocks.has(key)) return;
+    v135cOwnEditLocks.delete(key);
+    void v135cPublishEditLocks();
+  }
+  window.v135cReleaseEditLock = v135cReleaseEditLock;
+  function v135cReleaseEditLocksByPrefix(prefix) {
+    let changed = false;
+    [...v135cOwnEditLocks.keys()].forEach(key => {
+      if (key.startsWith(prefix)) {
+        v135cOwnEditLocks.delete(key);
+        changed = true;
+      }
+    });
+    if (changed) void v135cPublishEditLocks();
+  }
+  function v135cReleaseAllEditLocks() {
+    if (!v135cOwnEditLocks.size) return;
+    v135cOwnEditLocks.clear();
+    void v135cPublishEditLocks();
+  }
+  window.v135cReleaseAllEditLocks = v135cReleaseAllEditLocks;
+  function v135cTouchEditLock(key) {
+    const own = v135cOwnEditLocks.get(key);
+    if (!own) return;
+    const now = Date.now();
+    if (Number(own.expiresAt || 0) - now
+        > V135B_INVENTORY_LOCK_RENEW_MS) return;
+    own.updatedAt = now;
+    own.expiresAt = now + V135B_INVENTORY_LOCK_LEASE_MS;
+    void v135cPublishEditLocks();
+  }
+  function v135cGuardSave(key, label) {
+    if (!key || !v135cLockedByOther(key)) return true;
+    alert(`「${label}」は他の端末で編集中のため保存できません。画面を開き直してください。`);
+    return false;
+  }
+  window.v135cGuardSave = v135cGuardSave;
+  document.addEventListener("input", (event) => {
+    const t = event.target;
+    if (!t?.closest) return;
+    const editProdId = document.getElementById("edit-prod-id")?.value;
+    if (editProdId && t.closest("#prod-form-details")) {
+      v135cTouchEditLock(`product:${editProdId}`);
+    }
+    if (t.closest("#category-edit-modal")
+        && typeof v98CategoryEditTarget !== "undefined"
+        && v98CategoryEditTarget) {
+      v135cTouchEditLock(`category:${v98CategoryEditTarget}`);
+    }
+    if (t.id === "staff-edit-name"
+        && typeof editingStaffName !== "undefined" && editingStaffName) {
+      v135cTouchEditLock(`staff:${editingStaffName}`);
+    }
+    if (String(t.id || "").startsWith("auto-disc-")
+        && typeof editingAutoDiscountId !== "undefined"
+        && editingAutoDiscountId) {
+      v135cTouchEditLock(`autodiscount:${editingAutoDiscountId}`);
+    }
+    if (t.closest("#mobile-order-edit-modal")
+        && typeof v99MobileOrderEdit !== "undefined"
+        && v99MobileOrderEdit?.order?.id) {
+      v135cTouchEditLock(`order:${v99MobileOrderEdit.order.id}`);
+    }
+    if (t.closest("#member-edit-fields")
+        && typeof managedMember !== "undefined" && managedMember?.id) {
+      v135cTouchEditLock(`member:${managedMember.id}`);
+    }
+  });
+  document.addEventListener("focusin", (event) => {
+    const t = event.target;
+    if (!t?.closest?.("#member-edit-fields")) return;
+    if (typeof managedMember === "undefined" || !managedMember?.id) return;
+    const key = `member:${managedMember.id}`;
+    if (v135cOwnEditLocks.has(key)) return;
+    if (!v135cAcquireEditLock(key,
+        managedMember.name || managedMember.memberCode || "会員")) {
+      t.blur?.();
+    }
+  });
   function v125ReleaseInventoryLock(key, immediate = false) {
     if (!v125OwnInventoryLock) return;
     if (key && v125OwnInventoryLock.key !== key) return;
@@ -2972,7 +3143,7 @@
     }
     const now = Date.now();
     v125OwnInventoryLock.updatedAt = now;
-    v125OwnInventoryLock.expiresAt = now + V125_INVENTORY_LOCK_STALE_MS;
+    v125OwnInventoryLock.expiresAt = now + V135B_INVENTORY_LOCK_LEASE_MS;
     v125PublishInventoryLock();
     v125StartInventoryLockHeartbeat();
     return true;
@@ -2999,7 +3170,7 @@
       key, productId: String(productId), field,
       deviceId: v128InventoryLockOwnerId,
       claimedAt: now, updatedAt: now,
-      expiresAt: now + V125_INVENTORY_LOCK_STALE_MS
+      expiresAt: now + V135B_INVENTORY_LOCK_LEASE_MS
     };
     if (v125InventoryLockReleaseTimer) {
       clearTimeout(v125InventoryLockReleaseTimer);
@@ -3091,6 +3262,33 @@
           });
         });
         v125InventoryLocksByDevice = next;
+        const nextEdit = new Map();
+        snap.docs.forEach((d) => {
+          const locks = d.data()?.editLocks;
+          if (!locks || typeof locks !== "object") return;
+          Object.entries(locks).forEach(([tabId, tabLocks]) => {
+            if (!tabLocks || typeof tabLocks !== "object") return;
+            Object.values(tabLocks).forEach((entry) => {
+              if (entry && typeof entry.key === "string" && entry.key) {
+                nextEdit.set(`${d.id}:${tabId}:${entry.key}`, {
+                  ...entry, deviceId: `${d.id}:${tabId}`
+                });
+              }
+            });
+          });
+        });
+        v135cEditLocksByDevice = nextEdit;
+        // 同時に開いた場合は先に開いた端末を優先し、後から開いた
+        // 側はロックを手放して知らせる（保存も止まる）。
+        [...v135cOwnEditLocks.entries()].forEach(([key, own]) => {
+          const winner = v135cEditLockWinner(key);
+          if (winner
+              && winner.deviceId !== v128InventoryLockOwnerId) {
+            v135cOwnEditLocks.delete(key);
+            void v135cPublishEditLocks();
+            alert(`「${own.label || "編集対象"}」は他の端末が先に編集中です。こちらの編集は保存できません。画面を開き直してください。`);
+          }
+        });
         // 同時にカーソルを置いた場合は先に置いた端末を優先し、
         // 後から置いた側はロックを手放して編集を止める。
         if (v125OwnInventoryLock) {
@@ -3134,11 +3332,9 @@
   function v134SyncInventoryLockListener() {
     const adminOpen = !document.getElementById("admin-modal")
       ?.classList.contains("hidden");
-    const wanted = Boolean(adminOpen && (
-      document.getElementById("tab-inventory")
-        ?.classList.contains("active")
-      || document.getElementById("tab-products")
-        ?.classList.contains("active")));
+    // v135: 二重編集防止のため、管理画面を開いている間は
+    // タブを問わず監視する（閉じれば止まる）。
+    const wanted = Boolean(adminOpen);
     if (wanted) {
       v125StartInventoryLockListener();
       return;
@@ -3155,6 +3351,7 @@
     }
   }
   function v125StopInventoryLockListener() {
+    v135cReleaseAllEditLocks();
     const released = v125ReleaseInventoryLock(null, true);
     if (v125InventoryLockUnsubscribe) {
       v125InventoryLockUnsubscribe();
@@ -3178,6 +3375,16 @@
       if (!el.dataset.v125ProductId) return;
     }
     v125AcquireInventoryLock(el);
+  });
+  document.addEventListener("input", (event) => {
+    const el = event.target?.closest?.("[data-v125-inventory-field]");
+    if (!el) return;
+    if (el.id === "prod-stock" || el.id === "prod-low-stock") {
+      el.dataset.v125ProductId =
+        document.getElementById("edit-prod-id")?.value || "";
+      if (!el.dataset.v125ProductId) return;
+    }
+    v135bTouchInventoryLock(el);
   });
   document.addEventListener("focusout", (event) => {
     const el = event.target?.closest?.("[data-v125-inventory-field]");
@@ -3320,7 +3527,7 @@
       const v84PrepaidKey = `${v76PrepaidPaid}:${totals.grandTotal}`;
       if (v84LastPrepaidAlertKey !== v84PrepaidKey) {
         v84LastPrepaidAlertKey = v84PrepaidKey;
-        alert(`事前支払い済み額（¥${v76PrepaidPaid.toLocaleString()}）が合計（¥${totals.grandTotal.toLocaleString()}）を超えています。差額はこの会計では戻りません。割引や商品の変更を取り消すか、注文をキャンセルしてください。`);
+        alert(`事前支払い済み額（¥${v76PrepaidPaid.toLocaleString()}）が合計（¥${totals.grandTotal.toLocaleString()}）を超えています。「過払い分を払い戻す」で差額を払い戻してから会計を完了してください。`);
       }
     } else {
       v84LastPrepaidAlertKey = "";
@@ -3836,6 +4043,84 @@
         earnedClawBack
       });
     }
+    // v135: 事前支払い超過分。残高→ポイント→途中支払いの順に返す。
+    let v135eRemaining = v135ePrepaidExcess();
+    if (v135eRemaining > 0) {
+      const v135eOrders = Object.values(loadedOrdersMeta || {})
+        .slice().reverse();
+      for (const order of v135eOrders) {
+        if (v135eRemaining <= 0) break;
+        const reserved = typeof isReservedMemberPayment === "function"
+          && isReservedMemberPayment(order);
+        const balanceUsed = Math.max(0,
+          Math.round(Number(order.balanceUsed || 0)));
+        const pointsUsed = Math.max(0,
+          Math.round(Number(order.pointsUsed || 0)));
+        const takeBalance = Math.min(balanceUsed, v135eRemaining);
+        if (takeBalance > 0) {
+          plan.push({
+            prepaidOrderId: order.id, method: "カード残高利用",
+            amount: takeBalance,
+            memberId: order.memberId || "",
+            memberCode: order.memberCode || "",
+            memberName: order.memberName || "",
+            splitBill: false, splitBillIndex: 0,
+            settled: !reserved, cashlessRefund: false,
+            balanceReturn: reserved ? 0 : takeBalance,
+            pointsReturn: 0,
+            reservedReleaseBalance: reserved ? takeBalance : 0,
+            reservedReleasePoints: 0,
+            earnedClawBack: 0
+          });
+          v135eRemaining -= takeBalance;
+        }
+        const takePoints = Math.min(pointsUsed, v135eRemaining);
+        if (takePoints > 0) {
+          plan.push({
+            prepaidOrderId: order.id, method: "ポイント利用",
+            amount: takePoints,
+            memberId: order.memberId || "",
+            memberCode: order.memberCode || "",
+            memberName: order.memberName || "",
+            splitBill: false, splitBillIndex: 0,
+            settled: !reserved, cashlessRefund: false,
+            balanceReturn: 0,
+            pointsReturn: reserved ? 0 : takePoints,
+            reservedReleaseBalance: 0,
+            reservedReleasePoints: reserved ? takePoints : 0,
+            earnedClawBack: 0
+          });
+          v135eRemaining -= takePoints;
+        }
+        const v103Payments = Array.isArray(order.v103PrepaidPayments)
+          ? order.v103PrepaidPayments : [];
+        for (let vi = v103Payments.length - 1;
+             vi >= 0 && v135eRemaining > 0; vi -= 1) {
+          const vp = v103Payments[vi];
+          const vAmount = Math.round(Number(vp.amount || 0));
+          if (vAmount <= 0) continue;
+          const take = Math.min(vAmount, v135eRemaining);
+          const vSettled = Boolean(vp.memberSettled);
+          plan.push({
+            prepaidOrderId: order.id, v103Index: vi,
+            method: vp.method || "現金", amount: take,
+            memberId: vp.memberId || "",
+            memberCode: vp.memberCode || "",
+            memberName: vp.memberName || "",
+            splitBill: false, splitBillIndex: 0,
+            settled: vSettled,
+            cashlessRefund: v84IsCashlessMethod(vp.method),
+            balanceReturn: vSettled && vp.method === "カード残高利用"
+              ? take : 0,
+            pointsReturn: vSettled && vp.method === "ポイント利用"
+              ? take : 0,
+            reservedReleaseBalance: 0, reservedReleasePoints: 0,
+            earnedClawBack: 0
+          });
+          v135eRemaining -= take;
+        }
+      }
+    }
     return plan;
   }
   function v84RefundAllocLabel(a) {
@@ -3967,6 +4252,163 @@
             + entry.pointsReturn - entry.earnedClawBack;
         }
       });
+      // v135: 事前支払い超過分は注文の事前支払い額を減らし、
+      // 予約中なら予約を解除、精算済みなら会員へ戻す（entriesの
+      // balanceReturn/pointsReturnとして既存の返却経路に乗る）。
+      const v135ePrepaidEntries = entries.filter(e => e.prepaidOrderId);
+      if (v135ePrepaidEntries.length) {
+        const v135eByOrder = new Map();
+        v135ePrepaidEntries.forEach(entry => {
+          if (!v135eByOrder.has(entry.prepaidOrderId)) {
+            v135eByOrder.set(entry.prepaidOrderId, []);
+          }
+          v135eByOrder.get(entry.prepaidOrderId).push(entry);
+        });
+        for (const [v135eOrderId, v135eList] of v135eByOrder) {
+          const meta = loadedOrdersMeta[v135eOrderId];
+          if (!meta) continue;
+          const refundTotal = v135eList.reduce(
+            (sum, e) => sum + e.amount, 0);
+          const oldTotal = Math.max(0,
+            Math.round(Number(meta.totalAmount || 0)));
+          const oldEarned = Math.max(0,
+            Math.round(Number(meta.earnedPoints || 0)));
+          const newEarned = oldTotal > 0
+            ? Math.floor(oldEarned
+              * Math.max(0, oldTotal - refundTotal) / oldTotal)
+            : oldEarned;
+          const earnedClaw = Math.max(0, oldEarned - newEarned);
+          if (earnedClaw > 0
+              && typeof isReservedMemberPayment === "function"
+              && !isReservedMemberPayment(meta)
+              && v135eList[0]) {
+            v135eList[0].earnedClawBack =
+              Math.round(Number(v135eList[0].earnedClawBack || 0))
+              + earnedClaw;
+            if (v135eList[0].memberId && !isTestMode) {
+              v135eList[0].status = "pending";
+            }
+          }
+          let releaseBalance = 0;
+          let releasePoints = 0;
+          v135eList.forEach(entry => {
+            releaseBalance += Math.round(
+              Number(entry.reservedReleaseBalance || 0));
+            releasePoints += Math.round(
+              Number(entry.reservedReleasePoints || 0));
+            if (entry.v103Index != null
+                && Array.isArray(meta.v103PrepaidPayments)
+                && meta.v103PrepaidPayments[entry.v103Index]) {
+              const vp = meta.v103PrepaidPayments[entry.v103Index];
+              vp.amount = Math.max(0,
+                Math.round(Number(vp.amount || 0)) - entry.amount);
+              if (vp.method === "カード残高利用") {
+                vp.balanceUsed = Math.max(0,
+                  Math.round(Number(vp.balanceUsed ?? vp.amount))
+                  - entry.amount);
+              }
+              if (vp.method === "ポイント利用") {
+                vp.pointsUsed = Math.max(0,
+                  Math.round(Number(vp.pointsUsed ?? vp.amount))
+                  - entry.amount);
+              }
+            } else if (entry.method === "カード残高利用") {
+              meta.balanceUsed = Math.max(0,
+                Math.round(Number(meta.balanceUsed || 0)) - entry.amount);
+            } else if (entry.method === "ポイント利用") {
+              meta.pointsUsed = Math.max(0,
+                Math.round(Number(meta.pointsUsed || 0)) - entry.amount);
+            }
+          });
+          meta.totalAmount = Math.max(0, oldTotal - refundTotal);
+          meta.paidAmount = Math.max(0,
+            Math.round(Number(meta.paidAmount || 0)) - refundTotal);
+          meta.amountDue = Math.max(0,
+            meta.totalAmount - meta.paidAmount);
+          meta.earnedPoints = newEarned;
+          meta.v135ePrepaidRefundAmount =
+            Math.round(Number(meta.v135ePrepaidRefundAmount || 0))
+            + refundTotal;
+          if (!isTestMode && storeId) {
+            const memberId = meta.memberId || v135eList[0]?.memberId || "";
+            if (navigator.onLine) {
+              await runTransaction(db, async (tx) => {
+                const orderRef = doc(db, "stores", storeId,
+                  "orders", v135eOrderId);
+                const orderSnap = await tx.get(orderRef);
+                let memberSnap = null;
+                const memberRef = memberId
+                  ? doc(db, "stores", storeId, "members", memberId)
+                  : null;
+                if (memberRef && (releaseBalance > 0 || releasePoints > 0)) {
+                  memberSnap = await tx.get(memberRef);
+                }
+                if (orderSnap.exists()) {
+                  tx.update(orderRef, {
+                    totalAmount: meta.totalAmount,
+                    paidAmount: meta.paidAmount,
+                    amountDue: meta.amountDue,
+                    balanceUsed: Math.round(Number(meta.balanceUsed || 0)),
+                    pointsUsed: Math.round(Number(meta.pointsUsed || 0)),
+                    earnedPoints: meta.earnedPoints,
+                    v103PrepaidPayments: meta.v103PrepaidPayments || [],
+                    updatedAt: new Date().toISOString()
+                  });
+                }
+                if (memberSnap?.exists()) {
+                  const member = memberSnap.data() || {};
+                  tx.update(memberRef, {
+                    reservedBalance: Math.max(0,
+                      Math.round(Number(member.reservedBalance || 0))
+                      - releaseBalance),
+                    reservedPoints: Math.max(0,
+                      Math.round(Number(member.reservedPoints || 0))
+                      - releasePoints)
+                  });
+                  tx.set(doc(db, "stores", storeId, "members",
+                    memberId, "logs",
+                    v75aMemberLogDocId(`prepaid-refund:${refundId}:${v135eOrderId}`)), {
+                    type: "払い戻し", location: storeData.name,
+                    detail: `事前支払いの差額払い戻し 注文番号 ${meta.orderCode || ""}（残高予約 ${yen(releaseBalance)}・ポイント予約 ${pointsText(releasePoints)} を解除）`,
+                    balanceDelta: 0, pointsDelta: 0,
+                    orderId: v135eOrderId,
+                    orderCode: meta.orderCode || "",
+                    reservedBalanceReleased: releaseBalance,
+                    reservedPointsReleased: releasePoints,
+                    transactionId: refundId,
+                    createdAt: new Date().toISOString()
+                  });
+                }
+              });
+            } else if (memberId
+                && (releaseBalance > 0 || releasePoints > 0)) {
+              enqueuePosOfflineTask({
+                kind: "memberUpdate",
+                memberId,
+                v75aIdempotencyKey: `prepaid-refund:${refundId}:${v135eOrderId}`,
+                balanceDelta: 0, pointsDelta: 0,
+                balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
+                stampDelta: 0, couponCode: "", visitDelta: 0,
+                reservedBalanceDelta: -releaseBalance,
+                reservedPointsDelta: -releasePoints,
+                logEntry: {
+                  location: storeData.name,
+                  detail: `事前支払いの差額払い戻し 注文番号 ${meta.orderCode || ""}（予約解除）`,
+                  type: "払い戻し", balanceDelta: 0, pointsDelta: 0,
+                  orderId: v135eOrderId, orderCode: meta.orderCode || "",
+                  reservedBalanceReleased: releaseBalance,
+                  reservedPointsReleased: releasePoints,
+                  transactionId: refundId,
+                  createdAt: new Date().toISOString()
+                }
+              });
+            }
+          }
+        }
+        if (typeof v75cSyncPrepaidSplitPayments === "function") {
+          v75cSyncPrepaidSplitPayments();
+        }
+      }
       v84OverpaymentRefunds.push(...entries);
       v81RecalculateSplitBillShares();
       v80PersistPendingCheckout();
@@ -3998,7 +4440,7 @@
         splitBillAwaitingResidual = false;
         splitBillReceiptSale = null;
         document.getElementById("checkout-modal")?.classList.add("hidden");
-        await window.completeCheckout();
+        await window.completeCheckout({ v135Internal: true });
       }
       return true;
     } finally {
@@ -4011,18 +4453,42 @@
     return (splitPayments || []).reduce(
       (sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
   }
+  function v135ePrepaidTotal() {
+    try {
+      const totals = typeof loadedPrepaidTotals === "function"
+        ? loadedPrepaidTotals() : null;
+      if (totals) {
+        return Math.max(0, Math.round(Number(totals.balance || 0)))
+          + Math.max(0, Math.round(Number(totals.points || 0)))
+          + Math.max(0, Math.round(Number(totals.v103Amount || 0)));
+      }
+    } catch (_) {}
+    return (splitPayments || [])
+      .filter(p => p && p.prepaid)
+      .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
+  }
+  function v135ePrepaidExcess() {
+    try {
+      return Math.max(0,
+        v135ePrepaidTotal() - calculateTotals().grandTotal);
+    } catch (_) {
+      return 0;
+    }
+  }
+  window.v135ePrepaidExcess = v135ePrepaidExcess;
   function v81OverpaidAmount() {
     try {
       const confirmed = (splitPayments || [])
         .filter(p => p && !p.prepaid)
         .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-      if (confirmed <= 0) return 0;
-      const prepaid = (splitPayments || [])
-        .filter(p => p && p.prepaid)
-        .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-      const payableAfterPrepaid = Math.max(0,
-        calculateTotals().grandTotal - prepaid);
-      return Math.max(0, confirmed - payableAfterPrepaid);
+      const prepaid = v135ePrepaidTotal();
+      const grandTotal = calculateTotals().grandTotal;
+      const payableAfterPrepaid = Math.max(0, grandTotal - prepaid);
+      // v135: 事前支払い超過分も過払いに含める。セルフでは
+      // v81GuardPaidTotal が変更を無効化し、店員モードでは
+      // 「過払い分を払い戻す」で差額を返してから完了できる。
+      return Math.max(0, confirmed - payableAfterPrepaid)
+        + Math.max(0, prepaid - grandTotal);
     } catch (_) {
       return 0;
     }
@@ -4114,10 +4580,18 @@
   let staffCallAt = "";
   let staffOperating = false;
   let selfCheckoutExitedAt = "";
-  let selfCheckoutNumber = Number(localStorage.getItem("rapireji_self_number") || 0) || 0;
+  let selfCheckoutNumber = 0;
   let selfNumberAssigning = false;
   async function ensureSelfCheckoutNumber() {
     if (!storeId || selfCheckoutNumber || selfNumberAssigning) return;
+    try {
+      selfCheckoutNumber = Number(localStorage.getItem(
+        `rapireji_self_number:${storeId}`) || 0) || 0;
+    } catch (_) {}
+    if (selfCheckoutNumber) {
+      renderSelfCheckoutNumber();
+      return;
+    }
     selfNumberAssigning = true;
     try {
       const snap = await getDocs(collection(db, "stores", storeId, "devices"));
@@ -4125,7 +4599,8 @@
       const own = snap.docs.find(d => d.id === deviceId);
       selfCheckoutNumber = Number(own?.data()?.selfCheckoutNumber || 0)
         || (used.length ? Math.max(...used) + 1 : 1);
-      localStorage.setItem("rapireji_self_number", String(selfCheckoutNumber));
+      localStorage.setItem(
+        `rapireji_self_number:${storeId}`, String(selfCheckoutNumber));
       await setDoc(getDeviceOpsDocRef(storeId), { selfCheckoutNumber }, { merge: true });
       renderSelfCheckoutNumber();
       publishCurrentCustomerDisplay();
@@ -4604,6 +5079,12 @@
           : Math.round(Number(task.nextPoints ?? v75aCurrentPoints)),
         stamps: v75aStamps,
         memberCoupons: v75aMemberCoupons,
+        reservedBalance: Math.max(0,
+          Math.round(Number(v75aData.reservedBalance || 0))
+          + Math.round(Number(task.reservedBalanceDelta || 0))),
+        reservedPoints: Math.max(0,
+          Math.round(Number(v75aData.reservedPoints || 0))
+          + Math.round(Number(task.reservedPointsDelta || 0))),
         visitCount: Math.max(0, Number(v75aData.visitCount || 0)
           + Math.max(0, Math.round(Number(task.visitDelta ?? 1)))),
         lastVisitAt: v75aNow,
@@ -4824,6 +5305,110 @@
   // =========================================================================
   // 4. 起動時ルーティング＆認証
   // =========================================================================
+  // v135: ログアウト時に前店舗のカート・支払い途中・一覧
+  // キャッシュ・リスナーを残さない。途中支払いは店舗キー付き
+  // 保存へ退避するので、同じ店舗へ再ログインすれば復元できる。
+  function v135ResetSessionState() {
+    try { v80PersistPendingCheckout(); } catch (_) {}
+    if (unsubscribeOrderBoard) {
+      unsubscribeOrderBoard();
+      unsubscribeOrderBoard = null;
+    }
+    if (remoteCommandUnsubscribe) {
+      remoteCommandUnsubscribe();
+      remoteCommandUnsubscribe = null;
+    }
+    v135RemoteCommandStoreId = "";
+    orderBoardOrders = [];
+    knownOrderIds = new Set();
+    storeId = null;
+    storeData = createDefaultStoreData();
+    v75bBaseline = null;
+    v75bStoreSavePending = false;
+    v76DeferredRemoteDocs = [];
+    v76AbsoluteStockIds.clear();
+    isRefundMode = false;
+    isTestMode = false;
+    isSelfCheckout = false;
+    staffOperating = false;
+    staffCallActive = false;
+    staffCallAt = "";
+    selfCheckoutExitedAt = "";
+    selfCheckoutNumber = 0;
+    cart = [];
+    globalDiscount = null;
+    selectedCategory = "すべて";
+    discountTargetIndex = null;
+    remoteDiscountTarget = null;
+    remoteMemberRegisterId = "";
+    remoteCheckoutRegisterId = "";
+    remoteQtyTarget = null;
+    remoteBarcodeRegisterId = "";
+    remoteOrderRegisterId = "";
+    remoteChargeRegisterId = "";
+    remoteChargeIntentRegisterId = "";
+    loadedOrderDocIds = [];
+    loadedOrdersMeta = {};
+    v111LoadedFromOrderBoard = false;
+    selectedPayment = "現金";
+    cashDeposit = 0;
+    splitPayments = [];
+    splitBillSession = null;
+    splitBillPersonPayments = [];
+    splitBillSplitPaymentOpen = false;
+    isSplitPaymentOpen = false;
+    isChargeCompleteFlow = false;
+    splitBillReceiptSale = null;
+    splitBillAwaitingNextPerson = false;
+    splitBillAwaitingResidual = false;
+    v84OverpaymentRefunds = [];
+    activeMember = null;
+    memberDirectory = [];
+    managedMember = null;
+    managedMemberLogs = [];
+    lastCompletedSale = null;
+    lastCompletedRefund = null;
+    lastChargeReceipt = null;
+    disabledAutoDiscountIds = new Set();
+    loadedSales = [];
+    filteredSales = [];
+    v134SalesLoadedAt = 0;
+    v134SalesLoadedStoreId = "";
+    v134SalesFetchScope = "";
+    v99MobileOrders = [];
+    v105MobileOrdersLoaded = false;
+    v105MobileOrdersLoadedAt = 0;
+    v105MobileOrdersStoreId = "";
+    v134MemberDirectoryLoadedAt = 0;
+    v134MemberDirectoryStoreId = "";
+    deviceCurrentCashier = "";
+    appliedCoupon = null;
+    optionTarget = null;
+    barcodeScanTarget = null;
+    lastCompletedPublishState = null;
+    v134LastPublishFingerprint = "";
+    v134PendingPublishFingerprint = "";
+    Object.keys(selfMonitorPendingMemberByDevice)
+      .forEach(k => delete selfMonitorPendingMemberByDevice[k]);
+    selfMonitorDevices = [];
+    selfMonitorOperatingId = "";
+    callDisplayLoaded = false;
+    v135ScannerGeneration += 1;
+    v135PosCameraGeneration += 1;
+    isPosLeftCameraActive = false;
+    if (typeof syncPosLeftViewMode === "function") syncPosLeftViewMode();
+    void stopPosLeftCamera();
+    void stopBarcodeCamera();
+    ["mobile-orders-body", "report-body", "audit-log-body",
+      "admin-sales-list", "members-table-body"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = "";
+    });
+    const v135Pw = document.getElementById("login-password");
+    if (v135Pw) v135Pw.value = "";
+    document.querySelectorAll(".modal-overlay")
+      .forEach(el => el.classList.add("hidden"));
+  }
   if (isCustomerOrderMode && targetStoreId) {
     document.getElementById("login-screen").classList.add("hidden");
     document.getElementById("customer-order-screen").classList.remove("hidden");
@@ -4891,6 +5476,7 @@
           sharedStoreSettingsUnsubscribe = null;
         }
         v125StopInventoryLockListener();
+        if (wasLoggedIn) v135ResetSessionState();
         activeMember = null;
         memberDirectory = [];
         managedMember = null;
@@ -8124,7 +8710,9 @@
         return alert(`カード残高利用可能額（¥${Math.min(remaining, availBal).toLocaleString()}）を超えています`);
       }
       splitPayments.push({ method: selectedPayment, amount: inputAmt, tendered: inputAmt, change: 0,
-        memberId: activeMember.id, memberCode: activeMember.memberCode, memberName: activeMember.name });
+        memberId: activeMember.id, memberCode: activeMember.memberCode, memberName: activeMember.name,
+        earnedPoints: storeData.pointCardEnabled
+          ? Math.floor((inputAmt * Number(storeData.pointRatePercent ?? 1)) / 100) : 0 });
     } else if (selectedPayment === "ポイント利用") {
       if (!activeMember || !storeData.pointCardEnabled) return alert("ポイントカードが利用できません");
       const maxPt = Math.round(Number(activeMember.points || 0));
@@ -8135,7 +8723,9 @@
         return alert(`利用可能ポイント（${Math.min(remaining, availPt).toLocaleString()} pt）を超えています`);
       }
       splitPayments.push({ method: selectedPayment, amount: inputAmt, tendered: inputAmt, change: 0,
-        memberId: activeMember.id, memberCode: activeMember.memberCode, memberName: activeMember.name });
+        memberId: activeMember.id, memberCode: activeMember.memberCode, memberName: activeMember.name,
+        earnedPoints: storeData.pointCardEnabled
+          ? Math.floor((inputAmt * Number(storeData.pointRatePercent ?? 1)) / 100) : 0 });
     } else {
       if (inputAmt > remaining) {
         return alert(`現金以外の併用額は残り金額（¥${remaining.toLocaleString()}）以下にしてください`);
@@ -8166,7 +8756,7 @@
         payModal.classList.add("hidden");
         payModal.style.display = "";
       }
-      void window.completeCheckout();
+      void window.completeCheckout({ v135Internal: true });
     }
   };
 
@@ -8384,6 +8974,8 @@
   };
 
   window.cancelSplitBill = () => {
+    if (splitBillPersonPayments.length
+        && v84BlockSelfRefundOperation()) return;
     if (v83BlockIfMoneyBusy()) return;
     if (!splitBillSession) return;
     // v88: 会員精算済みの内訳がある間は割り勘をやめられない。
@@ -8943,7 +9535,7 @@
         splitBillReceiptSale = v80SplitBillReceiptSale(payment,
           { ...session, people: totalPeople });
         splitBillAwaitingNextPerson = false;
-        await window.completeCheckout();
+        await window.completeCheckout({ v135Internal: true });
       } else if (getRemainingTotal() > 0) {
         // 全員終わっても残額がある場合は、その人のレシートを出したうえで
         // 残額の支払い（通常・併用・再度割り勘）に戻る。
@@ -9096,7 +9688,7 @@
       splitBillAwaitingResidual = false;
       splitBillReceiptSale = null;
       document.getElementById("checkout-modal")?.classList.add("hidden");
-      void window.completeCheckout();
+      void window.completeCheckout({ v135Internal: true });
       return;
     }
     // v88: 確定前の併用内訳が残っている間は自動完了せず、通常どおり
@@ -9625,7 +10217,7 @@
         if (p.method === "ポイント利用") entry.pointsUsed += Math.round(Number(p.amount || 0));
         entry.earnedPoints += p.earnedPoints != null
           ? Math.round(Number(p.earnedPoints || 0))
-          : (v80HasSplitBillPayments && storeData.pointCardEnabled
+          : (storeData.pointCardEnabled
             ? Math.floor((Math.round(Number(p.amount || 0)) * pointRate) / 100) : 0);
         entry.paidAmount = Math.round(Number(entry.paidAmount || 0))
           + Math.round(Number(p.amount || 0));
@@ -9644,9 +10236,16 @@
           && p.memberId === activeMember.id && p.earnedPoints != null)
         .reduce((s, p) => s + Math.round(Number(p.earnedPoints || 0)), 0)
       : 0;
+    const v135NonMemberEarned = storeData.pointCardEnabled
+      ? finalPayments
+          .filter(p => !p.prepaid && !p.memberSettled && !p.memberId)
+          .reduce((sum, p) => sum + Math.floor(
+            (Math.round(Number(p.amount || 0)) * pointRate) / 100), 0)
+      : 0;
     const earnedPointsNow = v80HasSplitBillPayments
       ? v81ActiveResidualEarned
-      : Math.max(0, earnedPoints - prepaid.earnedPoints - v80OtherEarnedPoints);
+      : Math.max(0, earnedPoints - prepaid.earnedPoints
+          - v80OtherEarnedPoints - v135NonMemberEarned);
     const earnedPointsTotal = prepaid.earnedPoints + v80SettledEarnedPoints + v80OtherEarnedPoints + earnedPointsNow;
     // v91: 会員を適用して現金で払い、ポイント付与も0だった会計でも
     // 来店と会員履歴を残す。割り勘で精算済みの会員だけの場合は
@@ -9670,6 +10269,8 @@
       && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0
         || appliedCoupon || !v91ActiveAlreadySettled));
     const v91ActiveVisitDelta = (v91ActiveAlreadySettled
+      || (activeMember && finalPayments.some(p =>
+          p.memberSettled && p.memberId === activeMember.id))
       || Object.values(loadedOrdersMeta).some(o =>
         isReservedMemberPayment(o) && activeMember && o.memberId === activeMember.id))
       ? 0 : 1;
@@ -9703,6 +10304,37 @@
         } catch (e) {
           console.error("[completeCheckout] member refresh error", e);
           return alert("会員残高を確認できませんでした。通信状況を確認してください。");
+        }
+      }
+    }
+
+    if (!isTestMode && navigator.onLine
+        && v80OtherMemberSettlements.length) {
+      for (const v135Other of v80OtherMemberSettlements) {
+        try {
+          const v135Snap = await getDoc(doc(db, "stores", storeId,
+            "members", v135Other.memberId));
+          if (!v135Snap.exists()) {
+            return alert("併用払いの会員の情報が見つかりません。内訳を確認してください。");
+          }
+          const v135Fresh = await ensureMemberProfile(
+            { id: v135Snap.id, ...v135Snap.data() });
+          if (v135Fresh.suspended || v135Fresh.qrEnabled === false) {
+            return alert("併用払いの会員カードは現在利用できません。内訳を確認してください。");
+          }
+          if (v135Other.balanceUsed > Math.max(0,
+              expireBalanceLots(v135Fresh).balance
+              - Math.round(Number(v135Fresh.reservedBalance || 0)))) {
+            return alert("併用払いの会員のカード残高が不足しています。内訳を確認してください。");
+          }
+          if (v135Other.pointsUsed > Math.max(0,
+              Math.round(Number(v135Fresh.points || 0))
+              - Math.round(Number(v135Fresh.reservedPoints || 0)))) {
+            return alert("併用払いの会員のポイント残高が不足しています。内訳を確認してください。");
+          }
+        } catch (e) {
+          console.error("[completeCheckout] other member refresh error", e);
+          return alert("併用払いの会員の残高を確認できませんでした。通信状況を確認してください。");
         }
       }
     }
@@ -9761,7 +10393,7 @@
         ?? (p.method === "ポイント利用" ? p.amount : 0) ?? 0));
       v80Alloc.earnedPoints += p.earnedPoints != null
         ? Math.round(Number(p.earnedPoints || 0))
-        : (!p.memberSettled && v80HasSplitBillPayments && storeData.pointCardEnabled
+        : (!p.memberSettled && storeData.pointCardEnabled
           && (!activeMember || p.memberId !== activeMember.id)
           ? Math.floor((Math.round(Number(p.amount || 0)) * pointRate) / 100) : 0);
     });
@@ -9915,6 +10547,10 @@
               memberName: activeMember.name || ""
             } : {})
           } : {}),
+          balanceUsed: Math.round(Number(meta.balanceUsed || 0)),
+          pointsUsed: Math.round(Number(meta.pointsUsed || 0)),
+          earnedPoints: Math.round(Number(meta.earnedPoints || 0)),
+          v103PrepaidPayments: meta.v103PrepaidPayments || [],
           saleTransactionId: transactionId,
           stockDeducted: true,
           checkoutCompletedAt,
@@ -10873,7 +11509,7 @@
       changed = true;
     }
     if (!changed) return false;
-    if (!v81GuardPaidTotal(before)) return false;
+    if (!v81GuardPaidTotal(before)) return "blocked";
     Object.entries(v130Deltas).forEach(([orderId, delta]) => {
       const meta = loadedOrdersMeta[orderId];
       if (!meta || !delta) return;
@@ -10895,12 +11531,25 @@
   // 従来どおり現金のまま。セルフレジで残高利用が許可されていない
   // 設定では、押せない方法を選ばないよう従来のデフォルトを保つ。
   function v121OnMemberApplied() {
-    v121RepriceCartForMember(activeMember);
+    const v135RepriceResult = v121RepriceCartForMember(activeMember);
+    if (v135RepriceResult === "blocked") return false;
     if (activeMember && storeData.balanceCardEnabled
         && (!isSelfCheckout
           || isPaymentAllowedInSelfCheckout("カード残高利用"))) {
       selectedPayment = "カード残高利用";
     }
+    return true;
+  }
+  function v135ApplyMember(member) {
+    const v135PrevMember = activeMember;
+    const v135PrevPayment = selectedPayment;
+    activeMember = member;
+    if (v121OnMemberApplied() === false) {
+      activeMember = v135PrevMember;
+      selectedPayment = v135PrevPayment;
+      return false;
+    }
+    return true;
   }
   window.v121OnMemberApplied = v121OnMemberApplied;
   window.v121RepriceCartForMember = v121RepriceCartForMember;
@@ -10938,8 +11587,15 @@
       alert(validation.message);
       return false;
     }
-    activeMember = member;
-    v121OnMemberApplied();
+    if (!v135ApplyMember(member)) {
+      syncFeatureUi();
+      renderMemberCheckoutStatus();
+      syncSplitUiVisibility();
+      renderPaymentMethods();
+      updateCheckoutDisplay();
+      renderProducts();
+      return false;
+    }
     upsertMember(member);
     syncFeatureUi();
     renderMemberCheckoutStatus();
@@ -11759,6 +12415,8 @@
 
   async function saveManagedMemberEdit() {
     if (!managedMember) return;
+    if (!v135cGuardSave(`member:${managedMember.id}`,
+        managedMember.name || managedMember.memberCode || "会員")) return;
     const v108Values = v108CollectMemberForm("edit", managedMember);
     const { name, gender, birthdate } = v108Values;
     if (!confirmMemberDataChange("会員情報の編集")) return;
@@ -12290,11 +12948,13 @@
       renderCustomerDisplayState(snap.exists() ? (snap.data().customerDisplay || null) : null);
     }, () => {
       byId("customer-display-status").textContent = "表示を読み込めませんでした";
+      byId("customer-display-body").innerHTML = "";
     });
   }
 
   let lastRemoteCommandId = "";
   let remoteCommandUnsubscribe = null;
+  let v135RemoteCommandStoreId = "";
   function lastRemoteCommandStorageKey() {
     return `rapireji_last_remote_command:${storeId || "unknown"}:${deviceId}`;
   }
@@ -12399,13 +13059,19 @@
   }
   function startRemoteCommandListener() {
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
-    if (remoteCommandUnsubscribe) return;
+    if (remoteCommandUnsubscribe
+        && v135RemoteCommandStoreId === storeId) return;
+    if (remoteCommandUnsubscribe) {
+      remoteCommandUnsubscribe();
+      remoteCommandUnsubscribe = null;
+    }
     try {
       lastRemoteCommandId = localStorage.getItem(lastRemoteCommandStorageKey()) || "";
       v75cLastSuccessfulRemoteCommandId = lastRemoteCommandId;
     } catch (_) {}
     v75cLoadSeenRemoteCommandIds();
     let firstSnapshot = true;
+    v135RemoteCommandStoreId = storeId;
     remoteCommandUnsubscribe = onSnapshot(getDeviceOpsDocRef(storeId), (snap) => {
       const v75cData = snap.exists() ? snap.data() : null;
       const isFirst = firstSnapshot;
@@ -12458,8 +13124,17 @@
       publishCurrentCustomerDisplay();
       return false;
     }
-    activeMember = member;
-    v121OnMemberApplied();
+    if (!v135ApplyMember(member)) {
+      syncFeatureUi();
+      renderCart();
+      renderMemberCheckoutStatus();
+      syncSplitUiVisibility();
+      renderPaymentMethods();
+      updateCheckoutDisplay();
+      renderProducts();
+      publishCurrentCustomerDisplay();
+      return false;
+    }
     upsertMember(member);
     syncFeatureUi();
     renderCart();
@@ -13995,7 +14670,15 @@
       const v102Result = v75bApplyRemoteStoreData(snap.data() || {});
       if (!v105CheckSelfMonitorQr()) return;
       if (!v102Result.ignored) renderSelfMonitorCards();
-    }, (err) => console.error("[self monitor store]", err));
+    }, (err) => {
+      console.error("[self monitor store]", err);
+      const v135Body = byId("self-monitor-body");
+      if (v135Body && v135Body.textContent.includes(v125LoadingText)) {
+        byId("self-monitor-status").textContent = "読み込めませんでした";
+        v135Body.innerHTML =
+          '<p style="color:var(--red);">読み込めませんでした。通信状況を確認して再読み込みしてください。</p>';
+      }
+    });
     onSnapshot(collection(db, "stores", storeId, "devices"), (snap) => {
       selfMonitorDevices = snap.docs
         .map(d => ({ id: d.id, ...(d.data() || {}) }))
@@ -14008,6 +14691,11 @@
       renderSelfMonitorCards();
     }, () => {
       byId("self-monitor-status").textContent = "読み込めませんでした";
+      const v135Body = byId("self-monitor-body");
+      if (v135Body && v135Body.textContent.includes(v125LoadingText)) {
+        v135Body.innerHTML =
+          '<p style="color:var(--red);">読み込めませんでした。通信状況を確認して再読み込みしてください。</p>';
+      }
     });
     if (!selfMonitorRefreshTimer) {
       selfMonitorRefreshTimer = setInterval(() => {
@@ -14437,7 +15125,14 @@
     await v122RefreshCustomerHistory();
   };
   window.closeCustomerOrderHistory = () => {
-    if (v122HistoryReturnView === "customer-order-complete-view"
+    if (submittedOrderData?.status === "completed"
+        && v122HistoryReturnView === "customer-order-complete-view") {
+      switchCustomerView("customer-checkout-done-view");
+    } else if (["cancelled", "expired"]
+          .includes(submittedOrderData?.status)
+        && v122HistoryReturnView === "customer-order-complete-view") {
+      switchCustomerView("customer-order-deleted-view");
+    } else if (v122HistoryReturnView === "customer-order-complete-view"
         && submittedOrderDocId) {
       showCustomerOrderCompleteView();
     } else {
@@ -15070,6 +15765,141 @@
     return v75cChanged;
   }
 
+  // v135: モバイル注文の金額照合。お客様端末から作られた注文は
+  // 明細単価・割引・合計を細工できるため、レジ取り込み時に現在の
+  // 商品価格・オプション金額・自動割引で再計算し、食い違えば
+  // スタッフ確認のうえ再計算した金額で取り込む（改ざん金額のまま
+  // 売れない）。価格変更後に注文した場合も同じ確認が出る。
+  function v135bOrderPriceCheck(orderData) {
+    const mismatches = [];
+    const memberLike = Boolean(orderData?.memberId
+      || Number(orderData?.balanceUsed || 0) > 0
+      || Number(orderData?.pointsUsed || 0) > 0);
+    const isCustomer = String(orderData?.source || "") === "customer";
+    const correctedItems = (Array.isArray(orderData?.items)
+      ? orderData.items : []).map((item) => {
+      const prod = (storeData.products || [])
+        .find(p => String(p.id) === String(item.productId));
+      if (!prod) {
+        mismatches.push(`${item.name || item.productId || "商品"}（商品が見つかりません）`);
+        return { ...item };
+      }
+      const options = normalizeSelectedOptions(prod, item.options || []);
+      const basePrice = productUnitPrice(prod, memberLike ? {} : null);
+      const price = basePrice + selectedOptionsTotal(options);
+      if (Math.round(Number(item.price || 0)) !== price
+          || Math.round(Number(item.basePrice ?? item.price ?? 0)) !== basePrice) {
+        mismatches.push(
+          `${prod.name}: ¥${Math.round(Number(item.price || 0)).toLocaleString()} → ¥${price.toLocaleString()}`);
+      }
+      if (isCustomer && item.discount) {
+        mismatches.push(`${prod.name}の商品割引（お客様注文では使えません）`);
+      }
+      return {
+        ...item,
+        name: prod.name,
+        price,
+        basePrice,
+        options,
+        taxRate: normalizeTaxRate(prod.taxRate),
+        discount: isCustomer ? null
+          : (item.discount ? JSON.parse(JSON.stringify(item.discount)) : null)
+      };
+    });
+    const subtotal = correctedItems.reduce((sum, i) =>
+      sum + Math.round(Number(i.price || 0))
+        * Math.max(0, Math.floor(Number(i.qty || 0))), 0);
+    const auto = calculateAutoDiscountForItems(correctedItems, storeData, {
+      disabledIds: new Set(
+        (orderData?.disabledAutoDiscountIds || []).map(String))
+    });
+    const itemDiscountTotal = auto.itemDiscountTotal;
+    // 自動割引は水増しだけを止める。注文後にルールが追加された等で
+    // 現在の計算より割引が少ない注文は、注文時点の金額を尊重する。
+    const acceptedAutoAmount = Math.min(
+      Math.max(0, Math.round(Number(orderData?.autoDiscountAmount || 0))),
+      auto.autoDiscountTotal);
+    const globalDiscountObj = isCustomer ? null
+      : (orderData?.globalDiscount
+        ? JSON.parse(JSON.stringify(orderData.globalDiscount)) : null);
+    if (isCustomer && orderData?.globalDiscount) {
+      mismatches.push("全体割引（お客様注文では使えません）");
+    }
+    const afterItemAuto = Math.max(0,
+      subtotal - itemDiscountTotal - acceptedAutoAmount);
+    let globalDiscountAmount = 0;
+    if (globalDiscountObj) {
+      const gVal = Math.round(Number(globalDiscountObj.value || 0));
+      globalDiscountAmount = globalDiscountObj.type === "yen"
+        ? Math.min(afterItemAuto, Math.max(0, gVal))
+        : Math.floor(afterItemAuto * Math.min(100, Math.max(0, gVal)) / 100);
+    }
+    const couponDiscount = Math.min(
+      Math.max(0, afterItemAuto - globalDiscountAmount),
+      Math.max(0, Math.round(Number(orderData?.couponDiscount || 0))));
+    const totalAmount = Math.max(0, afterItemAuto
+      - globalDiscountAmount - couponDiscount);
+    const paidAmount = Math.max(
+      Math.round(Number(orderData?.paidAmount || 0)),
+      Math.round(Number(orderData?.balanceUsed || 0))
+        + Math.round(Number(orderData?.pointsUsed || 0)));
+    const compare = (label, before, after) => {
+      if (Math.round(Number(before || 0)) !== Math.round(Number(after || 0))) {
+        mismatches.push(
+          `${label}: ¥${Math.round(Number(before || 0)).toLocaleString()} → ¥${Math.round(Number(after || 0)).toLocaleString()}`);
+      }
+    };
+    compare("小計", orderData?.subtotal, subtotal);
+    compare("自動割引", orderData?.autoDiscountAmount, acceptedAutoAmount);
+    compare("商品割引", orderData?.itemDiscountTotal, itemDiscountTotal);
+    compare("全体割引額", orderData?.globalDiscountAmount, globalDiscountAmount);
+    compare("合計", orderData?.totalAmount, totalAmount);
+    const corrected = {
+      ...orderData,
+      items: correctedItems,
+      subtotal,
+      itemDiscountTotal,
+      autoDiscountAmount: acceptedAutoAmount,
+      autoDiscountEntries: acceptedAutoAmount === auto.autoDiscountTotal
+        ? (auto.autoDiscountEntries || [])
+          .filter(e => !e.disabled && Number(e.amount || 0) > 0)
+          .map(e => ({ name: e.name || "",
+            count: Number(e.count || 1), amount: Number(e.amount || 0) }))
+        : (Array.isArray(orderData?.autoDiscountEntries)
+          ? orderData.autoDiscountEntries : []),
+      globalDiscount: globalDiscountObj,
+      globalDiscountAmount,
+      couponDiscount,
+      totalDiscount: itemDiscountTotal + acceptedAutoAmount
+        + globalDiscountAmount + couponDiscount,
+      totalAmount,
+      amountDue: Math.max(0, totalAmount - paidAmount)
+    };
+    return { ok: mismatches.length === 0, mismatches, corrected };
+  }
+  window.v135bOrderPriceCheck = v135bOrderPriceCheck;
+  function v135bConfirmOrderPrice(orderData) {
+    const check = v135bOrderPriceCheck(orderData);
+    if (check.ok) return orderData;
+    if (typeof v84RemoteCommandExecuting !== "undefined"
+        && v84RemoteCommandExecuting) {
+      // 管轄からの取り込みはスタッフ操作。再計算した金額で取り込み、
+      // お客様側端末に確認画面は出さない（管轄のカートで確認できる）。
+      return check.corrected;
+    }
+    if (typeof v97SelfCustomerOperating === "function"
+        && v97SelfCustomerOperating()) {
+      v131Toast("注文金額の確認が必要です。店員を呼んでください。", "error");
+      return null;
+    }
+    const detail = check.mismatches.slice(0, 8).join("\n");
+    if (!confirm(
+      `注文番号 ${orderData?.orderCode || ""} の金額が現在の商品価格と一致しません。\n${detail}\n\n現在の価格で再計算して取り込みますか？`)) {
+      return null;
+    }
+    return check.corrected;
+  }
+
   async function loadOrderIntoCart(docId, orderData, options = {}) {
     if (!options.allowDuringCheckout
       && (checkoutInProgress || v75cIsCheckoutCompleteVisible())) {
@@ -15095,6 +15925,10 @@
       v131Toast(`注文番号「${orderData.orderCode}」はすでにカートに追加されています。`, "error");
       return false;
     }
+    // v135: 金額照合。再計算に同意しなければ取り込まない。
+    const v135bCheckedOrder = v135bConfirmOrderPrice(orderData);
+    if (!v135bCheckedOrder) return false;
+    orderData = v135bCheckedOrder;
     const v81BeforeLoad = {
       ...v81CartSnapshot(),
       loadedOrderDocIds: [...loadedOrderDocIds],
@@ -15390,6 +16224,11 @@
   };
   window.openAdminModal = async () => {
     if (isSelfCheckout) return;
+    if (v135SalesJumpTxId
+        && byId("sales-filter-txid")?.value === v135SalesJumpTxId) {
+      byId("sales-filter-txid").value = "";
+    }
+    v135SalesJumpTxId = "";
     v101SetSalesReturn(null);
     // v124: 販売履歴の取得を待たずに先にメニューを開く。
     document.getElementById("admin-modal").classList.remove("hidden");
@@ -15407,9 +16246,24 @@
     collapseAdminTabGroups();
     // v134: メニューを開いただけでは販売履歴を取得しない。
     // 販売履歴タブが開いている時だけ、キャッシュを使って表示する。
-    if (document.getElementById("tab-sales")
-        ?.classList.contains("active")) {
+    // v135: 前回開いていたタブがモバイル注文・レポート・会員・
+    // QRの時も、タブ切替時と同じ更新を再表示時に行う。
+    const v135ActiveTabId =
+      document.querySelector(".admin-section.active")?.id || "";
+    if (v135ActiveTabId === "tab-sales") {
       await renderAdminSales(false);
+    } else if (["tab-mobile-orders", "tab-report", "tab-members",
+        "tab-mobile-qr"].includes(v135ActiveTabId)) {
+      window.switchAdminTab(v135ActiveTabId,
+        document.querySelector(
+          `.admin-tabs button[data-admin-tab="${v135ActiveTabId}"]`),
+        true);
+      if (v135ActiveTabId === "tab-members" && managedMember?.id
+          && !document.getElementById("member-detail-view")
+            ?.classList.contains("hidden")) {
+        openManagedMember(managedMember.id)
+          .catch(e => console.error("[openAdminModal member]", e));
+      }
     }
   };
 
@@ -15417,6 +16271,7 @@
   // kind: "member"（会員詳細）/ "mobile-orders"（モバイル注文一覧）
   //       / "order-board"（注文ボード）
   let v101SalesReturnKind = null;
+  let v135SalesJumpTxId = "";
   function v101SetSalesReturn(kind) {
     v101SalesReturnKind = kind || null;
     document.getElementById("sales-back-row")
@@ -15456,6 +16311,9 @@
     const v102All = [...sales, ...v102ReservationSales];
     const sortedSales = [...v102All].sort((a, b) =>
       String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    v134SalesLoadedAt = 0;
+    v134SalesFetchScope = "jump";
+    v135SalesJumpTxId = sale.transactionId || "";
     loadedSales = sortedSales.some(x => x.id === sale.id)
       ? sortedSales
       : [sale, ...sortedSales];
@@ -15477,6 +16335,7 @@
     closeModal("sale-detail-modal");
     // v102: 飛び先の処理IDフィルタを通常表示へ残さない。
     if (byId("sales-filter-txid")) byId("sales-filter-txid").value = "";
+    v135SalesJumpTxId = "";
     filteredSales = [...loadedSales];
     if (kind === "member") {
       const membersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-members"]');
@@ -15489,6 +16348,7 @@
           .catch(e => console.error("[returnFromSalesHistory]", e));
       }
     } else if (kind === "mobile-orders") {
+      v105MobileOrdersLoaded = false;
       const ordersBtn = document.querySelector('.admin-tabs button[data-admin-tab="tab-mobile-orders"]');
       window.switchAdminTab("tab-mobile-orders", ordersBtn);
     } else if (kind === "order-board") {
@@ -15504,7 +16364,14 @@
     const normalizedId = tabId?.startsWith("tab-") ? tabId : `tab-${tabId}`;
     const sectionEl = document.getElementById(normalizedId) || document.getElementById(tabId);
     if (!sectionEl) return;
-    if (!keepSalesReturn) v101SetSalesReturn(null);
+    if (!keepSalesReturn) {
+      if (v135SalesJumpTxId
+          && byId("sales-filter-txid")?.value === v135SalesJumpTxId) {
+        byId("sales-filter-txid").value = "";
+      }
+      v135SalesJumpTxId = "";
+      v101SetSalesReturn(null);
+    }
     // v104: メニューで会員タブ以外へ移ったら、会員詳細の戻る先は消す。
     // （販売履歴へ戻る経路は keepSalesReturn=true で来る。）
     if (normalizedId !== "tab-members" && !keepSalesReturn
@@ -15992,7 +16859,38 @@
     });
   }
 
+  // v135: 店舗データは1ドキュメントに集約されているため、商品画像が
+  // 増えるとFirestoreの1MiB上限に近づく。容量の目安を表示して、
+  // 保存できなくなる前に気づけるようにする。
+  function v135bRenderStoreCapacity() {
+    const el = document.getElementById("v135b-store-capacity");
+    if (!el) return;
+    let bytes = 0;
+    try {
+      bytes = new TextEncoder().encode(
+        JSON.stringify(storeData || {})).length;
+    } catch (_) {
+      bytes = JSON.stringify(storeData || {}).length;
+    }
+    const imageBytes = (storeData.products || []).reduce((sum, p) =>
+      sum + String(p.imageDataUrl || "").length, 0)
+      + String(storeData.storeLogoDataUrl || "").length;
+    const limit = 1024 * 1024;
+    const pct = Math.round(bytes / limit * 100);
+    el.textContent = `店舗データ容量: 約${Math.round(bytes / 1024).toLocaleString()}KB / 1,024KB（${pct}%）・商品画像 約${Math.round(imageBytes / 1024).toLocaleString()}KB`
+      + (bytes >= 900 * 1024
+        ? "　容量の上限に近づいています。商品画像を減らしてください。"
+        : bytes >= 700 * 1024
+          ? "　容量が増えています。商品画像の追加に注意してください。"
+          : "");
+    el.style.color = bytes >= 900 * 1024 ? "var(--red)"
+      : bytes >= 700 * 1024 ? "#b45309" : "";
+    el.style.fontWeight = bytes >= 700 * 1024 ? "bold" : "";
+  }
+  window.v135bRenderStoreCapacity = v135bRenderStoreCapacity;
+
   function renderAdminProducts() {
+    v135bRenderStoreCapacity();
     const v105ProdCountEl = document.getElementById("prod-list-count");
     if (v105ProdCountEl) {
       v105ProdCountEl.textContent = String((storeData.products || []).length);
@@ -16152,6 +17050,7 @@
   let v98CategoryEditTarget = "";
 
   window.openCategoryEditModal = (cat) => {
+    if (!v135cAcquireEditLock(`category:${cat}`, cat)) return;
     v98CategoryEditTarget = cat;
     v96RenameTarget = cat;
     v97ExtractTarget = cat;
@@ -16185,6 +17084,9 @@
   };
 
   window.closeCategoryEditModal = () => {
+    if (v98CategoryEditTarget) {
+      v135cReleaseEditLock(`category:${v98CategoryEditTarget}`);
+    }
     v98CategoryEditTarget = "";
     v96RenameTarget = "";
     document.getElementById("category-edit-modal")
@@ -16475,6 +17377,9 @@
     v94CategoryTaxBusy = true;
     try {
       const oldName = v96RenameTarget;
+      if (oldName && !v135cGuardSave(`category:${oldName}`, oldName)) {
+        return;
+      }
       const newName = (document.getElementById("cat-rename-new")?.value || "").trim();
       if (!oldName) return alert("変更するカテゴリを選択してください");
       if (!v102CategoryStillExists(oldName)) {
@@ -16664,6 +17569,12 @@
 
   let v128SavingProduct = false;
   window.saveProduct = async () => {
+    const v135cSaveProdId =
+      document.getElementById("edit-prod-id")?.value || "";
+    if (v135cSaveProdId
+        && !v135cGuardSave(`product:${v135cSaveProdId}`, "この商品")) {
+      return;
+    }
     if (v128SavingProduct) return;
     v128SavingProduct = true;
     try {
@@ -16838,6 +17749,11 @@
         v99PriceBefore ? v99PriceBefore.price : null,
         v99PriceBefore ? v99PriceBefore.memberPrice : null,
         id ? "商品編集" : "商品登録");
+    }
+    const v135cSavedProdId =
+      document.getElementById("edit-prod-id")?.value || "";
+    if (v135cSavedProdId) {
+      v135cReleaseEditLock(`product:${v135cSavedProdId}`);
     }
     document.getElementById("edit-prod-id").value = "";
     document.getElementById("prod-name").value = "";
@@ -17225,6 +18141,12 @@
   window.editProduct = (idx) => {
     const p = storeData.products[idx];
     if (!p) return;
+    if (v135cLockedByOther(`product:${p.id}`)) {
+      alert(`「${p.name}」は他の端末で編集中です。終わるまで待ってください。`);
+      return;
+    }
+    v135cReleaseEditLocksByPrefix("product:");
+    v135cAcquireEditLock(`product:${p.id}`, p.name);
     v95EditProductSnapshot = JSON.parse(JSON.stringify(p));
     document.getElementById("edit-prod-id").value = p.id;
     document.getElementById("prod-name").value = p.name;
@@ -17266,6 +18188,9 @@
 
   window.deleteProduct = async (idx) => {
     const deleteTarget = storeData.products[idx];
+    if (deleteTarget && v135cLockedByOther(`product:${deleteTarget.id}`)) {
+      return alert("他の端末で編集中のため削除できません。");
+    }
     if (deleteTarget
         && (v125InventoryLockedByOther(deleteTarget.id, "stock")
           || v125InventoryLockedByOther(deleteTarget.id, "lowStock"))) {
@@ -18254,6 +19179,7 @@ ${counts}
     byId("staff-qr-view")?.classList.toggle("hidden", view !== "qr");
   }
   window.showStaffList = () => {
+    v135cReleaseEditLocksByPrefix("staff:");
     editingStaffName = "";
     qrStaffName = "";
     showStaffView("list");
@@ -18511,6 +19437,7 @@ ${counts}
   window.editStaffMember = (idx) => {
     const name = storeData.staffMembers?.[idx];
     if (!name) return;
+    if (!v135cAcquireEditLock(`staff:${name}`, name)) return;
     editingStaffName = name;
     byId("staff-edit-title").textContent = name;
     byId("staff-edit-name").value = name;
@@ -18521,6 +19448,7 @@ ${counts}
 
   window.saveStaffEdit = async () => {
     const oldName = editingStaffName;
+    if (oldName && !v135cGuardSave(`staff:${oldName}`, oldName)) return;
     const newName = String(byId("staff-edit-name")?.value || "").trim();
     if (!oldName || !newName) return alert("担当者名を入力してください");
     const members = Array.isArray(storeData.staffMembers) ? storeData.staffMembers : [];
@@ -18726,6 +19654,7 @@ ${counts}
   let editingAutoDiscountIndex = -1;
 
   function resetAutoDiscountForm() {
+    v135cReleaseEditLocksByPrefix("autodiscount:");
     editingAutoDiscountId = "";
     editingAutoDiscountIndex = -1;
     const setVal = (id, value) => {
@@ -18763,6 +19692,8 @@ ${counts}
     if (!rule.id) {
       rule.id = "auto_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
     }
+    if (!v135cAcquireEditLock(
+        `autodiscount:${rule.id}`, rule.name || "自動割引")) return;
     editingAutoDiscountId = rule.id;
     editingAutoDiscountIndex = idx;
     const setVal = (id, value) => {
@@ -19234,12 +20165,53 @@ ${counts}
     }
   }
 
-  // v134: 販売履歴の取得範囲を分ける。通常表示は直近500件、
-  // 日付範囲指定時はその期間、レポートは対象期間、Excel全期間は
-  // 全件。開き直しは60秒キャッシュを使う。
+  // v134: 販売履歴の取得範囲を分ける。日付範囲指定時はその期間、
+  // レポートは対象期間、Excel全期間は全件。開き直しは60秒
+  // キャッシュを使う。
+  // v135: 通常表示は直近100件にし、スクロールで少しずつ追加
+  // 読み込みする。createdAtのない旧記録は、最後まで読み進めた時に
+  // 一度だけ全件から拾って末尾に出す。
   let v134SalesLoadedAt = 0;
   let v134SalesLoadedStoreId = "";
   let v134SalesFetchScope = "";
+  let v135bSalesCursor = null;
+  let v135bSalesHasMore = false;
+  let v135bSalesLegacyScanned = false;
+  let v135bSalesLoadingMore = false;
+  let v135bSalesObserver = null;
+  async function v135bLoadMoreSales() {
+    if (v135bSalesLoadingMore) return;
+    if (v134SalesFetchScope !== "recent100") return;
+    if (!v135bSalesHasMore && v135bSalesLegacyScanned) return;
+    v135bSalesLoadingMore = true;
+    const btn = document.getElementById("v135b-sales-more-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "読み込み中です"; }
+    try {
+      await renderAdminSales(true,
+        { appendPage: true, scopeKey: "recent100" });
+    } finally {
+      v135bSalesLoadingMore = false;
+    }
+  }
+  window.v135bLoadMoreSales = v135bLoadMoreSales;
+  function v135bObserveSalesSentinel() {
+    const el = document.getElementById("v135b-sales-sentinel");
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    // 絞り込み中は自動で読み進めない（ボタンで読み込む）。
+    const filtered = Boolean(
+      document.getElementById("sales-filter-start")?.value
+      || document.getElementById("sales-filter-end")?.value
+      || document.getElementById("sales-filter-txid")?.value
+      || document.getElementById("sales-filter-member")?.value);
+    if (filtered) return;
+    if (v135bSalesObserver) v135bSalesObserver.disconnect();
+    v135bSalesObserver = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) {
+        void v135bLoadMoreSales();
+      }
+    }, { root: null, rootMargin: "400px" });
+    v135bSalesObserver.observe(el);
+  }
   function v134SalesDateScope() {
     const start = document.getElementById("sales-filter-start")?.value || "";
     const end = document.getElementById("sales-filter-end")?.value || "";
@@ -19247,8 +20219,17 @@ ${counts}
   }
   async function renderAdminSales(force = true, options = {}) {
     const v134Scope = options.scopeKey
-      || v134SalesDateScope() || "recent500";
-    if (!force && v134SalesLoadedStoreId === storeId
+      || v134SalesDateScope() || "recent100";
+    const v135bAppend = Boolean(options.appendPage)
+      && v134Scope === "recent100";
+    const v135bLegacyScan = v135bAppend && !v135bSalesHasMore
+      && !v135bSalesLegacyScanned;
+    if (!v135bAppend && v134Scope === "recent100") {
+      v135bSalesCursor = null;
+      v135bSalesHasMore = false;
+      v135bSalesLegacyScanned = false;
+    }
+    if (!v135bAppend && !force && v134SalesLoadedStoreId === storeId
         && v134SalesLoadedAt
         && Date.now() - v134SalesLoadedAt < 60000
         && v134SalesFetchScope === v134Scope) {
@@ -19267,12 +20248,14 @@ ${counts}
     }
     const v125Seq = ++v125SalesLoadSeq;
     const v125SalesBody = document.getElementById("admin-sales-list");
-    if (v125SalesBody) {
+    if (v125SalesBody && !v135bAppend) {
       v125SalesBody.innerHTML =
         `<tr><td colspan="7" class="feature-muted" role="status">${v125LoadingText}</td></tr>`;
     }
     const v125SalesSummary = document.getElementById("sales-summary");
-    if (v125SalesSummary) v125SalesSummary.textContent = v125LoadingText;
+    if (v125SalesSummary && !v135bAppend) {
+      v125SalesSummary.textContent = v125LoadingText;
+    }
     let v128SalesFailed = false;
     let v128OrdersFailed = false;
     const v134SalesCol = collection(db, "stores", storeId, "sales");
@@ -19305,13 +20288,16 @@ ${counts}
       }
       return query(col, ...constraints);
     };
-    const v134SalesQueries = v134Scope === "all"
+    const v134SalesQueries = v134Scope === "all" || v135bLegacyScan
       ? [v134SalesCol]
       : v134Range
         ? [v134RangeQuery(v134SalesCol, "createdAt"),
            v134RangeQuery(v134SalesCol, "refundedAt")]
-        : [query(v134SalesCol, orderBy("createdAt", "desc"), limit(500))];
-    const v134OrderQueries = [
+        : [query(v134SalesCol, orderBy("createdAt", "desc"),
+            ...(v135bAppend && v135bSalesCursor
+              ? [startAfter(v135bSalesCursor)] : []),
+            limit(100))];
+    const v134OrderQueries = v135bAppend ? [] : [
       query(v134OrdersCol,
         where("status", "in", ["pending", "preparing", "ready"])),
       v134Range
@@ -19324,8 +20310,13 @@ ${counts}
         byIdMap.set(d.id, { id: d.id, ...d.data() })));
       return [...byIdMap.values()];
     };
+    let v135bRawSalesDocs = [];
     const [v134SalesDocs, v134OrderDocs] = await Promise.all([
-      Promise.all(v134SalesQueries.map(q => getDocs(q))).then(v134MergeDocs)
+      Promise.all(v134SalesQueries.map(q => getDocs(q)))
+        .then(snaps => {
+          v135bRawSalesDocs = snaps.flatMap(snap => snap.docs);
+          return v134MergeDocs(snaps);
+        })
         .catch(e => {
           console.error("[renderAdminSales sales]", e);
           v128SalesFailed = true;
@@ -19364,9 +20355,34 @@ ${counts}
         ...v108CancelledOrderSaleRecord(order),
         id: `order-${order.id}`
       }));
-    loadedSales = [...confirmedSales, ...reservationSales,
-      ...v108CancelledSales]
-      .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    if (v134Scope === "recent100" && !v128SalesFailed) {
+      if (v135bLegacyScan) {
+        v135bSalesLegacyScanned = true;
+        v135bSalesHasMore = false;
+        v135bSalesCursor = null;
+      } else {
+        v135bSalesCursor = v135bRawSalesDocs.length
+          ? v135bRawSalesDocs[v135bRawSalesDocs.length - 1]
+          : v135bSalesCursor;
+        v135bSalesHasMore = v135bRawSalesDocs.length >= 100;
+      }
+    }
+    if (v135bAppend) {
+      const v135bNewSales = v135bLegacyScan
+        ? confirmedSales.filter(sale => !sale.createdAt)
+        : confirmedSales;
+      const v135bById = new Map();
+      [...loadedSales, ...v135bNewSales].forEach(sale => {
+        if (!v135bById.has(sale.id)) v135bById.set(sale.id, sale);
+      });
+      loadedSales = [...v135bById.values()]
+        .sort((a, b) => String(b.createdAt || "")
+          .localeCompare(String(a.createdAt || "")));
+    } else {
+      loadedSales = [...confirmedSales, ...reservationSales,
+        ...v108CancelledSales]
+        .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+    }
     if (!v128SalesFailed && !v128OrdersFailed) {
       v134SalesLoadedAt = Date.now();
       v134SalesLoadedStoreId = storeId;
@@ -19502,8 +20518,18 @@ ${counts}
       tbody.appendChild(tr);
     });
 
+    // v135: 通常表示では末尾に読み込み口を置き、スクロールで
+    // 少しずつ追加読み込みする。
+    const v135bSentinel = document.getElementById("v135b-sales-sentinel");
+    if (v135bSentinel) {
+      v135bSentinel.innerHTML = v134SalesFetchScope === "recent100"
+          && (v135bSalesHasMore || !v135bSalesLegacyScanned)
+        ? `<button type="button" id="v135b-sales-more-btn" onclick="v135bLoadMoreSales()">さらに読み込む</button>`
+        : "";
+    }
     document.getElementById("sales-summary").textContent =
       `表示期間 完了売上合計: ¥${validTotal.toLocaleString()} / 予約合計: ¥${reservationTotal.toLocaleString()}`;
+    v135bObserveSalesSentinel();
   }
 
   window.openSaleDetailModal = (idx) => {
@@ -19609,8 +20635,8 @@ ${counts}
     const startVal = document.getElementById("sales-filter-start").value;
     const endVal = document.getElementById("sales-filter-end").value;
     // v134: 日付範囲が取得済み範囲と違う場合は、その期間だけ
-    // 取得し直す（直近500件の外にある古い履歴も見られる）。
-    const v134WantedScope = v134SalesDateScope() || "recent500";
+    // 取得し直す（直近表示の外にある古い履歴も見られる）。
+    const v134WantedScope = v134SalesDateScope() || "recent100";
     if (v134SalesFetchScope
         && v134SalesFetchScope !== v134WantedScope
         && !v134SalesFetchScope.startsWith("report:")
@@ -20738,6 +21764,7 @@ ${counts}
       cashier: storeData.staffTrackingEnabled ? (claimedSale.cashier || getActiveCashierName()) : "記録OFF",
       createdAt: new Date().toISOString()
     };
+    v105MobileOrdersLoaded = false;
     await renderAdminSales();
     await refreshOrderBoard().catch(() => {});
     document.getElementById("refund-complete-title").textContent = "払い戻し完了";
@@ -21375,8 +22402,7 @@ ${counts}
         await window.sendRemoteCommand(registerId, "applyMember", { memberCode: member.memberCode });
       }
     } else {
-      activeMember = member;
-      v121OnMemberApplied();
+      v135ApplyMember(member);
       syncFeatureUi();
       renderMemberCheckoutStatus();
       syncSplitUiVisibility();
@@ -21441,7 +22467,7 @@ ${counts}
         Math.max(60, Math.floor(viewfinderHeight * 0.9)))
     });
   }
-  async function v90StartCamera(instance, config, onScan) {
+  async function v90StartCamera(instance, config, onScan, shouldContinue) {
     const preferred = v90PreferredCameraId();
     if (preferred) {
       try {
@@ -21450,10 +22476,16 @@ ${counts}
       } catch (e) {
         console.log("選択カメラ起動スキップ:", e);
         if (instance.isScanning) await instance.stop().catch(() => {});
+        if (shouldContinue && !shouldContinue()) return;
       }
     }
+    if (shouldContinue && !shouldContinue()) return;
     await instance.start({ facingMode: "environment" }, config, onScan, () => {});
   }
+  let v135ScannerGeneration = 0;
+  let v135PosCameraGeneration = 0;
+  let v135ScannerStartChain = Promise.resolve();
+  let v135PosCameraStartChain = Promise.resolve();
   async function v90SwitchCamera(restart) {
     const cameras = await v90ListCameras();
     if (cameras.length < 2) {
@@ -21481,7 +22513,12 @@ ${counts}
   };
 
   async function startBarcodeScannerCamera() {
+    const v135Gen = ++v135ScannerGeneration;
+    const v135Run = async () => {
     const target = barcodeScanTarget;
+    if (v135Gen !== v135ScannerGeneration
+        || document.getElementById("barcode-scanner-modal")
+          ?.classList.contains("hidden")) return;
     if (window.Html5Qrcode) {
       try {
         if (!html5QrCodeInstance) {
@@ -21490,13 +22527,22 @@ ${counts}
         if (html5QrCodeInstance.isScanning) {
           await html5QrCodeInstance.stop().catch(() => {});
         }
+        if (v135Gen !== v135ScannerGeneration) return;
         await v90StartCamera(
           html5QrCodeInstance,
           { fps: 10, qrbox: v90Qrbox() },
           (decodedText) => {
+            if (v135Gen !== v135ScannerGeneration
+                || document.getElementById("barcode-scanner-modal")
+                  ?.classList.contains("hidden")) return;
             applyScannedBarcode(decodedText);
-          }
+          },
+          () => v135Gen === v135ScannerGeneration
         );
+        if (v135Gen !== v135ScannerGeneration
+            && html5QrCodeInstance.isScanning) {
+          await html5QrCodeInstance.stop().catch(() => {});
+        }
       } catch (err) {
         console.log("カメラ起動スキップ:", err);
         const scannerStatus = document.getElementById("barcode-scanner-status");
@@ -21516,6 +22562,9 @@ ${counts}
         scannerStatus.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
       }
     }
+    };
+    v135ScannerStartChain = v135ScannerStartChain.then(v135Run, v135Run);
+    return v135ScannerStartChain;
   }
 
   window.openBarcodeScannerModal = async (target) => {
@@ -21573,6 +22622,7 @@ ${counts}
   };
 
   async function stopBarcodeCamera() {
+    v135ScannerGeneration += 1;
     if (html5QrCodeInstance && html5QrCodeInstance.isScanning) {
       try {
         await html5QrCodeInstance.stop();
@@ -21629,8 +22679,14 @@ ${counts}
           } else if (member.suspended || member.qrEnabled === false) {
             v131Toast("この会員カードは利用できません。", "error");
           } else {
-            activeMember = member;
-            v121OnMemberApplied();
+            if (!v135ApplyMember(member)) {
+              syncFeatureUi();
+              renderMemberCheckoutStatus();
+              syncSplitUiVisibility();
+              renderPaymentMethods();
+              updateCheckoutDisplay();
+              renderProducts();
+            } else {
             upsertMember(member);
             syncFeatureUi();
             renderMemberCheckoutStatus();
@@ -21638,6 +22694,7 @@ ${counts}
             renderPaymentMethods();
             updateCheckoutDisplay();
             renderProducts();
+            }
           }
         } else {
           await loadMemberByCodeForPos(trimmed);
@@ -21727,6 +22784,9 @@ ${counts}
 
   let posLeftQrInstance = null;
   let lastPosScanTime = 0;
+  let v135LastMemberQrCode = "";
+  let v135LastMemberQrAt = 0;
+  let v135MemberQrInFlight = false;
   let isPosLeftCameraActive = false;
 
   // v124: 受け取り用QR（推測できないトークン入り）の読み取りと、
@@ -21829,7 +22889,7 @@ ${counts}
     }
   }
 
-  function handlePosBarcodeScan(rawCode) {
+  function handlePosBarcodeScan(rawCode, options = {}) {
     const code = String(rawCode || "").trim();
     if (!code) return;
     // v102: 表示文字・オプションのモーダル表示中は読み取りを
@@ -21893,7 +22953,20 @@ ${counts}
     if (parsedMemberQr.memberCode) {
       const memberCode = parsedMemberQr.memberCode;
       console.log("[handlePosBarcodeScan] memberCode:", memberCode);
-
+      if (options.camera) {
+        const v135Now = Date.now();
+        if (v135MemberQrInFlight) return;
+        if (code === v135LastMemberQrCode
+            && v135Now - v135LastMemberQrAt < 10000) return;
+        v135LastMemberQrCode = code;
+        v135LastMemberQrAt = v135Now;
+        v135MemberQrInFlight = true;
+        void loadMemberByCodeForPos(code).finally(() => {
+          v135MemberQrInFlight = false;
+          v135LastMemberQrAt = Date.now();
+        });
+        return;
+      }
       void loadMemberByCodeForPos(code);
       return;
     }
@@ -21939,6 +23012,7 @@ ${counts}
   }
 
   async function stopPosLeftCamera() {
+    v135PosCameraGeneration += 1;
     if (posLeftQrInstance && posLeftQrInstance.isScanning) {
       try {
         await posLeftQrInstance.stop();
@@ -21949,7 +23023,11 @@ ${counts}
   }
 
   async function startPosLeftCamera() {
+    const v135Gen = ++v135PosCameraGeneration;
+    const v135Run = async () => {
     const statusEl = document.getElementById("pos-left-camera-status");
+    if (v135Gen !== v135PosCameraGeneration
+        || !isPosLeftCameraActive) return;
     if (!window.Html5Qrcode) {
       if (statusEl) statusEl.textContent = "QR読み取り機能を読み込めませんでした。通信状況を確認してください。";
       return;
@@ -21964,20 +23042,37 @@ ${counts}
       if (posLeftQrInstance.isScanning) {
         await posLeftQrInstance.stop();
       }
+      if (v135Gen !== v135PosCameraGeneration
+          || !isPosLeftCameraActive) return;
       await v90StartCamera(
         posLeftQrInstance,
         { fps: 10, qrbox: v90Qrbox() },
         (decodedText) => {
+          if (v135Gen !== v135PosCameraGeneration
+              || !isPosLeftCameraActive) return;
           const now = Date.now();
           if (now - lastPosScanTime < 1200) return;
           lastPosScanTime = now;
-          handlePosBarcodeScan(decodedText);
-        }
+          handlePosBarcodeScan(decodedText, { camera: true });
+        },
+        () => v135Gen === v135PosCameraGeneration
+          && isPosLeftCameraActive
       );
+      if ((v135Gen !== v135PosCameraGeneration
+          || !isPosLeftCameraActive)
+          && posLeftQrInstance.isScanning) {
+        await posLeftQrInstance.stop().catch(() => {});
+      }
     } catch (e) {
       console.log("POS左カメラ起動スキップ:", e);
-      if (statusEl) statusEl.textContent = "カメラを起動できません。カメラの許可を確認してください。";
+      if (v135Gen === v135PosCameraGeneration && statusEl) {
+        statusEl.textContent = "カメラを起動できません。カメラの許可を確認してください。";
+      }
     }
+    };
+    v135PosCameraStartChain =
+      v135PosCameraStartChain.then(v135Run, v135Run);
+    return v135PosCameraStartChain;
   }
 
   window.togglePosLeftCameraMode = async () => {
@@ -22019,7 +23114,10 @@ ${counts}
       }
     }
     document.getElementById(id)?.classList.add("hidden");
-    if (id === "admin-modal") v134SyncInventoryLockListener();
+    if (id === "admin-modal") {
+      v135cReleaseAllEditLocks();
+      v134SyncInventoryLockListener();
+    }
     if (id === "checkout-modal") {
       v80PersistPendingCheckout();
       publishCurrentCustomerDisplay();
@@ -23887,6 +24985,9 @@ ${counts}
         if (!byId("customer-order-complete-view")
             .classList.contains("hidden")) {
           switchCustomerView("customer-checkout-done-view");
+        } else if (!byId("customer-order-history-view")
+            .classList.contains("hidden")) {
+          v122HistoryReturnView = "customer-checkout-done-view";
         }
         return;
       }
@@ -23895,12 +24996,19 @@ ${counts}
         if (!byId("customer-order-complete-view")
             .classList.contains("hidden")) {
           switchCustomerView("customer-order-deleted-view");
+        } else if (!byId("customer-order-history-view")
+            .classList.contains("hidden")) {
+          v122HistoryReturnView = "customer-order-deleted-view";
         }
         return;
       }
       if (!byId("customer-order-complete-view").classList.contains("hidden")) {
         showCustomerOrderCompleteView();
       }
+    }, (err) => {
+      console.error("[watchSubmittedOrderStatus]", err);
+      if (targetDocId !== submittedOrderDocId) return;
+      v131Toast("注文の状態を確認できませんでした。画面を再読み込みしてください。", "error");
     });
   }
 
@@ -23954,6 +25062,10 @@ ${counts}
   }
 
   function startNewCustomerOrderFeature() {
+    if ((custCart.length || pendingMemberPayment)
+        && !confirm("入力中のリストは消えます。新しい注文を始めますか？")) {
+      return;
+    }
     if (unsubscribeOrderStatus) unsubscribeOrderStatus();
     unsubscribeOrderStatus = null;
     submittedOrderDocId = null;
@@ -25004,6 +26116,14 @@ ${counts}
 
   async function prepareOrder(order) {
     if (v75eOrderInFlight.has(order.id)) return;
+    // v135: 事前支払い済み注文は準備完了時に精算されるため、
+    // 金額が現在の価格と一致しない注文はここで止める。
+    // レジに取り込めば再計算して差額を請求できる。
+    if (order.paymentStatus === "paid" && !order.saleTransactionId
+        && !v135bOrderPriceCheck(order).ok) {
+      alert(`注文番号 ${order.orderCode} の金額が現在の商品価格と一致しないため、注文ボードでは精算できません。レジに取り込んで金額を確認してください。`);
+      return;
+    }
     v75eOrderInFlight.add(order.id);
     try {
       const now = new Date().toISOString();
@@ -25112,6 +26232,13 @@ ${counts}
         v111LoadedFromOrderBoard = true;
         window.closeOrderBoardToPos();
         await loadOrderIntoCart(v75eFresh.id, v75eFresh);
+        return;
+      }
+      // v135: 未精算の事前支払い注文は受け取り完了時に精算される
+      // ため、金額不一致のまま完了させない。
+      if (!v75eFresh.saleTransactionId
+          && !v135bOrderPriceCheck(v75eFresh).ok) {
+        alert(`注文番号 ${v75eFresh.orderCode} の金額が現在の商品価格と一致しないため、受け取り完了にできません。レジに取り込んで金額を確認してください。`);
         return;
       }
       if (!options.skipConfirm
@@ -25287,6 +26414,7 @@ ${counts}
           await renderMobileOrdersTab(true);
         } else if (!byId("admin-modal")?.classList.contains("hidden")
             && byId("tab-sales")?.classList.contains("active")) {
+          v105MobileOrdersLoaded = false;
           closeModal("sale-detail-modal");
           await renderAdminSales();
         }
@@ -25358,6 +26486,7 @@ ${counts}
       await renderMobileOrdersTab(true);
     } else if (!byId("admin-modal")?.classList.contains("hidden")
         && byId("tab-sales")?.classList.contains("active")) {
+      v105MobileOrdersLoaded = false;
       closeModal("sale-detail-modal");
       await renderAdminSales();
     }
@@ -25395,12 +26524,16 @@ ${counts}
   // v105: 番号検索・表示切替のたびに取得し直さず、読み込み済み
   // 一覧を絞り込む。再読み込み・タブを開いた時・編集後は取得する。
   let v105MobileOrdersLoaded = false;
+  let v105MobileOrdersLoadedAt = 0;
+  let v105MobileOrdersStoreId = "";
   let v105MobileOrderSales = [];
   let v105MobileSalesFetchFailed = false;
   window.renderMobileOrdersTab = async (force = false) => {
     const body = byId("mobile-orders-body");
     if (!body || !storeId) return;
-    if (force || !v105MobileOrdersLoaded) {
+    if (force || !v105MobileOrdersLoaded
+        || v105MobileOrdersStoreId !== storeId
+        || Date.now() - v105MobileOrdersLoadedAt >= 60000) {
       const v128Seq = ++v128MobileOrdersSeq;
       body.innerHTML = v125LoadingHtml();
       try {
@@ -25424,6 +26557,8 @@ ${counts}
             .localeCompare(String(a.createdAt || "")));
         v105MobileOrderSales = [];
         v105MobileOrdersLoaded = true;
+        v105MobileOrdersLoadedAt = Date.now();
+        v105MobileOrdersStoreId = storeId;
       } catch (e) {
         if (v128Seq !== v128MobileOrdersSeq) return;
         body.innerHTML = `<p style="color:var(--red);">読み込めませんでした: ${escapeHtml(e.message)}</p>`;
@@ -25618,6 +26753,8 @@ ${counts}
   window.openMobileOrderEdit = (orderId) => {
     const order = v99MobileOrders.find(o => o.id === orderId);
     if (!order) return;
+    if (!v135cAcquireEditLock(
+        `order:${order.id}`, `注文番号 ${order.orderCode || ""}`)) return;
     v99MobileOrderEdit = {
       order: JSON.parse(JSON.stringify(order)),
       items: JSON.parse(JSON.stringify(order.items || []))
@@ -25630,6 +26767,9 @@ ${counts}
   };
 
   window.closeMobileOrderEdit = () => {
+    if (v99MobileOrderEdit?.order?.id) {
+      v135cReleaseEditLock(`order:${v99MobileOrderEdit.order.id}`);
+    }
     v99MobileOrderEdit = null;
     byId("mobile-order-edit-modal")?.classList.add("hidden");
   };
@@ -25803,6 +26943,8 @@ ${counts}
   window.saveMobileOrderEdit = async () => {
     const edit = v99MobileOrderEdit;
     if (!edit || v102MobileOrderEditSaving) return;
+    if (!v135cGuardSave(`order:${edit.order.id}`,
+        `注文番号 ${edit.order.orderCode || ""}`)) return;
     v102MobileOrderEditSaving = true;
     try {
       await v102SaveMobileOrderEdit(edit);
@@ -26055,7 +27197,11 @@ ${counts}
     updateClock();
     setInterval(updateClock, 1000);
     onSnapshot(doc(db, "stores", storeId), (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        statusEl.textContent =
+          "読み込めませんでした。通信状況を確認して再読み込みしてください。";
+        return;
+      }
       storeData = { ...createDefaultStoreData(), ...snap.data(), displayToken: "" };
       storeData.productOptionsEnabled = true;
       storeData.memberWalletEnabled = false;
@@ -26083,12 +27229,20 @@ ${counts}
       } else {
         renderCallDisplayOrders();
       }
+    }, (err) => {
+      console.error("[call display store]", err);
+      statusEl.textContent =
+        "読み込めませんでした。通信状況を確認して再読み込みしてください。";
     });
     const q = query(collection(db, "stores", storeId, "orders"), where("status", "in", ["pending", "preparing", "ready"]));
     onSnapshot(q, (snap) => {
       displayOrders = snap.docs.map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => String(a.calledAt || a.createdAt || "").localeCompare(String(b.calledAt || b.createdAt || "")));
       renderCallDisplayOrders();
+    }, (err) => {
+      console.error("[call display orders]", err);
+      statusEl.textContent =
+        "読み込めませんでした。通信状況を確認して再読み込みしてください。";
     });
   }
 
@@ -27473,8 +28627,10 @@ ${counts}
     if (v83MoneyBusy()) return false;
     const state = list[idx];
     list.splice(idx, 1);
-    if (cart.length) {
-      // 現在のカートは消さず、入れ替えで保留へ回す。
+    if (cart.length || splitBillSession
+        || splitBillPersonPayments.length || splitPayments.length
+        || v84OverpaymentRefunds.length || loadedOrderDocIds.length
+        || activeMember) {
       list.push(v103SnapshotCheckout());
     }
     v103SaveHeldCarts(list);
@@ -27523,7 +28679,11 @@ ${counts}
       await window.sendRemoteCommand(registerId, "restoreHeldCart", { holdId });
       return;
     }
-    if (cart.length && !confirm("現在のカートを保留へ回して、選んだ保留を取り込みますか？")) return;
+    if ((cart.length || splitBillSession
+        || splitBillPersonPayments.length || splitPayments.length
+        || v84OverpaymentRefunds.length || loadedOrderDocIds.length
+        || activeMember)
+        && !confirm("現在のカートを保留へ回して、選んだ保留を取り込みますか？")) return;
     v103RestoreHeldCart(holdId);
   };
   window.v103DeleteHeldCart = (holdId) => {
@@ -27550,6 +28710,7 @@ ${counts}
   window.v103DuplicateProduct = () => {
     const id = document.getElementById("edit-prod-id")?.value;
     if (!id) return;
+    v135cReleaseEditLock(`product:${id}`);
     document.getElementById("edit-prod-id").value = "";
     const nameEl = document.getElementById("prod-name");
     if (nameEl && !nameEl.value.endsWith("（コピー）")) nameEl.value += "（コピー）";
@@ -27656,7 +28817,7 @@ ${counts}
       productId: "__all__", field: "stocktakeApply",
       deviceId: v128InventoryLockOwnerId,
       claimedAt: v128ApplyNow, updatedAt: v128ApplyNow,
-      expiresAt: v128ApplyNow + V125_INVENTORY_LOCK_STALE_MS
+      expiresAt: v128ApplyNow + V135B_INVENTORY_LOCK_LEASE_MS
     };
     if (v125InventoryLockReleaseTimer) {
       clearTimeout(v125InventoryLockReleaseTimer);
@@ -28303,9 +29464,9 @@ ${counts}
           const img = new Image();
           img.onload = () => {
             // ボタン表示に十分な大きさまで縮小し、公開データの
-            // 容量を圧迫しないようにする（1商品あたり約70KB以下）。
-            let maxSide = 320;
-            for (let attempt = 0; attempt < 4; attempt++) {
+            // 容量を圧迫しないようにする（v135: 1商品あたり約45KB以下）。
+            let maxSide = 256;
+            for (let attempt = 0; attempt < 5; attempt++) {
               const scale = Math.min(1, maxSide / img.naturalWidth,
                 maxSide / img.naturalHeight);
               const canvas = document.createElement("canvas");
@@ -28313,8 +29474,8 @@ ${counts}
               canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
               const ctx = canvas.getContext("2d");
               ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-              let out = canvas.toDataURL("image/jpeg", 0.82);
-              if (out.length <= 70000) { resolve(out); return; }
+              let out = canvas.toDataURL("image/jpeg", 0.78);
+              if (out.length <= 45000) { resolve(out); return; }
               maxSide = Math.round(maxSide * 0.7);
             }
             reject(new Error("too large"));
@@ -28617,7 +29778,9 @@ ${counts}
         clearTimeout(timer);
         resolve(false);
       };
-      script.src = "https://yubinbango.github.io/yubinbango/yubinbango.js";
+      script.integrity = "sha384-ATdnaJcZQ3xtr69GXLeIriV4HEOCCLnxaPjhl8+S2cWvpnTZUtdG8iJMJK61YtzA";
+      script.crossOrigin = "anonymous";
+      script.src = "https://cdn.jsdelivr.net/gh/yubinbango/yubinbango@4e3880c199f0a287fcb364408924eaaf129fb287/yubinbango.js";
       document.head.appendChild(script);
     });
     return v120YubinBangoLoadPromise;
@@ -28897,7 +30060,14 @@ ${counts}
   let v108LastClickedButton = null;
   document.addEventListener("click", (event) => {
     const button = event.target.closest?.("button");
-    if (button) v108LastClickedButton = button;
+    if (!button) return;
+    v108LastClickedButton = button;
+    // v135: クリックと同じ処理の中で呼ばれた関数だけが対象。
+    setTimeout(() => {
+      if (v108LastClickedButton === button) {
+        v108LastClickedButton = null;
+      }
+    }, 0);
   }, true);
   function v108SetButtonBusy(button, label) {
     if (!button || button.dataset.v108Busy) return null;
@@ -28907,17 +30077,25 @@ ${counts}
     button.disabled = true;
     button.textContent = label;
     return () => {
-      // 処理中に画面が再描画されて文字が変わっていたら戻さない。
-      if (button.textContent === label) button.innerHTML = originalHtml;
-      button.disabled = wasDisabled;
+      if (button.textContent === label) {
+        button.innerHTML = originalHtml;
+        button.disabled = wasDisabled;
+      }
       delete button.dataset.v108Busy;
     };
   }
   window.v108SetButtonBusy = v108SetButtonBusy;
+  const v135BusyRunning = new Map();
   for (const name of V108_BUSY_FUNCTIONS) {
     const original = window[name];
     if (typeof original !== "function" || original.v108BusyWrapped) continue;
     const wrapped = function (...args) {
+      let v135Key = name;
+      try { v135Key = `${name}:${JSON.stringify(args)}`; } catch (_) {}
+      if (v135BusyRunning.has(v135Key)) {
+        v108LastClickedButton = null;
+        return v135BusyRunning.get(v135Key);
+      }
       const button = v108LastClickedButton;
       v108LastClickedButton = null;
       const restore = button && button.isConnected
@@ -28931,7 +30109,12 @@ ${counts}
         throw err;
       }
       if (result && typeof result.then === "function") {
-        return result.finally(() => restore?.());
+        const v135Tracked = result.finally(() => {
+          v135BusyRunning.delete(v135Key);
+          restore?.();
+        });
+        v135BusyRunning.set(v135Key, v135Tracked);
+        return v135Tracked;
       }
       restore?.();
       return result;
