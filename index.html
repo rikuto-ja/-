@@ -2645,7 +2645,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, startAfter, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v138";
+  const APP_VERSION = "v139";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -4239,6 +4239,72 @@
     });
     if (changed) v80PersistPendingCheckout();
   }
+  // v139: 読み込み済み注文（1件）へ、現在のカートの明細・小計・
+  // 割引・合計をそのまま保存するためのパッチ。金額だけを減らして
+  // 明細を古いままにすると、お客様画面の商品個数が変わらず、
+  // 再取り込み時の金額照合（v135）や会計直前の変更検知（v102）で
+  // 「内容が変わっている」エラーになるため、明細ごと揃える。
+  function v139CartItemsCopy() {
+    return cart.map(i => ({
+      productId: i.productId,
+      name: i.name,
+      price: Math.round(Number(i.price || 0)),
+      basePrice: Math.round(Number(i.basePrice ?? i.price ?? 0)),
+      options: normalizeSelectedOptions(
+        storeData.products.find(p => p.id === i.productId) || {},
+        i.options || []),
+      note: i.note || "",
+      lineKey: i.lineKey
+        || cartLineKey(i.productId, i.options || [], i.note || ""),
+      qty: Number(i.qty || 1),
+      taxRate: normalizeTaxRate(i.taxRate),
+      discount: i.discount
+        ? JSON.parse(JSON.stringify(i.discount)) : null
+    }));
+  }
+  function v139LoadedOrderCartPatch(meta, overrides = {}) {
+    if (!meta || loadedOrderDocIds.length !== 1) return null;
+    const totals = calculateTotals();
+    const paidAmount = Math.max(0, Math.round(Number(
+      overrides.paidAmount ?? meta.paidAmount ?? 0)));
+    const totalAmount = Math.max(0,
+      Math.round(Number(totals.grandTotal || 0)));
+    return {
+      items: v139CartItemsCopy(),
+      subtotal: totals.subtotal,
+      globalDiscount: globalDiscount
+        ? JSON.parse(JSON.stringify(globalDiscount)) : null,
+      globalDiscountAmount: totals.globalDiscountAmount || 0,
+      disabledAutoDiscountIds: [...disabledAutoDiscountIds],
+      autoDiscountAmount: totals.autoDiscountTotal || 0,
+      autoDiscountEntries: (totals.autoDiscountEntries || [])
+        .filter(entry => !entry.disabled
+          && Number(entry.amount || 0) > 0)
+        .map(entry => ({ name: entry.name || "",
+          count: Number(entry.count || 1),
+          amount: Number(entry.amount || 0) })),
+      itemDiscountTotal: totals.itemDiscountTotal || 0,
+      totalDiscount: totals.totalDiscount || 0,
+      totalAmount,
+      paidAmount,
+      amountDue: Math.max(0, totalAmount - paidAmount),
+      // 過払い（支払い済み額が合計を超える）状態でもそのまま保存
+      // できる。残額があれば一部支払い、無ければ支払い済みとする。
+      paymentStatus: paidAmount <= 0 ? "unpaid"
+        : paidAmount >= totalAmount ? "paid" : "partial",
+      updatedAt: overrides.updatedAt || new Date().toISOString()
+    };
+  }
+  function v139ApplyLoadedOrderPatch(meta, patch) {
+    if (!meta || !patch) return;
+    Object.assign(meta, JSON.parse(JSON.stringify(patch)));
+    // 保存済みの内容が正になるため、取り込み時の元金額控えや
+    // 会員価格の差分控えは残さない（変更検知の誤判定防止）。
+    delete meta.v137LoadedOriginal;
+    meta.v130RepriceDelta = 0;
+  }
+  window.v139LoadedOrderCartPatch = v139LoadedOrderCartPatch;
+
   window.refundOverpayment = async (options = {}) => {
     if (v84OverpaymentRefundInProgress) return false;
     if (checkoutInProgress || splitBillConfirmInProgress
@@ -4432,6 +4498,22 @@
           meta.amountDue = Math.max(0,
             meta.totalAmount - meta.paidAmount);
           meta.earnedPoints = newEarned;
+          // v139: 金額だけでなく、個数等を変えた現在のカート明細・
+          // 小計・割引・合計まで注文へ保存する。お客様画面にも
+          // 変わった個数が反映され、再取り込み・会計直前の変更検知
+          // でも整合が取れる。更新時刻も控えと揃える。
+          const v139UpdatedAt = new Date().toISOString();
+          const v139Patch = v139LoadedOrderCartPatch(meta, {
+            paidAmount: meta.paidAmount,
+            updatedAt: v139UpdatedAt
+          });
+          if (v139Patch) {
+            v139ApplyLoadedOrderPatch(meta, v139Patch);
+            meta.earnedPoints = newEarned;
+          } else {
+            meta.updatedAt = v139UpdatedAt;
+            delete meta.v137LoadedOriginal;
+          }
           meta.v135ePrepaidRefundAmount =
             Math.round(Number(meta.v135ePrepaidRefundAmount || 0))
             + refundTotal;
@@ -4465,6 +4547,8 @@
                 }
                 {
                   tx.update(orderRef, {
+                    // v139: 明細・小計・割引・合計も現在のカートで保存。
+                    ...(v139Patch || {}),
                     totalAmount: meta.totalAmount,
                     paidAmount: meta.paidAmount,
                     amountDue: meta.amountDue,
@@ -4472,7 +4556,7 @@
                     pointsUsed: Math.round(Number(meta.pointsUsed || 0)),
                     earnedPoints: meta.earnedPoints,
                     v103PrepaidPayments: meta.v103PrepaidPayments || [],
-                    updatedAt: new Date().toISOString()
+                    updatedAt: v139UpdatedAt
                   });
                 }
                 if (memberSnap?.exists()) {
@@ -4510,6 +4594,8 @@
                   `prepaid-refund:${refundId}:${v135eOrderId}`,
                 expected: v136Before,
                 data: {
+                  // v139: オフラインでも明細ごと保存する。
+                  ...(v139Patch || {}),
                   totalAmount: meta.totalAmount,
                   paidAmount: meta.paidAmount,
                   amountDue: meta.amountDue,
@@ -4517,7 +4603,7 @@
                   pointsUsed: Math.round(Number(meta.pointsUsed || 0)),
                   earnedPoints: meta.earnedPoints,
                   v103PrepaidPayments: meta.v103PrepaidPayments || [],
-                  updatedAt: new Date().toISOString()
+                  updatedAt: v139UpdatedAt
                 }
               });
               if (memberId
@@ -8024,12 +8110,11 @@
     }
     const v84ResetBtn = document.getElementById("btn-reset-cart");
     if (v84ResetBtn) {
-      const v84ResetBlocked = v84IsCustomerSelfOperation()
-        && (v80HasPaidSplitPayments() || v84OverpaymentRefunds.length > 0
-          || splitBillPersonPayments.length > 0);
-      v84ResetBtn.style.opacity = v84ResetBlocked ? "0.45" : "";
-      v84ResetBtn.setAttribute("aria-disabled",
-        v84ResetBlocked ? "true" : "false");
+      // v139: リセットは灰色っぽくせず、普通の色で表示する。
+      // セルフで払い戻しになる場合は、押した時点で店員呼び出しに
+      // なる従来の動きはそのまま。
+      v84ResetBtn.style.opacity = "";
+      v84ResetBtn.setAttribute("aria-disabled", "false");
     }
     // v81: 商品追加・削除・割引変更などで合計が変わったら、
     // 割り勘の未払い分を割り直し、途中状態（カート含む）を保存し直す。
@@ -10049,12 +10134,9 @@
     renderSplitBillPanel();
     const v84ResetBtn2 = document.getElementById("btn-reset-cart");
     if (v84ResetBtn2) {
-      const v84ResetBlocked2 = v84IsCustomerSelfOperation()
-        && (v80HasPaidSplitPayments() || v84OverpaymentRefunds.length > 0
-          || splitBillPersonPayments.length > 0);
-      v84ResetBtn2.style.opacity = v84ResetBlocked2 ? "0.45" : "";
-      v84ResetBtn2.setAttribute("aria-disabled",
-        v84ResetBlocked2 ? "true" : "false");
+      // v139: リセットは灰色っぽくせず、普通の色で表示する。
+      v84ResetBtn2.style.opacity = "";
+      v84ResetBtn2.setAttribute("aria-disabled", "false");
     }
     if (splitBillSession || v80HasPaidSplitPayments()
       || v84OverpaymentRefunds.length) v80PersistPendingCheckout();
@@ -16188,13 +16270,17 @@
   window.saveLoadedMobileOrders = async () => {
     if (!confirmMemberDataChange("モバイル注文の編集保存")) return;
     if (v83BlockIfMoneyBusy()) return;
-    if (v83BlockIfPaid("モバイル注文の編集を保存する")) return;
+    // v139: 商品の個数等を変更した場合も番号編集保存が機能する。
+    // 支払い済み／一部支払い済みでも、事前支払いより合計が少ない
+    // 過払い状態でも、そのまま保存してよい。ただしレジで確定済みの
+    // 支払い（併用・割り勘）がある場合は、その記録を捨てないよう
+    // 従来どおり止める。
+    if (v82PaidPayments().length) {
+      return alert("確定済みの支払いがあります。会計を完了するか「リセット」で払い戻しとして記録してから、番号編集を保存してください。");
+    }
     if (loadedOrderDocIds.length === 0) return alert("編集対象のモバイル注文が読み込まれていません");
     if (loadedOrderDocIds.length > 1) {
       return alert("複数のモバイル注文を読み込んでいる時は編集保存できません。1件だけ読み込んで保存してください。");
-    }
-    if (Object.values(loadedOrdersMeta).some(o => o.paymentStatus === "paid" || o.paymentStatus === "partial")) {
-      return alert("支払い済み／一部支払い済みの注文は金額が確定しているため、ここでは編集できません。注文ボードからキャンセルして再注文してください。");
     }
     if (cart.length === 0) {
       return alert("商品が入っていないため保存できません");
@@ -16204,8 +16290,7 @@
         const v78Snap = await getDoc(
           doc(db, "stores", storeId, "orders", loadedOrderDocIds[0]));
         const v78Fresh = v78Snap.exists() ? v78Snap.data() : null;
-        if (v78LoadedOrderStale(loadedOrdersMeta[loadedOrderDocIds[0]] || {}, v78Fresh)
-          || ["paid", "partial"].includes(v78Fresh?.paymentStatus)) {
+        if (v78LoadedOrderStale(loadedOrdersMeta[loadedOrderDocIds[0]] || {}, v78Fresh)) {
           clearCart();
           return alert("注文の状態が変わっているため編集を保存できません。注文を読み込み直してください。");
         }
@@ -16213,38 +16298,29 @@
         console.error("[saveLoadedMobileOrders] order recheck error", v78Err);
       }
     }
-    const totals = calculateTotals();
-    const itemsCopy = cart.map(i => ({
-      productId: i.productId,
-      name: i.name,
-      price: Math.round(Number(i.price || 0)),
-      basePrice: Math.round(Number(i.basePrice ?? i.price ?? 0)),
-      options: normalizeSelectedOptions(storeData.products.find(p => p.id === i.productId) || {}, i.options || []),
-      note: i.note || "",
-      lineKey: i.lineKey || cartLineKey(i.productId, i.options || [], i.note || ""),
-      qty: Number(i.qty || 1),
-      taxRate: normalizeTaxRate(i.taxRate),
-      discount: i.discount ? JSON.parse(JSON.stringify(i.discount)) : null
-    }));
-    for (const docId of loadedOrderDocIds) {
-      await updateDoc(doc(db, "stores", storeId, "orders", docId), {
-        items: itemsCopy,
-        subtotal: totals.subtotal,
-        globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
-        globalDiscountAmount: totals.globalDiscountAmount || 0,
-        disabledAutoDiscountIds: [...disabledAutoDiscountIds],
-        autoDiscountAmount: totals.autoDiscountTotal || 0,
-        autoDiscountEntries: (totals.autoDiscountEntries || [])
-          .filter(entry => !entry.disabled && Number(entry.amount || 0) > 0)
-          .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
-        itemDiscountTotal: totals.itemDiscountTotal || 0,
-        totalDiscount: totals.totalDiscount || 0,
-        totalAmount: totals.grandTotal,
-        amountDue: totals.grandTotal,
-        updatedAt: new Date().toISOString()
-      });
+    // v139: 明細・小計・割引・合計・残額を現在のカートで保存する。
+    // 事前支払い済み額はそのまま残すため、過払い状態でも保存でき、
+    // お客様画面にも変わった個数・合計が反映される。
+    const v139DocId = loadedOrderDocIds[0];
+    const v139Meta = loadedOrdersMeta[v139DocId] || {};
+    const v139Patch = v139LoadedOrderCartPatch(v139Meta);
+    await updateDoc(doc(db, "stores", storeId, "orders", v139DocId),
+      v139Patch);
+    v139ApplyLoadedOrderPatch(v139Meta, v139Patch);
+    const v139KeepLoaded = v139Patch.paidAmount > 0
+      || v84OverpaymentRefunds.length > 0;
+    if (v139KeepLoaded) {
+      // 支払い済み・過払い払い戻し記録がある場合はカートを残し、
+      // 保存した内容のまま会計へ進めるようにする。
+      renderCart();
+      renderLoadedOrderNotice();
+      updateMobileOrderSaveButtonState();
+      updateCheckoutDisplay();
+      v80PersistPendingCheckout();
+      publishCurrentCustomerDisplay();
+    } else {
+      clearCart();
     }
-    clearCart();
     v131Toast("モバイル注文の編集内容を保存しました。");
     refreshOrderBoard();
   };
@@ -24559,6 +24635,15 @@ ${counts}
       pendingMemberPayment = null;
       customerLocalPaymentChosen = false;
       showCustomerOrderCompleteView();
+      // v139: 事前支払いが終わったら、画面下にスクロールされた
+      // ままにせず上に戻す（受け取りQRが見える位置にする）。
+      window.scrollTo(0, 0);
+      if (document.documentElement) {
+        document.documentElement.scrollTop = 0;
+      }
+      const v139CustomerScreen =
+        document.getElementById("customer-order-screen");
+      if (v139CustomerScreen) v139CustomerScreen.scrollTop = 0;
       watchSubmittedOrderStatus();
     } catch (e) {
       console.error("[confirmPendingMemberPayment]", e);
