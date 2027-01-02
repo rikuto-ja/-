@@ -2524,7 +2524,7 @@
       <h2>お会計完了</h2>
     </div>
     <p id="complete-summary-text" style="font-size: 18px; font-weight: bold; margin: 16px 0;"></p>
-    <p id="complete-stamp-notice" class="hidden" style="color: var(--red, #d32f2f); font-weight: bold; font-size: 15px; margin: 8px 0 12px;">※収入印紙を貼付してください。</p>
+    <p id="complete-revenue-stamp-notice" class="hidden" style="color: var(--red, #d32f2f); font-weight: bold; font-size: 15px; margin: 8px 0 12px;">※収入印紙を貼付してください。</p>
     <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 20px;">
       <button type="button" onclick="printCompletedReceipt()">レシート印刷</button>
       <button type="button" onclick="openReceiptInputFromComplete()">領収書印刷</button>
@@ -2593,7 +2593,7 @@
       <button type="button" data-member-action="receipt-close">閉じる</button>
     </div>
     <p id="member-receipt-summary" style="font-size:15px; font-weight:bold; margin:12px 0 10px;"></p>
-    <p id="member-receipt-stamp-notice" class="hidden" style="color:var(--red); font-weight:bold; margin:0 0 14px;">※収入印紙を貼付してください。</p>
+    <p id="member-receipt-revenue-stamp-notice" class="hidden" style="color:var(--red); font-weight:bold; margin:0 0 14px;">※収入印紙を貼付してください。</p>
     <div style="display:flex; flex-direction:column; gap:10px;">
       <button type="button" class="primary" style="padding:12px;" data-member-action="receipt-print">レシートを印刷</button>
       <button type="button" data-member-action="receipt-close">閉じる</button>
@@ -2645,7 +2645,7 @@
   import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
   import { getFirestore, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, onSnapshot, collection, addDoc, getDocs, query, orderBy, where, limit, startAfter, runTransaction, writeBatch, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-  const APP_VERSION = "v135";
+  const APP_VERSION = "v137";
 
   // v131: OKを押す必要のない通知は、画面上部にちょこんと出て
   // 自動で消えるトーストで知らせる。kind が "error" の時は赤く
@@ -2876,6 +2876,7 @@
       .filter(entry => entry.key === key
         && v125InventoryLockIsActive(entry, now));
     if (v125OwnInventoryLock && v125OwnInventoryLock.key === key
+        && v125InventoryLockIsActive(v125OwnInventoryLock, now)
         && !candidates.some(entry => entry.deviceId === v128InventoryLockOwnerId)) {
       candidates.push({ ...v125OwnInventoryLock, seenAt: now });
     }
@@ -2968,9 +2969,11 @@
     if (!storeId) return Promise.resolve(true);
     return setDoc(getDeviceOpsDocRef(storeId), {
       editLocks: {
+        // v136: 配列で公開する。マップのまま merge すると、解除した
+        // キーが相手側に残り、カテゴリ名等に含まれる「.」「/」で
+        // フィールド名として弾かれる場合もあるため。
         [v128InventoryTabId]: v135cOwnEditLocks.size
-          ? Object.fromEntries([...v135cOwnEditLocks.entries()]
-            .map(([k, v]) => [k, { ...v }]))
+          ? [...v135cOwnEditLocks.values()].map(v => ({ ...v }))
           : null
       },
       appVersion: APP_VERSION
@@ -2986,7 +2989,7 @@
       .filter(entry => entry.key === key
         && v125InventoryLockIsActive(entry, now));
     const own = v135cOwnEditLocks.get(key);
-    if (own && !candidates.some(
+    if (own && v125InventoryLockIsActive(own, now) && !candidates.some(
         entry => entry.deviceId === v128InventoryLockOwnerId)) {
       candidates.push({ ...own });
     }
@@ -3005,8 +3008,7 @@
     if (!key) return true;
     v125StartInventoryLockListener();
     if (v135cOwnEditLocks.has(key)) {
-      v135cTouchEditLock(key);
-      return true;
+      return v135cTouchEditLock(key);
     }
     if (v135cLockedByOther(key)) {
       alert(`「${label}」は他の端末で編集中です。終わるまで待ってください。`);
@@ -3047,13 +3049,25 @@
   window.v135cReleaseAllEditLocks = v135cReleaseAllEditLocks;
   function v135cTouchEditLock(key) {
     const own = v135cOwnEditLocks.get(key);
-    if (!own) return;
+    if (!own) return false;
     const now = Date.now();
-    if (Number(own.expiresAt || 0) - now
-        > V135B_INVENTORY_LOCK_RENEW_MS) return;
+    if (Number(own.expiresAt || 0) <= now) {
+      // v136: 期限切れの間に他端末が取得していたら取り返さない。
+      if (v135cLockedByOther(key)) {
+        v135cOwnEditLocks.delete(key);
+        void v135cPublishEditLocks();
+        alert(`「${own.label || "編集対象"}」は他の端末で編集中です。こちらの編集は保存できません。画面を開き直してください。`);
+        return false;
+      }
+      own.claimedAt = now;
+    } else if (Number(own.expiresAt || 0) - now
+        > V135B_INVENTORY_LOCK_RENEW_MS) {
+      return true;
+    }
     own.updatedAt = now;
     own.expiresAt = now + V135B_INVENTORY_LOCK_LEASE_MS;
     void v135cPublishEditLocks();
+    return true;
   }
   function v135cGuardSave(key, label) {
     if (!key || !v135cLockedByOther(key)) return true;
@@ -3268,7 +3282,8 @@
           if (!locks || typeof locks !== "object") return;
           Object.entries(locks).forEach(([tabId, tabLocks]) => {
             if (!tabLocks || typeof tabLocks !== "object") return;
-            Object.values(tabLocks).forEach((entry) => {
+            (Array.isArray(tabLocks)
+              ? tabLocks : Object.values(tabLocks)).forEach((entry) => {
               if (entry && typeof entry.key === "string" && entry.key) {
                 nextEdit.set(`${d.id}:${tabId}:${entry.key}`, {
                   ...entry, deviceId: `${d.id}:${tabId}`
@@ -3394,6 +3409,7 @@
   });
   window.addEventListener("pagehide", () => {
     v125ReleaseInventoryLock(null, true);
+    v135cReleaseAllEditLocks();
   });
   let sharedStoreSettingsUnsubscribe = null;
 
@@ -3444,7 +3460,7 @@
     if (!storeId || isCustomerOrderMode || isCallDisplayMode || isCustomerDisplayMode || isSelfMonitorMode) return;
     const customerState = {
       ...state,
-      selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, coupon: null, offlineQueueCount: 0, lastRemoteCommandId: "", remoteCommandAcks: [], appVersion: "", resetRefundNotice: null, v103HeldCarts: [] }
+      selfCheckout: { ...(state.selfCheckout || {}), member: null, autoDiscountEntries: [], checkout: null, mobileOrderCodes: [], completedSale: null, offlineQueueCount: 0, lastRemoteCommandId: "", remoteCommandAcks: [], appVersion: "", resetRefundNotice: null, v103HeldCarts: [] }
     };
     const v75cSelfCheckoutState = {
       ...state,
@@ -3544,7 +3560,6 @@
           : !document.getElementById("checkout-complete-modal")?.classList.contains("hidden")
             ? "complete" : "cart",
         globalDiscount: globalDiscount ? { type: globalDiscount.type, value: globalDiscount.value, applications: globalDiscount.applications || [] } : null,
-        coupon: appliedCoupon ? { code: appliedCoupon.code || "", amount: totals.couponDiscountAmount || 0 } : null,
         staffOperating: Boolean(staffOperating),
         resetRefundNotice: v82LastResetRefundNotice,
         selectedPayment: selectedPayment || "",
@@ -4002,6 +4017,60 @@
     }
     return true;
   }
+  // v137: 過払いの返却先が会員カード（残高・ポイント・予約解除・
+  // 付与ポイントの差し引き）だけなら、セルフレジでお客様が操作して
+  // いても店員を呼ばずに自動で払い戻す。現金・キャッシュレスが
+  // 混ざる場合は従来どおり店員対応にする。
+  function v137OverpaymentPlanIsMemberOnly(plan) {
+    return Array.isArray(plan) && plan.length > 0 && plan.every(a =>
+      ["カード残高利用", "ポイント利用"].includes(a.method)
+      && (a.memberId || a.reservedReleaseBalance > 0
+        || a.reservedReleasePoints > 0 || a.balanceReturn > 0
+        || a.pointsReturn > 0 || a.earnedClawBack > 0));
+  }
+  window.v137OverpaymentPlanIsMemberOnly = v137OverpaymentPlanIsMemberOnly;
+  let v137AutoOverpaymentRefundScheduled = false;
+  let v137AutoOverpaymentRefundFailedAt = 0;
+  function v137ScheduleAutoOverpaymentRefund() {
+    if (v137AutoOverpaymentRefundScheduled
+      || v84OverpaymentRefundInProgress) return;
+    // 失敗直後の再描画で自動再試行を繰り返さない（手動ボタンは使える）。
+    if (Date.now() - v137AutoOverpaymentRefundFailedAt < 5000) return;
+    if (v81OverpaidAmount() <= 0) return;
+    const plan = v84OverpaymentPlan();
+    if (!plan.length) return;
+    if (v84IsCustomerSelfOperation()
+      && !v137OverpaymentPlanIsMemberOnly(plan)) return;
+    const remote = Boolean(v84RemoteCommandExecuting || staffOperating);
+    v137AutoOverpaymentRefundScheduled = true;
+    setTimeout(async () => {
+      v137AutoOverpaymentRefundScheduled = false;
+      if (v81OverpaidAmount() <= 0) return;
+      const ok = await window.refundOverpayment(
+        { skipConfirm: true, auto: true, remote });
+      if (!ok && v81OverpaidAmount() > 0) {
+        v137AutoOverpaymentRefundFailedAt = Date.now();
+      }
+      if (!ok && v81OverpaidAmount() > 0
+        && v84IsCustomerSelfOperation()) {
+        v131Toast("払い戻しを自動で処理できませんでした。店員を呼び出しますので、そのまま少々お待ちください。", "error");
+        if (typeof window.triggerStaffCall === "function") {
+          window.triggerStaffCall();
+        }
+      }
+    }, 0);
+  }
+  window.v137ScheduleAutoOverpaymentRefund =
+    v137ScheduleAutoOverpaymentRefund;
+  function v137OverpaymentNoticeHtml(amount, buttonStyle) {
+    if (isSelfCheckout && !staffOperating) {
+      return v137OverpaymentPlanIsMemberOnly(v84OverpaymentPlan())
+        ? `一部過払い金 ¥${amount.toLocaleString()} を会員カードへ払い戻しします。`
+        : `過払い分 ¥${amount.toLocaleString()} を払い戻してください。店員をお呼びください。`;
+    }
+    return `過払い分 ¥${amount.toLocaleString()} を払い戻してください。`
+      + `<button type="button" class="danger" style="${buttonStyle}" onclick="refundOverpayment()">過払い分を払い戻す</button>`;
+  }
   function v84OverpaymentRefundTotal() {
     return (v84OverpaymentRefunds || []).reduce(
       (sum, r) => sum + Math.round(Number(r.amount || 0)), 0);
@@ -4148,8 +4217,6 @@
       balanceUsed: 0,
       pointsUsed: 0,
       earnedPoints: 0,
-      stampDelta: 0,
-      couponCode: "",
       visitDelta: 0,
       logEntry: {
         location: storeData.name,
@@ -4189,7 +4256,6 @@
     if (changed) v80PersistPendingCheckout();
   }
   window.refundOverpayment = async (options = {}) => {
-    if (!options.remote && v84BlockSelfRefundOperation()) return false;
     if (v84OverpaymentRefundInProgress) return false;
     if (checkoutInProgress || splitBillConfirmInProgress
       || v82ResetRefundInProgress) {
@@ -4199,6 +4265,13 @@
     const plan = v84OverpaymentPlan();
     if (!plan.length) {
       v131Toast("払い戻す過払い分はありません。", "error");
+      return false;
+    }
+    // v137: セルフレジでも返却先が会員カードだけなら店員を呼ばずに
+    // 払い戻す。現金・キャッシュレスが混ざる場合は店員呼び出し。
+    if (!options.remote && v84IsCustomerSelfOperation()
+      && !v137OverpaymentPlanIsMemberOnly(plan)) {
+      v84BlockSelfRefundOperation();
       return false;
     }
     const total = plan.reduce((sum, a) => sum + a.amount, 0);
@@ -4219,6 +4292,14 @@
           ? "pending" : "done",
         createdAt: new Date().toISOString()
       }));
+      // v136: 注文・会員への書き込みが失敗したら、画面上の減額も
+      // 戻して知らせる（減額済みに見えたまま記録が残らないのを防ぐ）。
+      const v136RefundSnapshot = {
+        splitPayments: JSON.parse(JSON.stringify(splitPayments || [])),
+        loadedOrdersMeta: JSON.parse(
+          JSON.stringify(loadedOrdersMeta || {}))
+      };
+      try {
       // 元の支払い内訳を減額する。完了時の販売履歴・集計は減額後の
       // 内訳でそのまま一致し、リセット払い戻しでも二重に戻らない。
       entries.forEach(entry => {
@@ -4273,6 +4354,19 @@
             Math.round(Number(meta.totalAmount || 0)));
           const oldEarned = Math.max(0,
             Math.round(Number(meta.earnedPoints || 0)));
+          const v136Before = {
+            totalAmount: oldTotal,
+            paidAmount: Math.max(0,
+              Math.round(Number(meta.paidAmount || 0))),
+            balanceUsed: Math.max(0,
+              Math.round(Number(meta.balanceUsed || 0))),
+            pointsUsed: Math.max(0,
+              Math.round(Number(meta.pointsUsed || 0))),
+            earnedPoints: oldEarned,
+            // 価格訂正で取り込んだ注文はDB側の元金額と食い違うため、
+            // 他端末の編集検知は更新時刻で行う。
+            updatedAt: String(meta.updatedAt || "")
+          };
           const newEarned = oldTotal > 0
             ? Math.floor(oldEarned
               * Math.max(0, oldTotal - refundTotal) / oldTotal)
@@ -4280,13 +4374,36 @@
           const earnedClaw = Math.max(0, oldEarned - newEarned);
           if (earnedClaw > 0
               && typeof isReservedMemberPayment === "function"
-              && !isReservedMemberPayment(meta)
-              && v135eList[0]) {
-            v135eList[0].earnedClawBack =
-              Math.round(Number(v135eList[0].earnedClawBack || 0))
-              + earnedClaw;
-            if (v135eList[0].memberId && !isTestMode) {
-              v135eList[0].status = "pending";
+              && !isReservedMemberPayment(meta)) {
+            // v136: 付与ポイントの差し引きは注文の会員本人へ付ける。
+            // 先頭の返却内訳が現金等だと差し引かれないまま残るため。
+            let clawEntry = v135eList.find(e =>
+              e.memberId && meta.memberId
+              && e.memberId === meta.memberId);
+            if (!clawEntry && meta.memberId) {
+              clawEntry = {
+                prepaidOrderId: v135eOrderId, method: "ポイント利用",
+                amount: 0, memberId: meta.memberId,
+                memberCode: meta.memberCode || "",
+                memberName: meta.memberName || "",
+                splitBill: false, splitBillIndex: 0, settled: true,
+                cashlessRefund: false, balanceReturn: 0,
+                pointsReturn: 0, reservedReleaseBalance: 0,
+                reservedReleasePoints: 0, earnedClawBack: 0,
+                id: `${refundId}_claw_${v135eOrderId}`,
+                key: `overpayment:${refundId}:claw:${v135eOrderId}`,
+                status: isTestMode ? "done" : "pending",
+                createdAt: new Date().toISOString()
+              };
+              entries.push(clawEntry);
+            }
+            if (clawEntry) {
+              clawEntry.earnedClawBack =
+                Math.round(Number(clawEntry.earnedClawBack || 0))
+                + earnedClaw;
+              if (clawEntry.memberId && !isTestMode) {
+                clawEntry.status = "pending";
+              }
             }
           }
           let releaseBalance = 0;
@@ -4300,16 +4417,16 @@
                 && Array.isArray(meta.v103PrepaidPayments)
                 && meta.v103PrepaidPayments[entry.v103Index]) {
               const vp = meta.v103PrepaidPayments[entry.v103Index];
-              vp.amount = Math.max(0,
-                Math.round(Number(vp.amount || 0)) - entry.amount);
+              const vpBefore = Math.round(Number(vp.amount || 0));
+              vp.amount = Math.max(0, vpBefore - entry.amount);
               if (vp.method === "カード残高利用") {
                 vp.balanceUsed = Math.max(0,
-                  Math.round(Number(vp.balanceUsed ?? vp.amount))
+                  Math.round(Number(vp.balanceUsed ?? vpBefore))
                   - entry.amount);
               }
               if (vp.method === "ポイント利用") {
                 vp.pointsUsed = Math.max(0,
-                  Math.round(Number(vp.pointsUsed ?? vp.amount))
+                  Math.round(Number(vp.pointsUsed ?? vpBefore))
                   - entry.amount);
               }
             } else if (entry.method === "カード残高利用") {
@@ -4343,7 +4460,21 @@
                 if (memberRef && (releaseBalance > 0 || releasePoints > 0)) {
                   memberSnap = await tx.get(memberRef);
                 }
-                if (orderSnap.exists()) {
+                if (!orderSnap.exists()) {
+                  throw new Error("注文が見つかりません");
+                }
+                const v136Fresh = orderSnap.data() || {};
+                const v136Same = v136Before.updatedAt
+                  ? String(v136Fresh.updatedAt || "")
+                      === v136Before.updatedAt
+                  : ["totalAmount", "paidAmount",
+                      "balanceUsed", "pointsUsed", "earnedPoints"]
+                      .every(f => Math.round(Number(v136Fresh[f] || 0))
+                        === Math.round(Number(v136Before[f] || 0)));
+                if (!v136Same) {
+                  throw new Error("注文の金額が変わっています");
+                }
+                {
                   tx.update(orderRef, {
                     totalAmount: meta.totalAmount,
                     paidAmount: meta.paidAmount,
@@ -4380,15 +4511,34 @@
                   });
                 }
               });
-            } else if (memberId
-                && (releaseBalance > 0 || releasePoints > 0)) {
+            } else {
+              // v136: 注文金額の減額も未送信キューに残す。残さないと
+              // 読み込み直した時に同じ差額をもう一度払い戻してしまう。
+              enqueuePosOfflineTask({
+                kind: "orderUpdate",
+                orderId: v135eOrderId,
+                v75aIdempotencyKey:
+                  `prepaid-refund:${refundId}:${v135eOrderId}`,
+                expected: v136Before,
+                data: {
+                  totalAmount: meta.totalAmount,
+                  paidAmount: meta.paidAmount,
+                  amountDue: meta.amountDue,
+                  balanceUsed: Math.round(Number(meta.balanceUsed || 0)),
+                  pointsUsed: Math.round(Number(meta.pointsUsed || 0)),
+                  earnedPoints: meta.earnedPoints,
+                  v103PrepaidPayments: meta.v103PrepaidPayments || [],
+                  updatedAt: new Date().toISOString()
+                }
+              });
+              if (memberId
+                  && (releaseBalance > 0 || releasePoints > 0)) {
               enqueuePosOfflineTask({
                 kind: "memberUpdate",
                 memberId,
                 v75aIdempotencyKey: `prepaid-refund:${refundId}:${v135eOrderId}`,
                 balanceDelta: 0, pointsDelta: 0,
                 balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
-                stampDelta: 0, couponCode: "", visitDelta: 0,
                 reservedBalanceDelta: -releaseBalance,
                 reservedPointsDelta: -releasePoints,
                 logEntry: {
@@ -4402,12 +4552,26 @@
                   createdAt: new Date().toISOString()
                 }
               });
+              }
             }
           }
         }
         if (typeof v75cSyncPrepaidSplitPayments === "function") {
           v75cSyncPrepaidSplitPayments();
         }
+      }
+      } catch (v136Err) {
+        console.error("[refundOverpayment]", v136Err);
+        splitPayments = v136RefundSnapshot.splitPayments;
+        loadedOrdersMeta = v136RefundSnapshot.loadedOrdersMeta;
+        if (typeof v75cSyncPrepaidSplitPayments === "function") {
+          v75cSyncPrepaidSplitPayments();
+        }
+        renderCart();
+        updateCheckoutDisplay();
+        publishCurrentCustomerDisplay();
+        alert("過払い分の払い戻しを記録できませんでした。通信状況を確認して、もう一度操作してください。");
+        return false;
       }
       v84OverpaymentRefunds.push(...entries);
       v81RecalculateSplitBillShares();
@@ -4418,30 +4582,21 @@
       renderCart();
       updateCheckoutDisplay();
       publishCurrentCustomerDisplay();
-      if (!options.skipConfirm) {
-        // v88: 確定前の併用内訳が残っている場合は自動完了しないので、
-        // 内訳の扱い（削除かリセット払い戻し）を伝える。
-        const v88PersonNote = (getRemainingTotal() <= 0
-          && splitBillPersonPaymentsTotal() > 0)
-          ? `\n確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`
-          : "";
+      // v88: 確定前の併用内訳が残っている場合は自動完了しないので、
+      // 内訳の扱い（削除かリセット払い戻し）を伝える。
+      const v88PersonNote = (getRemainingTotal() <= 0
+        && splitBillPersonPaymentsTotal() > 0)
+        ? `\n確定前の併用内訳 ¥${splitBillPersonPaymentsTotal().toLocaleString()} があります。内訳を削除するか、「リセット」で払い戻しとして記録してください。`
+        : "";
+      if (options.auto && v137OverpaymentPlanIsMemberOnly(plan)) {
+        // v137: 会員カードへの自動払い戻しは残高・ポイントへ戻し
+        // 済みなので、表記だけ出して止めない。
+        v131Toast(`一部過払い金 ¥${total.toLocaleString()} を会員カードへ払い戻しました。${v88PersonNote}`);
+      } else if (!options.skipConfirm || options.auto) {
         alert(`過払い分 ¥${total.toLocaleString()} を払い戻してください。${v88PersonNote}`);
       }
-      // v85: 払い戻した結果、払う額が0円になったらお会計モーダルを
-      // 開かず、そのまま会計を完了してレシート（完了モーダル）を出す。
-      // 割り勘でまだ払う人がいて残額がある場合はここでは完了しない。
-      // v88: 確定前の併用内訳（受け取った現金等）が残っている間も
-      // 完了しない。完了すると内訳が記録なく消えてしまうため。
-      if (getRemainingTotal() <= 0 && v81OverpaidAmount() <= 0
-        && splitBillPersonPaymentsTotal() <= 0
-        && (cart.length > 0 || splitPayments.length > 0)) {
-        splitBillSession = null;
-        splitBillAwaitingNextPerson = false;
-        splitBillAwaitingResidual = false;
-        splitBillReceiptSale = null;
-        document.getElementById("checkout-modal")?.classList.add("hidden");
-        await window.completeCheckout({ v135Internal: true });
-      }
+      // v137: 払い戻した結果、払う額が0円になってもそのまま会計を
+      // 終わらせない。会計確定ボタンを押すまで完了しない。
       return true;
     } finally {
       v84OverpaymentRefundInProgress = false;
@@ -4519,7 +4674,6 @@
       cart: JSON.parse(JSON.stringify(cart || [])),
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       disabledAutoDiscountIds: [...disabledAutoDiscountIds],
-      appliedCoupon: appliedCoupon ? JSON.parse(JSON.stringify(appliedCoupon)) : null,
       grandTotal: calculateTotals().grandTotal
     };
   }
@@ -4527,7 +4681,6 @@
     cart = snapshot.cart;
     globalDiscount = snapshot.globalDiscount;
     disabledAutoDiscountIds = new Set(snapshot.disabledAutoDiscountIds || []);
-    appliedCoupon = snapshot.appliedCoupon;
   }
   // v84: 合計が確定済み支払いを下回る変更も許可する。超えた分は
   // 過払いとして表示し、「過払い分を払い戻す」で返してから完了する。
@@ -4547,7 +4700,9 @@
     }
     if (v84IsCustomerSelfOperation()
       && (v81OverpaidAmount() > 0 || v87ShareBelowPersonPaid)
-      && calculateTotals().grandTotal < Number(before.grandTotal || 0)) {
+      && calculateTotals().grandTotal < Number(before.grandTotal || 0)
+      && (v87ShareBelowPersonPaid
+        || !v137OverpaymentPlanIsMemberOnly(v84OverpaymentPlan()))) {
       v81RestoreCartSnapshot(before);
       renderCart();
       if (typeof updateCheckoutDisplay === "function") updateCheckoutDisplay();
@@ -4558,6 +4713,13 @@
     if (splitBillSession || v80HasPaidSplitPayments()
       || v84OverpaymentRefunds.length) {
       v80PersistPendingCheckout();
+    }
+    // v137: 合計が減って過払いになったら自動で払い戻す（残高カード
+    // なら残高へ戻し、付与ポイントも差し引く）。セルフレジで現金・
+    // キャッシュレスが混ざる場合は上のガードで変更自体を止めている。
+    if (calculateTotals().grandTotal < Number(before.grandTotal || 0)
+      && v81OverpaidAmount() > 0) {
+      v137ScheduleAutoOverpaymentRefund();
     }
     return true;
   }
@@ -4677,7 +4839,6 @@
         disabledAutoDiscountIds: [...disabledAutoDiscountIds],
         loadedOrderDocIds: [...loadedOrderDocIds],
         loadedOrdersMeta: JSON.parse(JSON.stringify(loadedOrdersMeta || {})),
-        appliedCoupon: appliedCoupon ? JSON.parse(JSON.stringify(appliedCoupon)) : null,
         splitPayments: JSON.parse(JSON.stringify(splitPayments || [])),
         splitBillPersonPayments: JSON.parse(
           JSON.stringify(splitBillPersonPayments || [])),
@@ -4728,7 +4889,6 @@
     loadedOrderDocIds = Array.isArray(v80Saved.loadedOrderDocIds)
       ? v80Saved.loadedOrderDocIds : [];
     loadedOrdersMeta = v80Saved.loadedOrdersMeta || {};
-    appliedCoupon = v80Saved.appliedCoupon || null;
     splitPayments = Array.isArray(v80Saved.splitPayments) ? v80Saved.splitPayments : [];
     splitBillPersonPayments = Array.isArray(v80Saved.splitBillPersonPayments)
       ? v80Saved.splitBillPersonPayments : [];
@@ -4933,6 +5093,10 @@
       const v75aKey = task.v75aIdempotencyKey || task.logEntry?.transactionId || "";
       return v75aKey ? `memberUpdate:${task.memberId}:${v75aKey}` : "";
     }
+    if (task.kind === "orderUpdate" && task.orderId) {
+      const v75aKey = task.v75aIdempotencyKey || "";
+      return v75aKey ? `orderUpdate:${task.orderId}:${v75aKey}` : "";
+    }
     return "";
   }
   async function v75aFindLegacySaleId(saleRecord) {
@@ -4973,9 +5137,6 @@
       saleRecord.id = v75aLegacyId;
       return { id: v75aLegacyId, alreadyExisted: true };
     }
-    saleRecord.stampDelta = 0;
-    (Array.isArray(saleRecord.memberAllocations)
-      ? saleRecord.memberAllocations : []).forEach(a => { a.stampDelta = 0; });
     const v75aSaleRef = doc(db, "stores", storeId, "sales", v75aSaleId);
     const v75aResult = await runTransaction(db, async (tx) => {
       const v75aSnap = await tx.get(v75aSaleRef);
@@ -5020,8 +5181,6 @@
       task.pointsUsed ?? Math.max(0, -v75aPointsDelta))));
     const v75aEarnedPoints = Math.max(0, Math.round(Number(
       task.earnedPoints ?? Math.max(0, v75aPointsDelta + v75aPointsUsed))));
-    const v75aStampDelta = 0;
-    const v75aCouponCode = String(task.couponCode || "");
     const v75aMemberRef = doc(db, "stores", storeId, "members", task.memberId);
     const v75aLogRef = doc(db, "stores", storeId, "members", task.memberId, "logs",
       v75aMemberLogDocId(v75aKey));
@@ -5045,26 +5204,6 @@
         throw new Error("ポイント残高が不足しています");
       }
       const v75aNow = new Date().toISOString();
-      let v75aStamps = Math.max(0, Math.round(Number(v75aData.stamps || 0))) + v75aStampDelta;
-      const v75aMemberCoupons = Array.isArray(v75aData.memberCoupons) ? [...v75aData.memberCoupons] : [];
-      if (v75aCouponCode) {
-        const v75aCouponIndex = v75aMemberCoupons.findIndex((coupon) =>
-          String(coupon.code || "").toUpperCase() === v75aCouponCode.toUpperCase() && !coupon.used);
-        if (v75aCouponIndex >= 0) {
-          v75aMemberCoupons[v75aCouponIndex] = {
-            ...v75aMemberCoupons[v75aCouponIndex], used: true, usedAt: v75aNow
-          };
-        }
-      }
-      if (v75aStampDelta && v75aStamps >= Math.max(1, Number(storeData.stampRequired || 10))) {
-        v75aStamps -= Math.max(1, Number(storeData.stampRequired || 10));
-        v75aMemberCoupons.push({
-          code: `STAMP${randomToken(8).toUpperCase()}`,
-          name: "スタンプ特典", type: "yen",
-          value: Math.max(0, Number(storeData.stampRewardYen || 0)),
-          used: false, issuedAt: v75aNow, sourceSaleId: v75aKey || "" 
-        });
-      }
       const v75aPatch = {
         balance: Math.max(0, v75aHasBalanceDelta
           ? v75aCurrentBalance + v75aBalanceDelta
@@ -5077,8 +5216,6 @@
         points: v75aHasPointsDelta
           ? v75aCurrentPoints + v75aPointsDelta
           : Math.round(Number(task.nextPoints ?? v75aCurrentPoints)),
-        stamps: v75aStamps,
-        memberCoupons: v75aMemberCoupons,
         reservedBalance: Math.max(0,
           Math.round(Number(v75aData.reservedBalance || 0))
           + Math.round(Number(task.reservedBalanceDelta || 0))),
@@ -5177,6 +5314,34 @@
       await v75aApplyMemberUpdateTask(task);
       return;
     }
+    if (task.kind === "orderUpdate" && task.orderId) {
+      // v136: 事前支払い超過分の払い戻しで減らした注文金額を、
+      // オフラインでも後から反映する。想定と違う金額に変わって
+      // いたら上書きせず未送信に残す。
+      const v136Ref = doc(db, "stores", storeId, "orders", task.orderId);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(v136Ref);
+        if (!snap.exists()) return;
+        const fresh = snap.data() || {};
+        const fields = ["totalAmount", "paidAmount", "balanceUsed",
+          "pointsUsed", "earnedPoints"];
+        const sameAs = (obj) => fields.every(f =>
+          Math.round(Number(fresh[f] || 0))
+            === Math.round(Number(obj?.[f] || 0)));
+        if (sameAs(task.data)) return;
+        if (task.expected?.updatedAt
+            && String(fresh.updatedAt || "")
+              !== String(task.expected.updatedAt)) {
+          throw new Error("注文の金額が変わっているため、事前支払いの差額払い戻しを反映できませんでした");
+        }
+        if (task.expected && !task.expected.updatedAt
+            && !sameAs(task.expected)) {
+          throw new Error("注文の金額が変わっているため、事前支払いの差額払い戻しを反映できませんでした");
+        }
+        tx.update(v136Ref, task.data || {});
+      });
+      return;
+    }
     throw new Error(`未対応の未送信データです（kind: ${task.kind || "不明"}）`);
   }
 
@@ -5271,14 +5436,11 @@
   let submittedOrderItems = [];
   let submittedOrderData = null;
   let loadedOrdersMeta = {};
-  let appliedCoupon = null;
   let customerPaymentChoice = "local";
   let customerMember = null;
   let customerMemberQrPayload = "";
   let customerBalanceUse = 0;
   let customerPointsUse = 0;
-  let customerCouponCode = "";
-  let customerPreservedCoupon = null;
   let customerPickupChoice = "asap";
   let v102CustomerEditBaseUpdatedAt = "";
   let customerOrderNote = "";
@@ -5382,7 +5544,6 @@
     v134MemberDirectoryLoadedAt = 0;
     v134MemberDirectoryStoreId = "";
     deviceCurrentCashier = "";
-    appliedCoupon = null;
     optionTarget = null;
     barcodeScanTarget = null;
     lastCompletedPublishState = null;
@@ -6884,6 +7045,41 @@
 
   // v122: 連打した分だけ反映するタップ処理。pointerup で即時に
   // 実行し、続けて合成される click は止めて二重実行を防ぐ。
+  // v137: pointerup の処理でカート等が再描画されてボタンが別要素に
+  // 置き換わると、合成 click が新しいボタンに当たって二重実行になる
+  // 場合がある（事前支払い後のマイナスボタンで1回が2回判定になる）。
+  // 直近の pointerup 処理をボタンの種類・位置・時刻で控え、同じ
+  // 場所への合成 click は要素が替わっていても止める。本物の連打は
+  // pointerup ごとに実行されるため影響しない。
+  let v122RapidHandled = null;
+  function v122RapidTapKey(button) {
+    const d = button?.dataset || {};
+    const container = button?.closest?.("[id]")?.id || "";
+    if (d.v122QtyDelta) {
+      return `${container}:qty:${d.v122QtyIndex}:${d.v122QtyDelta}`;
+    }
+    if (d.v122CustQtyDelta) {
+      return `${container}:custqty:${d.v122CustQtyIndex}:${d.v122CustQtyDelta}`;
+    }
+    if (d.v122OptionQty) return `${container}:optqty:${d.v122OptionQty}`;
+    if (d.v122HistoryAction) {
+      return `${container}:history:${d.v122HistoryAction}:${d.v122HistoryId || ""}`;
+    }
+    if (d.v122RapidRemote) {
+      return `remote:${d.v122RapidRemote}:${d.v122RapidProduct || ""}`;
+    }
+    if (d.v122ProductId) return `${container}:product:${d.v122ProductId}`;
+    return `${container}:${button?.className || ""}:`
+      + String(button?.textContent || "").trim().slice(0, 40);
+  }
+  function v122RapidClickSuppressed(button, e) {
+    const handled = v122RapidHandled;
+    return Boolean(handled && e.detail !== 0
+      && Date.now() - handled.at < 700
+      && handled.key === v122RapidTapKey(button)
+      && Math.hypot(Number(e.clientX || 0) - handled.x,
+          Number(e.clientY || 0) - handled.y) <= 12);
+  }
   function v122BindRapidTap(button, handler) {
     if (!button || button.dataset.v122RapidBound) return;
     button.dataset.v122RapidBound = "1";
@@ -6899,6 +7095,10 @@
       if (!start || button.disabled) return;
       if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) return;
       handledAt = Date.now();
+      v122RapidHandled = {
+        key: v122RapidTapKey(button),
+        x: e.clientX, y: e.clientY, at: handledAt
+      };
       playClickSound();
       handler(e);
     });
@@ -6906,7 +7106,8 @@
       starts.delete(e.pointerId);
     });
     button.addEventListener("click", (e) => {
-      if (e.detail !== 0 && Date.now() - handledAt < 700) {
+      if ((e.detail !== 0 && Date.now() - handledAt < 700)
+        || v122RapidClickSuppressed(button, e)) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -6929,6 +7130,10 @@
     if (!start || start.button.disabled) return;
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 12) return;
     start.button.dataset.v122RapidHandledAt = String(Date.now());
+    v122RapidHandled = {
+      key: v122RapidTapKey(start.button),
+      x: e.clientX, y: e.clientY, at: Date.now()
+    };
     playClickSound();
     window.remoteProductClick(
       start.button.getAttribute("data-v122-rapid-remote"),
@@ -6940,8 +7145,9 @@
   }, true);
   document.addEventListener("click", (e) => {
     const button = e.target.closest?.("[data-v122-rapid-remote]");
-    if (button && e.detail !== 0 && Date.now()
-        - Number(button.dataset.v122RapidHandledAt || 0) < 700) {
+    if (button && ((e.detail !== 0 && Date.now()
+        - Number(button.dataset.v122RapidHandledAt || 0) < 700)
+        || v122RapidClickSuppressed(button, e))) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -6976,6 +7182,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "product-btn";
+      btn.dataset.v122ProductId = String(p.id);
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
       if (soldOut && !isRefundMode) btn.classList.add("out-of-stock");
       const displayPrice = productUnitPrice(p, activeMember);
@@ -7103,7 +7310,6 @@
     cashDeposit = 0;
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
-    appliedCoupon = null;
     loadedOrderDocIds = [];
     loadedOrdersMeta = {};
     activeMember = null;
@@ -7151,9 +7357,6 @@
     const ids = new Set(orderIds || []);
     loadedOrderDocIds = loadedOrderDocIds.filter(id => !ids.has(id));
     ids.forEach(id => { delete loadedOrdersMeta[id]; });
-    if (appliedCoupon?.v75cFromLoadedOrders && !loadedOrderDocIds.length) {
-      appliedCoupon = null;
-    }
     v75cSyncPrepaidSplitPayments();
     renderCart();
     renderLoadedOrderNotice();
@@ -7230,7 +7433,6 @@
           memberId: p.memberId, memberCode: p.memberCode || "",
           memberName: p.memberName || "",
           balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
-          stampDelta: 0, couponCodes: []
         });
       }
       const alloc = allocMap.get(p.memberId);
@@ -7280,13 +7482,10 @@
       memberCode: memberAllocations[0]?.memberCode || primaryPayment?.memberCode || "",
       memberName: memberAllocations[0]?.memberName || primaryPayment?.memberName || "",
       memberAllocations,
-      couponCodes: [],
       stockDeductedItems: {},
       orderIds: [],
       orderCodes: Object.values(loadedOrdersMeta || {})
         .map(o => o.orderCode).filter(Boolean),
-      couponCode: appliedCoupon?.code || "",
-      couponDiscount: totals.couponDiscountAmount || 0,
       autoDiscountAmount: totals.autoDiscountTotal || 0,
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       globalDiscountAmount: totals.globalDiscountAmount || 0,
@@ -7296,7 +7495,6 @@
         .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
       prepaidBalanceUsed: 0,
       prepaidPointsUsed: 0,
-      stampDelta: 0,
       pointCardEnabled: Boolean(storeData.pointCardEnabled),
       balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
       earnedPoints: memberAllocations.reduce((s, a) => s + a.earnedPoints, 0),
@@ -7351,8 +7549,6 @@
         balanceUsed: 0,
         pointsUsed: 0,
         earnedPoints: 0,
-        stampDelta: 0,
-        couponCode: "",
         visitDelta: 0,
         logEntry: {
           location: storeData.name,
@@ -7661,20 +7857,12 @@
       }
     }
 
-    const afterGlobal = Math.max(0, afterItemAndAuto - globalDiscountAmount);
-    let couponDiscountAmount = 0;
-    if (appliedCoupon) {
-      couponDiscountAmount = appliedCoupon.type === "percent"
-        ? Math.floor((afterGlobal * Math.round(Number(appliedCoupon.value || 0))) / 100)
-        : Math.min(afterGlobal, Math.round(Number(appliedCoupon.discountAmount ?? appliedCoupon.value ?? 0)));
-      couponDiscountAmount = Math.max(0, Math.min(afterGlobal, couponDiscountAmount));
-    }
-    const totalDiscount = itemDiscountTotal + autoDiscountTotal + globalDiscountAmount + couponDiscountAmount;
+    const totalDiscount = itemDiscountTotal + autoDiscountTotal + globalDiscountAmount;
     const grandTotal = Math.max(0, subtotal - totalDiscount);
 
     // 税率ごとの内消費税計算（整数按分）
     const taxByRateMap = new Map();
-    const extraDiscToDistribute = autoDiscountTotal + globalDiscountAmount + couponDiscountAmount;
+    const extraDiscToDistribute = autoDiscountTotal + globalDiscountAmount;
     const baseSumForDist = lineDetails.reduce((acc, d) => acc + d.netAfterItemDisc, 0);
 
     const v76ExtraShares = lineDetails.map(d =>
@@ -7722,7 +7910,6 @@
       itemDiscountTotal,
       autoDiscountTotal,
       globalDiscountAmount,
-      couponDiscountAmount,
       totalDiscount,
       grandTotal,
       prepaidAmount,
@@ -7820,9 +8007,7 @@
           ? "color: var(--red); text-decoration: line-through; cursor: pointer;"
           : "color: var(--red); cursor: pointer;";
         return `<div style="${style}" onclick="openAutoDiscountToggleModal('${safeId}', '${safeText}')">${safeText}</div>`;
-      }).join("") + (appliedCoupon
-        ? `<div style="color: var(--red);">クーポン: ${escapeHtml(appliedCoupon.code || "")} -¥${Number(totals.couponDiscountAmount || 0).toLocaleString()}</div>`
-        : "");
+      }).join("");
     }
     document.getElementById("subtotal-amount").textContent = `¥${totals.subtotal.toLocaleString()}`;
     document.getElementById("discount-amount").textContent = `-¥${totals.totalDiscount.toLocaleString()}`;
@@ -7845,11 +8030,12 @@
       const v84OverpaidNow = v81OverpaidAmount();
       v84CartOverpaidEl.classList.toggle("hidden", v84OverpaidNow <= 0);
       v84CartOverpaidEl.innerHTML = v84OverpaidNow > 0
-        ? `過払い分 ¥${v84OverpaidNow.toLocaleString()} を払い戻してください。`
-          + ((!isSelfCheckout || staffOperating)
-            ? `<button type="button" class="danger" style="padding:4px 10px; font-size:13px; margin-left:6px;" onclick="refundOverpayment()">過払い分を払い戻す</button>`
-            : `店員をお呼びください。`)
+        ? v137OverpaymentNoticeHtml(v84OverpaidNow,
+            "padding:4px 10px; font-size:13px; margin-left:6px;")
         : "";
+      // v137: 管理画面の自動割引変更や読み込み直し等、数量・割引
+      // 操作以外で過払いになった場合も自動で払い戻す。
+      if (v84OverpaidNow > 0) v137ScheduleAutoOverpaymentRefund();
     }
     const v84ResetBtn = document.getElementById("btn-reset-cart");
     if (v84ResetBtn) {
@@ -8089,7 +8275,6 @@
     cart = [];
     disabledAutoDiscountIds.clear();
     globalDiscount = null;
-    appliedCoupon = null;
     activeMember = null;
     splitBillSession = null;
     splitBillPersonPayments = [];
@@ -8154,7 +8339,6 @@
     const refundEarnedPoints = refundToMember && storeData.pointCardEnabled
       ? Math.floor((v75bTotals.grandTotal * Number(storeData.pointRatePercent ?? 1)) / 100)
       : 0;
-    const v75bStampDelta = 0;
     const v75bSteps = {
       stock: (!isTestMode && storeData.stockEnabled) ? "pending" : "skip",
       member: refundToMember ? "pending" : "skip"
@@ -8192,7 +8376,6 @@
       refunded: true,
       isItemRefund: true,
       v75bRefundSteps: v75bSteps,
-      v75bStampDelta,
       createdAt: new Date().toISOString()
     };
     return {
@@ -8203,7 +8386,6 @@
       memberId: refundToMember ? activeMember.id : "",
       balanceReturn: refundBalanceReturn,
       earnedPoints: refundEarnedPoints,
-      stampDelta: v75bStampDelta,
       grandTotal: v75bTotals.grandTotal
     };
   }
@@ -8246,7 +8428,6 @@
           balanceReturn: v75bPending.balanceReturn,
           pointsReturn: 0,
           earnedPointsToClawBack: v75bPending.earnedPoints,
-          stampDelta: v75bPending.stampDelta,
           detail: `商品返品 (${v75bPending.record.transactionId})`,
           v75bSaleStepRef: v75bSaleRef,
           v75bSaleStepKey: "member"
@@ -8363,7 +8544,6 @@
         memberId: v75bSale.memberId || "",
         balanceReturn: Math.max(0, Math.round(Number(v75bSale.balanceUsed || 0))),
         earnedPoints: Math.max(0, Math.round(Number(v75bSale.earnedPoints || 0))),
-        stampDelta: Math.max(0, Math.round(Number(v75bSale.v75bStampDelta || 0))),
         grandTotal: v75bGrandTotal
       };
       const v75bResult = await v75bRunItemRefundSteps(v75bPending);
@@ -9012,7 +9192,6 @@
           memberId: p.memberId, memberCode: p.memberCode || "",
           memberName: p.memberName || "",
           balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
-          stampDelta: 0, couponCodes: []
         });
       }
       const alloc = v86AllocMap.get(p.memberId);
@@ -9059,8 +9238,6 @@
       memberCode: v86Primary.memberCode || "",
       memberName: v86Primary.memberName || "",
       memberAllocations: [...v86AllocMap.values()],
-      couponCode: "",
-      couponDiscount: 0,
       globalDiscount: null,
       globalDiscountAmount: 0,
       itemDiscountTotal: 0,
@@ -9103,8 +9280,6 @@
             count: Number(entry.count || 1),
             amount: Number(entry.amount || 0)
           })),
-        couponCode: appliedCoupon?.code || "",
-        couponDiscount: totals.couponDiscountAmount || 0,
         prepaidAmount: totals.prepaidAmount || 0,
         overpaymentRefunds: JSON.parse(
           JSON.stringify(v84OverpaymentRefunds || [])),
@@ -9154,8 +9329,8 @@
         + (splitBillAwaitingResidual
           ? ` / 残り ¥${getRemainingTotal().toLocaleString()} のお支払いがあります` : "");
     }
-    const needsStamp = needsRevenueStampNotice(v86CashPaid);
-    document.getElementById("complete-stamp-notice")?.classList.toggle("hidden", !needsStamp);
+    const needsRevenueStamp = needsRevenueStampNotice(v86CashPaid);
+    document.getElementById("complete-revenue-stamp-notice")?.classList.toggle("hidden", !needsRevenueStamp);
     const nextBtn = document.getElementById("complete-next-action-btn");
     if (nextBtn) nextBtn.textContent = splitBillAwaitingResidual
       ? "残額の支払いに進む"
@@ -9383,8 +9558,6 @@
               balanceUsed,
               pointsUsed,
               earnedPoints,
-              stampDelta: 0,
-              couponCode: "",
               visitDelta: visitCounted ? 0 : 1,
               nextBalance: totalBalanceAfter - balanceUsed,
               nextPoints: totalPointsAfter + earnedPoints - pointsUsed,
@@ -9431,8 +9604,6 @@
               balanceUsed,
               pointsUsed,
               earnedPoints,
-              stampDelta: 0,
-              couponCode: "",
               logEntry,
               v75aIdempotencyKey: v86GroupKey,
               visitDelta: visitCounted ? 0 : 1
@@ -9680,6 +9851,7 @@
     updateCheckoutDisplay();
     if (v81OverpaidAmount() <= 0 && getRemainingTotal() <= 0
       && !splitBillAwaitingNextPerson
+      && !v84OverpaymentRefunds.length
       && splitBillPersonPaymentsTotal() <= 0) {
       // 払う額が0円（事前支払い済み・確定済み支払いで充足）なら
       // お会計モーダルは開かず、そのまま完了してレシートを出す。
@@ -9874,10 +10046,8 @@
     if (v81OverpaidEl) {
       v81OverpaidEl.classList.toggle("hidden", v81Overpaid <= 0);
       v81OverpaidEl.innerHTML = v81Overpaid > 0
-        ? `過払い分 ¥${v81Overpaid.toLocaleString()} を払い戻してください。`
-          + ((!isSelfCheckout || staffOperating)
-            ? `<button type="button" class="danger" style="padding:6px 14px; font-size:14px; margin-top:6px;" onclick="refundOverpayment()">過払い分を払い戻す</button>`
-            : `<div>店員をお呼びください。</div>`)
+        ? v137OverpaymentNoticeHtml(v81Overpaid,
+            "padding:6px 14px; font-size:14px; margin-top:6px;")
         : "";
     }
     v81SyncCheckoutModeButtons();
@@ -10261,21 +10431,18 @@
     const v92PrepaidOnlyForActive = Boolean(activeMember
       && !v92ActiveHasNewPayment
       && newBalanceUsed <= 0 && newPointsUsed <= 0 && earnedPointsNow <= 0
-      && !appliedCoupon
       && Object.values(loadedOrdersMeta).some(o =>
         isReservedMemberPayment(o) && o.memberId === activeMember.id));
     const v91NeedsActiveSettlement = Boolean(activeMember
       && !v92PrepaidOnlyForActive
       && (newBalanceUsed > 0 || newPointsUsed > 0 || earnedPointsNow > 0
-        || appliedCoupon || !v91ActiveAlreadySettled));
+        || !v91ActiveAlreadySettled));
     const v91ActiveVisitDelta = (v91ActiveAlreadySettled
       || (activeMember && finalPayments.some(p =>
           p.memberSettled && p.memberId === activeMember.id))
       || Object.values(loadedOrdersMeta).some(o =>
         isReservedMemberPayment(o) && activeMember && o.memberId === activeMember.id))
       ? 0 : 1;
-    const stampDeltaNew = 0;
-    const stampDelta = 0;
 
     if (!isTestMode && activeMember) {
       if (newBalanceUsed > Math.round(Number(activeMember.balance || 0))) {
@@ -10346,7 +10513,7 @@
       ? (prevPoints - newPointsUsed - prepaid.reservedPoints + earnedPointsNow + prepaid.reservedEarnedPoints)
       : 0;
 
-    // Per-member allocation so a refund returns money/points/coupons
+    // Per-member allocation so a refund returns money/points
     // to each member who actually paid, even when several prepaid
     // orders (or a member switch) are combined in one checkout, and
     // even if the member failed to load or the feature was turned off
@@ -10360,7 +10527,6 @@
           memberId: memberId || "", memberCode: memberCode || "",
           memberName: memberName || "",
           balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
-          stampDelta: 0, couponCodes: []
         });
       }
       const v76Alloc = v76AllocMap.get(v76Key);
@@ -10375,9 +10541,6 @@
       v76Alloc.balanceUsed += Math.max(0, Math.round(Number(v76Order.balanceUsed || 0)));
       v76Alloc.pointsUsed += Math.max(0, Math.round(Number(v76Order.pointsUsed || 0)));
       v76Alloc.earnedPoints += Math.max(0, Math.round(Number(v76Order.earnedPoints || 0)));
-      if (v76Order.couponCode && !v76Alloc.couponCodes.includes(v76Order.couponCode)) {
-        v76Alloc.couponCodes.push(v76Order.couponCode);
-      }
     });
     finalPayments.forEach(p => {
       if ((p.prepaid && !p.v103IssuedPrepaid) || !p.memberId) return;
@@ -10403,15 +10566,9 @@
         v76Alloc.balanceUsed += newBalanceUsed;
         v76Alloc.pointsUsed += newPointsUsed;
         v76Alloc.earnedPoints += earnedPointsNow;
-        v76Alloc.stampDelta += stampDeltaNew;
       }
     }
     const v76MemberAllocations = [...v76AllocMap.values()];
-    const v76CouponCodes = [...new Set([
-      ...v76MemberAllocations.flatMap(a => a.couponCodes),
-      ...(appliedCoupon?.code ? [appliedCoupon.code] : []),
-      ...(prepaid.couponCode ? [prepaid.couponCode] : [])
-    ])];
     const v76PrimaryAlloc = (activeMember
       && v76MemberAllocations.find(a => a.memberId === activeMember.id))
       || v76MemberAllocations[0] || null;
@@ -10452,12 +10609,9 @@
       memberCode: activeMember ? activeMember.memberCode : (v76PrimaryAlloc?.memberCode || ""),
       memberName: activeMember ? activeMember.name : (v76PrimaryAlloc?.memberName || ""),
       memberAllocations: v76MemberAllocations,
-      couponCodes: v76CouponCodes,
       stockDeductedItems: v76StockDeductedItems,
       orderIds: [...loadedOrderDocIds],
       orderCodes: Object.values(loadedOrdersMeta).map(o => o.orderCode).filter(Boolean),
-      couponCode: appliedCoupon?.code || prepaid.couponCode || "",
-      couponDiscount: totals.couponDiscountAmount || prepaid.couponDiscount || 0,
       autoDiscountAmount: totals.autoDiscountTotal || 0,
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       globalDiscountAmount: totals.globalDiscountAmount || 0,
@@ -10467,7 +10621,6 @@
         .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
       prepaidBalanceUsed: prepaid.balance,
       prepaidPointsUsed: prepaid.points,
-      stampDelta,
       pointCardEnabled: Boolean(storeData.pointCardEnabled),
       balanceCardEnabled: Boolean(storeData.balanceCardEnabled),
       earnedPoints: earnedPointsTotal,
@@ -10490,7 +10643,6 @@
 
     saleRecord.v75aSaleDocId = v75aNewSaleDocId(transactionId);
     const v76SettlementMemberSnapshot = activeMember;
-    const v76SettlementCouponSnapshot = appliedCoupon?.code || "";
     lastCompletedSale = saleRecord;
 
     const pendingOrderIds = [...loadedOrderDocIds];
@@ -10538,7 +10690,6 @@
               globalDiscountAmount: totals.globalDiscountAmount || 0,
               autoDiscountAmount: totals.autoDiscountTotal || 0,
               itemDiscountTotal: totals.itemDiscountTotal || 0,
-              couponDiscount: totals.couponDiscountAmount || 0,
               earnedPoints: earnedPointsTotal
             } : {}),
             ...(activeMember && !meta.memberId ? {
@@ -10585,8 +10736,6 @@
               newBalanceUsed,
               newPointsUsed,
               earnedPointsNow,
-              stampDelta: stampDeltaNew,
-              couponCode: appliedCoupon?.code || "",
               visitDelta: v91ActiveVisitDelta
             }
           : null;
@@ -10629,7 +10778,7 @@
           reservedOrderIds: prepaid.reservedOrderIds,
           reservedOrders: Object.values(loadedOrdersMeta).filter(isReservedMemberPayment),
           activeMemberSettlement: v76SettlementMemberSnapshot && v91NeedsActiveSettlement
-            ? { memberId: v76SettlementMemberSnapshot.id, newBalanceUsed, newPointsUsed, earnedPointsNow, stampDelta: stampDeltaNew, couponCode: appliedCoupon?.code || "", visitDelta: v91ActiveVisitDelta }
+            ? { memberId: v76SettlementMemberSnapshot.id, newBalanceUsed, newPointsUsed, earnedPointsNow, visitDelta: v91ActiveVisitDelta }
             : null
         });
         reservedSettlementQueued = prepaid.reservedOrderIds.length > 0;
@@ -10650,7 +10799,6 @@
           balanceUsed: v80Other.balanceUsed,
           pointsUsed: v80Other.pointsUsed,
           earnedPoints: v80Other.earnedPoints,
-          stampDelta: 0,
           transactionId,
           createdAt: new Date().toISOString()
         };
@@ -10663,8 +10811,6 @@
           balanceUsed: v80Other.balanceUsed,
           pointsUsed: v80Other.pointsUsed,
           earnedPoints: v80Other.earnedPoints,
-          stampDelta: 0,
-          couponCode: "",
           visitDelta: v91OtherVisitDelta,
           logEntry: v80OtherLog
         });
@@ -10677,8 +10823,6 @@
               balanceUsed: v80Other.balanceUsed,
               pointsUsed: v80Other.pointsUsed,
               earnedPoints: v80Other.earnedPoints,
-              stampDelta: 0,
-              couponCode: "",
               logEntry: v80OtherLog,
               v75aIdempotencyKey: v80OtherKey,
               visitDelta: v91OtherVisitDelta
@@ -10716,15 +10860,15 @@
         ? `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / 事前支払い済み: ¥${totals.prepaidAmount.toLocaleString()} / お支払い: ¥${totals.payableTotal.toLocaleString()}`
         : `${isTestMode ? "[テストモード] " : ""}合計: ¥${totals.grandTotal.toLocaleString()} / お釣り: ¥${Math.max(0, totalChange).toLocaleString()}`;
     }
-    const cashPaidForStamp = splitBillReceiptSale?.splitBillInfo
+    const cashPaidForRevenueStamp = splitBillReceiptSale?.splitBillInfo
       ? (splitBillReceiptSale.payments || [])
           .filter(p => p.method === "現金")
           .reduce((s, p) => s + Math.round(Number(p.amount || 0)), 0)
       : finalPayments
           .filter(p => p.method === "現金")
           .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0);
-    const needsStampNow = needsRevenueStampNotice(cashPaidForStamp);
-    document.getElementById("complete-stamp-notice")?.classList.toggle("hidden", !needsStampNow);
+    const needsRevenueStampNow = needsRevenueStampNotice(cashPaidForRevenueStamp);
+    document.getElementById("complete-revenue-stamp-notice")?.classList.toggle("hidden", !needsRevenueStampNow);
     const changeDispEl = document.getElementById("complete-change-display");
     if (changeDispEl) {
       changeDispEl.textContent = `¥${Math.max(0, totalChange).toLocaleString()}`;
@@ -10737,7 +10881,6 @@
     window.v111SyncBoardReturnButton(true);
 
     let settlementMember = v76SettlementMemberSnapshot || activeMember;
-    const settlementCouponCode = v76SettlementCouponSnapshot;
     splitPayments = [];
     splitBillSession = null;
     clearCart();
@@ -10751,7 +10894,6 @@
         staffCallAt: "",
         screen: "complete",
         globalDiscount: saleRecord.globalDiscount || null,
-        coupon: saleRecord.couponCode ? { code: saleRecord.couponCode, amount: saleRecord.couponDiscount || 0 } : null,
         staffOperating: Boolean(staffOperating),
         selectedPayment: "",
         member: splitBillReceiptSale?.memberCode ? {
@@ -10864,8 +11006,6 @@
             balanceUsed: newBalanceUsed,
             pointsUsed: newPointsUsed,
             earnedPoints: earnedPointsNow,
-            stampDelta: stampDeltaNew,
-            couponCode: settlementCouponCode,
             visitDelta: v91ActiveVisitDelta,
             nextBalance,
             nextPoints,
@@ -10879,8 +11019,6 @@
             balanceUsed: newBalanceUsed,
             pointsUsed: newPointsUsed,
             earnedPoints: earnedPointsNow,
-            stampDelta: stampDeltaNew,
-            couponCode: settlementCouponCode,
             logEntry: memberLogEntry,
             v75aIdempotencyKey: saleRecord.v75aSaleDocId || transactionId,
             visitDelta: v91ActiveVisitDelta
@@ -10901,8 +11039,6 @@
           balanceUsed: newBalanceUsed,
           pointsUsed: newPointsUsed,
           earnedPoints: earnedPointsNow,
-          stampDelta: stampDeltaNew,
-          couponCode: settlementCouponCode,
           visitDelta: v91ActiveVisitDelta,
           nextBalance,
           nextPoints,
@@ -10910,7 +11046,6 @@
         });
       }
     }
-    appliedCoupon = null;
     loadedOrdersMeta = {};
     renderLoadedOrderNotice();
   }
@@ -11039,7 +11174,6 @@
     (sale.autoDiscountEntries || []).forEach(entry => {
       if (entry?.name) parts.push(`自動割引: ${entry.name}${Number(entry.count || 1) > 1 ? ` ×${Number(entry.count)}回` : ""} -¥${Number(entry.amount || 0).toLocaleString()}`);
     });
-    if (sale.couponCode) parts.push(`クーポン: ${sale.couponCode} -¥${Number(sale.couponDiscount || 0).toLocaleString()}`);
     return parts.join(" / ");
   }
   window.printDocument = (sale, docType, options = {}) => {
@@ -11079,11 +11213,6 @@
           || sale.overpaymentRefunds.reduce(
             (s, r) => s + Math.round(Number(r.amount || 0)), 0)))
       : Math.round(Number(v86Detail?.overpaymentRefundTotal || 0));
-    const v86CouponCode = v86Detail
-      ? (v86Detail.couponCode || "") : (sale.couponCode || "");
-    const v86CouponDiscount = v86Detail
-      ? Number(v86Detail.couponDiscount || 0)
-      : Number(sale.couponDiscount || 0);
 
     let itemsHtml = "";
     (v86Detail ? v86Detail.items : sale.items).forEach(i => {
@@ -11177,7 +11306,6 @@
           <div>カード残高: ¥${Number(sale.totalBalanceAfter || 0).toLocaleString()}${sale.balanceUsed ? ` (今回利用: -¥${Number(sale.balanceUsed).toLocaleString()})` : ""}</div>
         ` : ""}
       ` : ""}
-      ${v86CouponCode ? `<div>クーポン: ${escapeHtml(v86CouponCode)} (-¥${v86CouponDiscount.toLocaleString()})</div>` : ""}
       ${(Array.isArray(sale.chargeInfos) && sale.chargeInfos.length
         ? sale.chargeInfos : sale.chargeInfo ? [sale.chargeInfo] : []).map(charge => `
         <div class="receipt-line"></div>
@@ -12191,7 +12319,7 @@
         qrTokenHash: await memberQrTokenHash(memberCode, qrToken),
         qrEnabled: true, qrVersion: 1,
         birthMonthDay: String(birthdate || "").slice(5),
-        stamps: 0, memberCoupons: [], visitCount: 0,
+        visitCount: 0,
         createdAt: new Date().toISOString()
       };
       const profile = {
@@ -12221,6 +12349,10 @@
   }
 
   async function openManagedMember(memberId) {
+    // v136: 別の会員へ移ったら前の会員の編集ロックを手放す。
+    if (managedMember?.id && managedMember.id !== memberId) {
+      v135cReleaseEditLock(`member:${managedMember.id}`);
+    }
     const v128Seq = ++v128MemberLogsSeq;
     // Always re-read the member before showing balances / taking money,
     // so another terminal's charge or checkout cannot leave this screen stale.
@@ -12326,7 +12458,7 @@
             transactionId: order.saleTransactionId || `予約 ${order.orderCode || ""}`.trim(),
             items: order.items || [],
             subtotal: Number(order.subtotal || 0),
-            totalDiscount: Number(order.couponDiscount || 0),
+            totalDiscount: Number(order.itemDiscountTotal || 0) + Number(order.autoDiscountAmount || 0) + Number(order.globalDiscountAmount || 0),
             grandTotal: Number(order.totalAmount || 0),
             tax: v75dOrderTaxBreakdown(order).reduce((s, t) => s + t.taxAmount, 0),
             taxBreakdown: v75dOrderTaxBreakdown(order),
@@ -12336,8 +12468,6 @@
             memberCode: order.memberCode || managedMember.memberCode,
             memberName: managedMember.name || "",
             orderCodes: order.orderCode ? [order.orderCode] : [],
-            couponCode: order.couponCode || "",
-            couponDiscount: Number(order.couponDiscount || 0),
             balanceUsed: Number(order.balanceUsed || 0),
             pointsUsed: Number(order.pointsUsed || 0),
             earnedPoints: Number(order.earnedPoints || 0),
@@ -12621,7 +12751,7 @@
   function openMemberReceiptModal(html, summary, cashAmount = 0) {
     lastMemberReceiptHtml = html;
     byId("member-receipt-summary").textContent = summary;
-    byId("member-receipt-stamp-notice").classList.toggle("hidden", !needsRevenueStampNotice(cashAmount));
+    byId("member-receipt-revenue-stamp-notice").classList.toggle("hidden", !needsRevenueStampNotice(cashAmount));
     byId("member-receipt-modal").classList.remove("hidden");
   }
 
@@ -14514,7 +14644,6 @@
           <button type="button" ${completed ? "disabled" : ""} onclick="openRemoteDiscountModal('${d.id}',null)">全体割引</button>
           <span>${globalDiscount ? `全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}` : "全体割引なし"}</span>
         </div>` : (globalDiscount ? `<div style="color:var(--red);">全体割引: ${escapeHtml(formatDiscountLabel(globalDiscount))}</div>` : "")}
-        ${st.selfCheckout?.coupon ? `<div style="color:var(--red);">クーポン: ${escapeHtml(st.selfCheckout.coupon.code)} -¥${Number(st.selfCheckout.coupon.amount || 0).toLocaleString()}</div>` : ""}
         <div style="display:flex; justify-content:space-between; font-size:18px; margin-top:8px;"><span>小計</span><span>¥${Number(st.subtotal ?? st.grandTotal ?? 0).toLocaleString()}</span></div>
         <div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>割引</span><span>-¥${Number(st.totalDiscount || 0).toLocaleString()}</span></div>
         ${Number(st.prepaidAmount || 0) > 0 ? `<div style="display:flex; justify-content:space-between; font-size:18px; color:var(--red);"><span>事前支払い済み</span><span>-¥${Number(st.prepaidAmount).toLocaleString()}</span></div>` : ""}
@@ -14901,7 +15030,6 @@
         submittedOrderCode,
         submittedOrderItems,
         submittedOrderData: v122OrderSnapshot(submittedOrderData),
-        customerPreservedCoupon,
         customerOrderNote,
         customerCommentDraft,
         customerCommentEditorOpen,
@@ -14929,7 +15057,6 @@
     submittedOrderItems = Array.isArray(saved.submittedOrderItems)
       ? saved.submittedOrderItems : [];
     submittedOrderData = saved.submittedOrderData || null;
-    customerPreservedCoupon = saved.customerPreservedCoupon || null;
     customerOrderNote = String(saved.customerOrderNote || "");
     customerCommentDraft = String(saved.customerCommentDraft || "");
     customerCommentEditorOpen = Boolean(saved.customerCommentEditorOpen);
@@ -15178,7 +15305,6 @@
     submittedOrderCode = order.orderCode;
     submittedOrderItems = JSON.parse(JSON.stringify(order.items || []));
     submittedOrderData = order;
-    customerPreservedCoupon = null;
     customerOrderNote = String(order.note || "");
     customerCommentDraft = customerOrderNote;
     customerCommentEditorOpen = false;
@@ -15242,7 +15368,6 @@
     submittedOrderItems = [];
     submittedOrderData = null;
     custCart = nextCart;
-    customerPreservedCoupon = null;
     customerOrderNote = "";
     customerCommentDraft = "";
     customerCommentEditorOpen = false;
@@ -15368,6 +15493,7 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "product-btn";
+      btn.dataset.v122ProductId = String(p.id);
       const soldOut = Boolean(p.soldOut) || (storeData.stockEnabled && p.stock <= 0);
       if (soldOut) btn.classList.add("out-of-stock");
       if (p.staffCallRequired) {
@@ -15427,10 +15553,7 @@
         Number(button.dataset.v122CustQtyDelta)));
     });
     const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
-    const discount = autoDiscount + (customerPreservedCoupon
-      ? Math.min(Math.max(0, subtotal - autoDiscount),
-          Math.max(0, Math.round(Number(customerPreservedCoupon.discountAmount || 0))))
-      : 0);
+    const discount = autoDiscount;
     document.getElementById("cust-subtotal-amount").textContent = `¥${subtotal.toLocaleString()}`;
     document.getElementById("cust-discount-amount").textContent = `-¥${discount.toLocaleString()}`;
     document.getElementById("cust-discount-row").classList.toggle("hidden", discount <= 0);
@@ -15624,7 +15747,7 @@
 
   // A loaded order that was cancelled, completed, deleted or paid on
   // another terminal (or by the customer) after it was loaded must not
-  // be sold from the stale cart: that would honor its coupon and items
+  // be sold from the stale cart: that would honor its items
   // a second time, or charge cash on top of a member payment.
   function v78LoadedOrderStale(meta, fresh) {
     if (!fresh) return true;
@@ -15643,10 +15766,14 @@
     const v102Money = (o) => [
       o?.totalAmount, o?.paidAmount, o?.amountDue,
       o?.balanceUsed, o?.pointsUsed,
-      o?.subtotal, o?.couponDiscount, o?.globalDiscountAmount,
+      o?.subtotal, o?.globalDiscountAmount,
       o?.itemDiscountTotal, o?.autoDiscountAmount
     ].map(v => Math.round(Number(v || 0))).join(",");
-    if (v102Money(meta) !== v102Money(fresh)) return true;
+    // v137: 金額再計算で取り込んだ注文は、DB側の元金額・明細と
+    // 比べる。再計算後の金額と比べると、変わっていないのに
+    // 「更新されていた」扱いになって会計できないため。
+    const v137Base = meta?.v137LoadedOriginal || meta;
+    if (v102Money(v137Base) !== v102Money(fresh)) return true;
     // v133: オプション・割引は JSON のキー順や付随フィールドで
     // 比べず、意味のある項目だけを並び順を揃えて比べる。内容が
     // 同じ書き直し（編集保存等）で会計を止めないため。
@@ -15674,81 +15801,10 @@
       v133Options(i.options),
       v133Discount(i.discount)
     ]));
-    if (v102Items(meta) !== v102Items(fresh)) return true;
+    if (v102Items(v137Base) !== v102Items(fresh)) return true;
     return false;
   }
 
-  function v75cLoadedOrderCouponTotal() {
-    return Object.values(loadedOrdersMeta || {}).reduce(
-      (sum, order) => sum + Math.max(0, Math.round(Number(order.couponDiscount || 0))), 0);
-  }
-  // 読み込んだ注文のクーポンは上書きせず、全注文分を合計する。既に手動で
-  // 適用されていたクーポン（別コード）はその額を足して併用する。同一コード
-  // の場合は同じクーポンの二重計上になるため大きい方だけを残す。
-  function v75cSyncLoadedOrderCoupon(v75cManualCoupon) {
-    const v75cLoadedTotal = v75cLoadedOrderCouponTotal();
-    if (v75cLoadedTotal <= 0) return;
-    const v75cPrev = appliedCoupon?.v75cFromLoadedOrders ? appliedCoupon : null;
-    const v75cManualAmount = Math.max(0, Math.round(Number(
-      v75cPrev?.v75cManualCouponAmount ?? v75cManualCoupon?.amount ?? 0)));
-    const v75cManualCode = String(
-      v75cPrev?.v75cManualCouponCode ?? v75cManualCoupon?.code ?? "");
-    const v75cLoadedCodes = Object.values(loadedOrdersMeta || {})
-      .map(order => String(order.couponCode || "").toUpperCase()).filter(Boolean);
-    const v75cSameCode = Boolean(v75cManualCode)
-      && v75cLoadedCodes.includes(v75cManualCode.toUpperCase());
-    appliedCoupon = {
-      code: v75cManualCode
-        || Object.values(loadedOrdersMeta || {}).find(order => order.couponCode)?.couponCode
-        || "",
-      type: "yen",
-      discountAmount: v75cSameCode
-        ? Math.max(v75cLoadedTotal, v75cManualAmount)
-        : v75cLoadedTotal + v75cManualAmount,
-      v75cFromLoadedOrders: true,
-      v75cManualCouponAmount: v75cManualAmount,
-      v75cManualCouponCode: v75cManualCode
-    };
-  }
-  // 注文読み込み後に手動クーポンを適用した場合も、注文クーポンを消さずに足す。
-  function v75cApplyManualCoupon(coupon) {
-    if (!appliedCoupon?.v75cFromLoadedOrders || v75cLoadedOrderCouponTotal() <= 0) {
-      appliedCoupon = coupon;
-      return;
-    }
-    const v75cPrev = appliedCoupon;
-    appliedCoupon = coupon;
-    let v75cManualAmount = Math.max(0, Math.round(Number(
-      calculateTotals().couponDiscountAmount || 0)));
-    // A percent coupon applied after loading an order must not also
-    // discount the loaded order's portion (its own coupon is already
-    // added separately); scale by the non-loaded share of the cart.
-    const v76LineNet = (item, qty) => {
-      const v76LineTotal = Math.round(Number(item.price || 0)) * qty;
-      let v76Disc = 0;
-      if (item.discount) {
-        const v76Val = Math.round(Number(item.discount.value || 0));
-        v76Disc = item.discount.type === "yen"
-          ? Math.min(v76LineTotal, v76Val * qty)
-          : Math.floor(v76LineTotal * v76Val / 100);
-      }
-      return Math.max(0, v76LineTotal - v76Disc);
-    };
-    const v76TotalNet = cart.reduce((sum, item) => sum + v76LineNet(item, Number(item.qty || 0)), 0);
-    const v76LoadedNet = cart.reduce((sum, item) =>
-      sum + v76LineNet(item, Math.min(Number(item.qty || 0), Number(item.v76FromOrderQty || 0))), 0);
-    if (v76TotalNet > 0 && v76LoadedNet > 0 && v76LoadedNet < v76TotalNet) {
-      v75cManualAmount = Math.round(v75cManualAmount
-        * (v76TotalNet - v76LoadedNet) / v76TotalNet);
-    }
-    appliedCoupon = {
-      ...v75cPrev,
-      code: coupon.code || v75cPrev.code || "",
-      v75cManualCouponAmount: v75cManualAmount,
-      v75cManualCouponCode: coupon.code || ""
-    };
-    v75cSyncLoadedOrderCoupon(null);
-  }
   // 事前支払いを支払い内訳へ反映する。既存の prepaid 明細は現在の
   // 読み込み済み注文の合計で置き換えるため、会計画面が開いていても
   // 閉じていても二重に入らない。手動の併用・割り勘明細は残す。
@@ -15781,8 +15837,15 @@
       const prod = (storeData.products || [])
         .find(p => String(p.id) === String(item.productId));
       if (!prod) {
-        mismatches.push(`${item.name || item.productId || "商品"}（商品が見つかりません）`);
-        return { ...item };
+        mismatches.push(`${item.name || item.productId || "商品"}（商品が見つかりません）: ¥${Math.round(Number(item.price || 0)).toLocaleString()} × ${Number(item.qty || 0)}`);
+        return { ...item, qty: Math.max(0, Math.floor(Number(item.qty || 0))) };
+      }
+      // v136: 個数は正の整数だけを受け付ける。負・小数のまま
+      // カートに入ると在庫や合計がずれるため。
+      if (!Number.isInteger(Number(item.qty))
+          || Number(item.qty) <= 0) {
+        mismatches.push(
+          `${prod.name}の個数: ${Number(item.qty || 0)} → ${Math.max(0, Math.floor(Number(item.qty || 0)))}`);
       }
       const options = normalizeSelectedOptions(prod, item.options || []);
       const basePrice = productUnitPrice(prod, memberLike ? {} : null);
@@ -15801,11 +15864,12 @@
         price,
         basePrice,
         options,
+        qty: Math.max(0, Math.floor(Number(item.qty || 0))),
         taxRate: normalizeTaxRate(prod.taxRate),
         discount: isCustomer ? null
           : (item.discount ? JSON.parse(JSON.stringify(item.discount)) : null)
       };
-    });
+    }).filter(item => item.qty > 0);
     const subtotal = correctedItems.reduce((sum, i) =>
       sum + Math.round(Number(i.price || 0))
         * Math.max(0, Math.floor(Number(i.qty || 0))), 0);
@@ -15834,15 +15898,21 @@
         ? Math.min(afterItemAuto, Math.max(0, gVal))
         : Math.floor(afterItemAuto * Math.min(100, Math.max(0, gVal)) / 100);
     }
-    const couponDiscount = Math.min(
-      Math.max(0, afterItemAuto - globalDiscountAmount),
-      Math.max(0, Math.round(Number(orderData?.couponDiscount || 0))));
-    const totalAmount = Math.max(0, afterItemAuto
-      - globalDiscountAmount - couponDiscount);
-    const paidAmount = Math.max(
-      Math.round(Number(orderData?.paidAmount || 0)),
-      Math.round(Number(orderData?.balanceUsed || 0))
-        + Math.round(Number(orderData?.pointsUsed || 0)));
+    const totalAmount = Math.max(0, afterItemAuto - globalDiscountAmount);
+    const prepaidSum = Math.max(0,
+        Math.round(Number(orderData?.balanceUsed || 0)))
+      + Math.max(0, Math.round(Number(orderData?.pointsUsed || 0)))
+      + (Array.isArray(orderData?.v103PrepaidPayments)
+        ? orderData.v103PrepaidPayments.reduce((sum, vp) =>
+            sum + Math.max(0, Math.round(Number(vp?.amount || 0))), 0)
+        : 0);
+    const paidAmount = prepaidSum;
+    // v136: 支払い済み額が内訳（残高・ポイント・途中支払い）より
+    // 多い注文は、内訳の合計で取り込む。
+    if (Math.round(Number(orderData?.paidAmount || 0)) > prepaidSum) {
+      mismatches.push(
+        `支払い済み額: ¥${Math.round(Number(orderData.paidAmount)).toLocaleString()} → ¥${prepaidSum.toLocaleString()}`);
+    }
     const compare = (label, before, after) => {
       if (Math.round(Number(before || 0)) !== Math.round(Number(after || 0))) {
         mismatches.push(
@@ -15869,10 +15939,10 @@
           ? orderData.autoDiscountEntries : []),
       globalDiscount: globalDiscountObj,
       globalDiscountAmount,
-      couponDiscount,
       totalDiscount: itemDiscountTotal + acceptedAutoAmount
-        + globalDiscountAmount + couponDiscount,
+        + globalDiscountAmount,
       totalAmount,
+      paidAmount,
       amountDue: Math.max(0, totalAmount - paidAmount)
     };
     return { ok: mismatches.length === 0, mismatches, corrected };
@@ -15881,6 +15951,20 @@
   function v135bConfirmOrderPrice(orderData) {
     const check = v135bOrderPriceCheck(orderData);
     if (check.ok) return orderData;
+    // v137: 再計算前の金額・明細を控え、会計直前の変更検知では
+    // DB側の元データと比べられるようにする。
+    check.corrected.v137LoadedOriginal = JSON.parse(JSON.stringify({
+      totalAmount: orderData?.totalAmount,
+      paidAmount: orderData?.paidAmount,
+      amountDue: orderData?.amountDue,
+      balanceUsed: orderData?.balanceUsed,
+      pointsUsed: orderData?.pointsUsed,
+      subtotal: orderData?.subtotal,
+      globalDiscountAmount: orderData?.globalDiscountAmount,
+      itemDiscountTotal: orderData?.itemDiscountTotal,
+      autoDiscountAmount: orderData?.autoDiscountAmount,
+      items: orderData?.items || []
+    }));
     if (typeof v84RemoteCommandExecuting !== "undefined"
         && v84RemoteCommandExecuting) {
       // 管轄からの取り込みはスタッフ操作。再計算した金額で取り込み、
@@ -15889,7 +15973,10 @@
     }
     if (typeof v97SelfCustomerOperating === "function"
         && v97SelfCustomerOperating()) {
-      v131Toast("注文金額の確認が必要です。店員を呼んでください。", "error");
+      v131Toast("注文金額の確認が必要です。店員を呼び出しますので、そのまま少々お待ちください。", "error");
+      if (typeof window.triggerStaffCall === "function") {
+        window.triggerStaffCall();
+      }
       return null;
     }
     const detail = check.mismatches.slice(0, 8).join("\n");
@@ -15906,7 +15993,9 @@
       alert("会計処理中は読み込めません。会計完了画面を閉じてから読み込んでください。");
       return false;
     }
-    if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid") {
+    if (storeData.orderBoardEnabled && orderData?.paymentStatus === "paid"
+        && !orderData?.saleTransactionId
+        && v135bOrderPriceCheck(orderData).ok) {
       v131Toast(`注文番号「${orderData.orderCode}」は会計完了しています。`, "error");
       return false;
     }
@@ -15939,9 +16028,6 @@
       isSplitPaymentOpen: Boolean(isSplitPaymentOpen),
       selectedPayment
     };
-    const v75cManualCouponBeforeLoad = appliedCoupon && !appliedCoupon.v75cFromLoadedOrders
-      ? { code: appliedCoupon.code || "", amount: calculateTotals().couponDiscountAmount || 0 }
-      : null;
     loadedOrderDocIds.push(docId);
     loadedOrdersMeta[docId] = { id: docId, ...orderData };
     (orderData.items || []).forEach(i => {
@@ -15985,7 +16071,6 @@
     }
     (orderData.disabledAutoDiscountIds || []).forEach(id =>
       disabledAutoDiscountIds.add(String(id)));
-    v75cSyncLoadedOrderCoupon(v75cManualCouponBeforeLoad);
     if (orderData.memberId && !options.skipMemberApply) {
       try {
         activeMember = await loadMergedMemberById(orderData.memberId) || null;
@@ -16033,13 +16118,7 @@
       return alert("過払い分の払い戻し記録があります。会計を完了するか「リセット」で払い戻しとして記録してから番号を発行してください。");
     }
     if (cart.length === 0) return alert("先に商品をカートに入れてください");
-    // A coupon carried by a loaded pre-abolition order belongs to that
-    // order only; issuing a new number must not mint a new coupon order
-    // (the original order stays open and could be loaded again).
-    const v78CouponBeforeIssue = appliedCoupon;
-    appliedCoupon = null;
     const totals = calculateTotals();
-    appliedCoupon = v78CouponBeforeIssue;
     const itemsCopy = cart.map(i => ({
       productId: i.productId,
       name: i.name,
@@ -16082,8 +16161,6 @@
       earnedPoints: v103IssuedPayments
         .reduce((sum, p) => sum + Math.round(Number(p.earnedPoints || 0)), 0),
       subtotal: totals.subtotal,
-      couponCode: "",
-      couponDiscount: 0,
       globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
       globalDiscountAmount: totals.globalDiscountAmount || 0,
       disabledAutoDiscountIds: [...disabledAutoDiscountIds],
@@ -16156,8 +16233,6 @@
       await updateDoc(doc(db, "stores", storeId, "orders", docId), {
         items: itemsCopy,
         subtotal: totals.subtotal,
-        couponCode: appliedCoupon?.code || "",
-        couponDiscount: calculateTotals().couponDiscountAmount || 0,
         globalDiscount: globalDiscount ? JSON.parse(JSON.stringify(globalDiscount)) : null,
         globalDiscountAmount: totals.globalDiscountAmount || 0,
         disabledAutoDiscountIds: [...disabledAutoDiscountIds],
@@ -17100,6 +17175,10 @@
   window.v98ToggleCategoryHiddenFromSelf = async (checkbox) => {
     const cat = v98CategoryEditTarget;
     if (!cat || cat === "未分類") return;
+    if (!v135cGuardSave(`category:${cat}`, cat)) {
+      if (checkbox) checkbox.checked = v97CategoryHiddenFromSelf(cat);
+      return;
+    }
     await toggleCategoryHiddenFromSelf(cat);
     if (checkbox) checkbox.checked = v97CategoryHiddenFromSelf(cat);
   };
@@ -17201,6 +17280,9 @@
   window.closeCategoryExtractEditor = () => closeCategoryEditModal();
 
   window.extractNoBarcodeCategory = async () => {
+    if (v97ExtractTarget
+        && !v135cGuardSave(
+          `category:${v97ExtractTarget}`, v97ExtractTarget)) return;
     if (v94CategoryTaxBusy) return;
     v94CategoryTaxBusy = true;
     try {
@@ -18474,19 +18556,9 @@
       const snap = await tx.get(memberRef);
       if (snap.exists()) {
         const m = snap.data() || {};
-        const memberCoupons = Array.isArray(m.memberCoupons) ? [...m.memberCoupons] : [];
-        if (fresh.couponCode) {
-          const idx = memberCoupons.findIndex(c =>
-            String(c.code || "").toUpperCase() === String(fresh.couponCode).toUpperCase()
-            && c.reservedOrderId === order.id);
-          if (idx >= 0) {
-            memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "" };
-          }
-        }
         tx.update(memberRef, {
           reservedBalance: Math.max(0, Number(m.reservedBalance || 0) - Number(fresh.balanceUsed || 0)),
-          reservedPoints: Math.max(0, Number(m.reservedPoints || 0) - Number(fresh.pointsUsed || 0)),
-          memberCoupons
+          reservedPoints: Math.max(0, Number(m.reservedPoints || 0) - Number(fresh.pointsUsed || 0))
         });
         // v91: キャンセル（予約解除）を会員履歴に残す。残高・ポイント
         // 自体は動いていないため変動は0で、解除額は詳細に書く。
@@ -18535,7 +18607,7 @@
       if (v83PaidTotal() > 0) {
         v83DetachLoadedOrders(v78DeletedIds);
       } else {
-        // The loaded order (and its coupon / prepaid split) is gone;
+        // The loaded order (and its prepaid split) is gone;
         // leaving the cart behind would sell it without the order.
         clearCart();
       }
@@ -18668,11 +18740,6 @@
     delete src.sales;
     delete src.displayToken;
     delete src.pointExpiryDays;
-    delete src.coupons;
-    delete src.couponsEnabled;
-    delete src.stampsEnabled;
-    delete src.stampRequired;
-    delete src.stampRewardYen;
     return src;
   }
 
@@ -18875,9 +18942,9 @@
     const blob = new Blob([JSON.stringify(v107Output, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    const fileDate = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
     a.href = url;
-    a.download = `rapiregi-backup-${type}-${stamp}.json`;
+    a.download = `rapiregi-backup-${type}-${fileDate}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -18958,11 +19025,6 @@ ${counts}
       delete merged.staffRoles;
       delete merged.pickupPausedSlots;
       delete merged.pointExpiryDays;
-      delete merged.coupons;
-      delete merged.couponsEnabled;
-      delete merged.stampsEnabled;
-      delete merged.stampRequired;
-      delete merged.stampRewardYen;
       storeData = merged;
     }
     if (v104Import.products && Array.isArray(data.categories)) {
@@ -19472,6 +19534,9 @@ ${counts}
 
   window.deleteStaffMember = async (idx) => {
     const removed = storeData.staffMembers?.[idx];
+    if (removed && v135cLockedByOther(`staff:${removed}`)) {
+      return alert("他の端末で編集中のため削除できません。");
+    }
     if (!removed || !confirm(`担当者「${removed}」を削除しますか？`)) return;
     storeData.staffMembers.splice(idx, 1);
     if (storeData.staffQrSettings?.[removed]) {
@@ -19726,6 +19791,9 @@ ${counts}
   };
 
   window.addAutoDiscount = async () => {
+    if (editingAutoDiscountId
+        && !v135cGuardSave(
+          `autodiscount:${editingAutoDiscountId}`, "自動割引")) return;
     const kind = document.getElementById("auto-disc-kind")?.value || "product_qty";
     const calcMode = document.getElementById("auto-disc-calc-mode")?.value || "per_set";
     const discountType = document.getElementById("auto-disc-val-type")?.value === "percent" ? "percent" : "yen";
@@ -19819,6 +19887,11 @@ ${counts}
   };
 
   window.deleteAutoDiscount = async (idx) => {
+    const v136Rule = storeData.autoDiscounts?.[idx];
+    if (v136Rule?.id && v135cLockedByOther(
+        `autodiscount:${v136Rule.id}`)) {
+      return alert("他の端末で編集中のため削除できません。");
+    }
     const v83Snap = v83StoreSnapshot();
     if (editingAutoDiscountId
       && storeData.autoDiscounts?.[idx]?.id === editingAutoDiscountId) {
@@ -19840,6 +19913,9 @@ ${counts}
   window.toggleAutoDiscountEnabled = async (idx) => {
     const rule = storeData.autoDiscounts?.[idx];
     if (!rule) return;
+    if (rule.id && v135cLockedByOther(`autodiscount:${rule.id}`)) {
+      return alert("他の端末で編集中のため変更できません。");
+    }
     const v83Snap = v83StoreSnapshot();
     rule.enabled = rule.enabled === false ? true : false;
     if (v83RevertStoreIfOverpaid(v83Snap)) {
@@ -19997,9 +20073,6 @@ ${counts}
       memberAllocations: [],
       orderIds: [order.id],
       orderCodes: order.orderCode ? [order.orderCode] : [],
-      couponCode: order.couponCode || "",
-      couponCodes: order.couponCode ? [order.couponCode] : [],
-      couponDiscount: Math.round(Number(order.couponDiscount || 0)),
       globalDiscount: order.globalDiscount || null,
       globalDiscountAmount: Math.round(
         Number(order.globalDiscountAmount || 0)),
@@ -20014,7 +20087,6 @@ ${counts}
       balanceUsed: 0,
       prepaidBalanceUsed: 0,
       prepaidPointsUsed: 0,
-      stampDelta: 0,
       stockDeductedItems: {},
       cashier: getActiveCashierName(),
       isTest: false,
@@ -20068,7 +20140,7 @@ ${counts}
       transactionId: order.saleTransactionId || `予約 ${order.orderCode || ""}`.trim(),
       items: order.items || [],
       subtotal: Number(order.subtotal || 0),
-      totalDiscount: Number(order.autoDiscountAmount || 0) + Number(order.globalDiscountAmount || 0) + Number(order.couponDiscount || 0),
+      totalDiscount: Number(order.itemDiscountTotal || 0) + Number(order.autoDiscountAmount || 0) + Number(order.globalDiscountAmount || 0),
       autoDiscountAmount: Number(order.autoDiscountAmount || 0),
       grandTotal: Number(order.totalAmount || 0),
       tax,
@@ -20084,8 +20156,6 @@ ${counts}
       memberName: order.memberName || member?.name || "",
       orderIds: [order.id],
       orderCodes: order.orderCode ? [order.orderCode] : [],
-      couponCode: order.couponCode || "",
-      couponDiscount: Number(order.couponDiscount || 0),
       balanceUsed: Number(order.balanceUsed || 0) + (order.v103PrepaidPayments || [])
         .filter(p => p.method === "カード残高利用")
         .reduce((sum, p) => sum + Math.round(Number(p.amount || 0)), 0),
@@ -20198,12 +20268,19 @@ ${counts}
     const el = document.getElementById("v135b-sales-sentinel");
     if (!el || typeof IntersectionObserver === "undefined") return;
     // 絞り込み中は自動で読み進めない（ボタンで読み込む）。
+    if (v134SalesFetchScope !== "recent100") {
+      if (v135bSalesObserver) v135bSalesObserver.disconnect();
+      return;
+    }
     const filtered = Boolean(
       document.getElementById("sales-filter-start")?.value
       || document.getElementById("sales-filter-end")?.value
       || document.getElementById("sales-filter-txid")?.value
       || document.getElementById("sales-filter-member")?.value);
-    if (filtered) return;
+    if (filtered) {
+      if (v135bSalesObserver) v135bSalesObserver.disconnect();
+      return;
+    }
     if (v135bSalesObserver) v135bSalesObserver.disconnect();
     v135bSalesObserver = new IntersectionObserver((entries) => {
       if (entries.some(e => e.isIntersecting)) {
@@ -20224,12 +20301,19 @@ ${counts}
       && v134Scope === "recent100";
     const v135bLegacyScan = v135bAppend && !v135bSalesHasMore
       && !v135bSalesLegacyScanned;
-    if (!v135bAppend && v134Scope === "recent100") {
+    // v136: キャッシュ表示の時はカーソルを消さない。消すと続きの
+    // 読み込みが旧記録の全件走査に化けて、古い履歴が出なくなる。
+    const v135bCacheHit = !v135bAppend && !force
+      && v134SalesLoadedStoreId === storeId
+      && v134SalesLoadedAt
+      && Date.now() - v134SalesLoadedAt < 60000
+      && v134SalesFetchScope === v134Scope;
+    if (!v135bAppend && !v135bCacheHit && v134Scope === "recent100") {
       v135bSalesCursor = null;
       v135bSalesHasMore = false;
       v135bSalesLegacyScanned = false;
     }
-    if (!v135bAppend && !force && v134SalesLoadedStoreId === storeId
+    if (v135bCacheHit
         && v134SalesLoadedAt
         && Date.now() - v134SalesLoadedAt < 60000
         && v134SalesFetchScope === v134Scope) {
@@ -20611,7 +20695,6 @@ ${counts}
           ? `<div><strong>過払い分の払い戻し:</strong> ¥${Math.round(Number(sale.overpaymentRefundTotal || (sale.overpaymentRefunds || []).reduce((s, r) => s + Math.round(Number(r.amount || 0)), 0))).toLocaleString()}</div>`
           : ""}
         ${sale.orderCodes?.length ? `<div><strong>モバイル番号:</strong> ${escapeHtml(sale.orderCodes.join(", "))}</div>` : ""}
-        ${sale.couponCode ? `<div><strong>クーポン:</strong> ${escapeHtml(sale.couponCode)} (-¥${Number(sale.couponDiscount || 0).toLocaleString()})</div>` : ""}
         ${sale.memberRefundSummary ? `<div><strong>会員処理:</strong> ${escapeHtml(sale.memberRefundSummary)}</div>` : ""}
       </div>
       <table style="margin-bottom: 12px;">
@@ -21237,7 +21320,6 @@ ${counts}
             memberId: p.memberId, memberCode: p.memberCode || "",
             memberName: p.memberName || "",
             balanceUsed: 0, pointsUsed: 0, earnedPoints: 0,
-            stampDelta: 0, couponCodes: []
           });
         }
         const v87Alloc = v87AllocMap.get(p.memberId);
@@ -21275,8 +21357,6 @@ ${counts}
         memberCode: first.memberCode || "",
         memberName: first.memberName || "",
         memberAllocations: [...v87AllocMap.values()],
-        couponCode: "",
-        couponDiscount: 0,
         globalDiscount: null,
         globalDiscountAmount: 0,
         itemDiscountTotal: 0,
@@ -21322,8 +21402,6 @@ ${counts}
             Number(sale.itemDiscountTotal || 0)),
           autoDiscountEntries: JSON.parse(
             JSON.stringify(sale.autoDiscountEntries || [])),
-          couponCode: sale.couponCode || "",
-          couponDiscount: Math.round(Number(sale.couponDiscount || 0)),
           prepaidAmount: Math.round(Number(sale.prepaidBalanceUsed || 0))
             + Math.round(Number(sale.prepaidPointsUsed || 0)),
           overpaymentRefunds: JSON.parse(
@@ -21420,7 +21498,6 @@ ${counts}
         ? {
             id: options.reservedOrder.id || "",
             memberId: options.reservedOrder.memberId,
-            couponCode: options.reservedOrder.couponCode || "",
             orderCode: options.reservedOrder.orderCode || ""
           }
         : null;
@@ -21472,7 +21549,6 @@ ${counts}
         ? {
             id: options.reservedOrder.id || "",
             memberId: options.reservedOrder.memberId,
-            couponCode: options.reservedOrder.couponCode || "",
             orderCode: options.reservedOrder.orderCode || ""
           }
         : null,
@@ -21591,24 +21667,11 @@ ${counts}
               ? Math.min(pointsReturn,
                   Math.max(0, Math.round(Number(v102OrderData.pointsUsed || 0))))
               : pointsReturn;
-            const memberCoupons = Array.isArray(member.memberCoupons)
-              ? [...member.memberCoupons] : [];
-            if (order.couponCode) {
-              const idx = memberCoupons.findIndex(c =>
-                String(c.code || "").toUpperCase() === String(order.couponCode).toUpperCase()
-                && c.reservedOrderId === order.id);
-              if (idx >= 0) {
-                memberCoupons[idx] = {
-                  ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: ""
-                };
-              }
-            }
             v75bTx.update(memberRef, {
               reservedBalance: Math.max(0,
                 Math.round(Number(member.reservedBalance || 0)) - v102BalanceReturn),
               reservedPoints: Math.max(0,
-                Math.round(Number(member.reservedPoints || 0)) - v102PointsReturn),
-              memberCoupons
+                Math.round(Number(member.reservedPoints || 0)) - v102PointsReturn)
             });
             // v91: キャンセル（予約解除）を会員履歴に残す。残高・
             // ポイント自体は引かれていないため変動は0で、解除額は
@@ -21652,10 +21715,7 @@ ${counts}
                 memberId: claimedSale.memberId || "",
                 memberCode: claimedSale.memberCode || "",
                 balanceUsed: balanceReturn, pointsUsed: pointsReturn,
-                earnedPoints: earnedClawBack,
-                stampDelta: Math.max(0, Math.round(Number(claimedSale.stampDelta || 0))),
-                couponCodes: claimedSale.couponCodes
-                  || (claimedSale.couponCode ? [claimedSale.couponCode] : [])
+                earnedPoints: earnedClawBack
               }];
           const v76Summaries = [];
           for (let v76Idx = 0; v76Idx < v76Allocs.length; v76Idx += 1) {
@@ -21667,9 +21727,6 @@ ${counts}
               balanceReturn: Math.max(0, Math.round(Number(v76Alloc.balanceUsed || 0))),
               pointsReturn: Math.max(0, Math.round(Number(v76Alloc.pointsUsed || 0))),
               earnedPointsToClawBack: Math.max(0, Math.round(Number(v76Alloc.earnedPoints || 0))),
-              stampDelta: Math.max(0, Math.round(Number(v76Alloc.stampDelta || 0))),
-              couponCodes: v76Alloc.couponCodes || [],
-              stampSourceSaleIds: [claimedSale.id, claimedSale.v75aSaleDocId].filter(Boolean),
               detail: (v75bResume.isCancellation || claimedSale.cancelled)
                 ? `キャンセル (${claimedSale.transactionId || claimedSale.id})`
                 : claimedSale.isResetRefund
@@ -21873,14 +21930,14 @@ ${counts}
     document.getElementById("set-invoice-no").value = storeData.invoiceNo || "";
     document.getElementById("set-receipt-footer").value = storeData.receiptFooter || "";
     renderMemberCardSettings();
-    const stampChk = document.getElementById("set-revenue-stamp-enabled");
-    if (stampChk) stampChk.checked = storeData.revenueStampEnabled !== false;
+    const revenueStampChk = document.getElementById("set-revenue-stamp-enabled");
+    if (revenueStampChk) revenueStampChk.checked = storeData.revenueStampEnabled !== false;
     const discNamesChk = document.getElementById("set-receipt-discount-names");
     if (discNamesChk) discNamesChk.checked = storeData.receiptDiscountNamesEnabled !== false;
-    const stampMode = document.getElementById("set-revenue-stamp-mode");
-    if (stampMode) stampMode.value = storeData.revenueStampMode || "box";
-    const stampOffice = document.getElementById("set-revenue-stamp-office");
-    if (stampOffice) stampOffice.value = storeData.revenueStampOffice || "";
+    const revenueStampMode = document.getElementById("set-revenue-stamp-mode");
+    if (revenueStampMode) revenueStampMode.value = storeData.revenueStampMode || "box";
+    const revenueStampOffice = document.getElementById("set-revenue-stamp-office");
+    if (revenueStampOffice) revenueStampOffice.value = storeData.revenueStampOffice || "";
     syncRevenueStampSettingsUI();
     v108RenderStoreLogoSettings();
     const passInput = document.getElementById("ops-staff-pass");
@@ -23128,8 +23185,8 @@ ${counts}
 
   // =========================================================================
   // 13. v2機能層
-  // 会員QR払い / 呼び出し画面 / 注文ボード / オプション / クーポン /
-  // スタンプ / レポート / 権限・操作履歴
+  // 会員QR払い / 呼び出し画面 / 注文ボード / オプション /
+  // レポート / 権限・操作履歴
   // =========================================================================
   function randomToken(length = 24) {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -23845,11 +23902,7 @@ ${counts}
   function customerOrderTotal() {
     const subtotal = customerCartSubtotal();
     const autoDiscount = calculateAutoDiscountForItems(custCart, storeData).autoDiscountTotal;
-    const preservedCouponDiscount = customerPreservedCoupon
-      ? Math.min(Math.max(0, subtotal - autoDiscount),
-          Math.max(0, Math.round(Number(customerPreservedCoupon.discountAmount || 0))))
-      : 0;
-    return Math.max(0, subtotal - autoDiscount - preservedCouponDiscount);
+    return Math.max(0, subtotal - autoDiscount);
   }
 
 
@@ -24042,21 +24095,7 @@ ${counts}
       sum + Math.round(Number(item.price || 0)) * Math.max(0, Math.round(Number(item.qty || 0))), 0);
     const autoDiscount = calculateAutoDiscountForItems(items, store);
     const autoDiscountAmount = autoDiscount.autoDiscountTotal;
-    const couponBase = Math.max(0, subtotal - autoDiscountAmount);
-    const coupon = order.couponCode
-      ? { code: order.couponCode,
-          discountAmount: Math.max(0, Math.round(Number(
-            order.couponDiscountMax ?? order.couponDiscount ?? 0))),
-          // A member-issued coupon on a pre-abolition order must still
-          // be reserved at member payment so cancel/refund can restore
-          // exactly that coupon.
-          issued: (Array.isArray(member?.memberCoupons) ? member.memberCoupons : [])
-            .some(c => String(c.code || "").toUpperCase()
-              === String(order.couponCode).toUpperCase() && !c.used) }
-      : null;
-    const couponError = "";
-    const couponDiscount = Math.min(couponBase, Math.max(0, Math.round(Number(coupon?.discountAmount || 0))));
-    const totalAmount = Math.max(0, subtotal - autoDiscountAmount - couponDiscount);
+    const totalAmount = Math.max(0, subtotal - autoDiscountAmount);
     const reservedBalance = Math.max(0, Math.round(Number(member?.reservedBalance || 0)));
     const balance = expireBalanceLots(member, store).balance;
     const availableBalance = Math.max(0, balance - reservedBalance);
@@ -24092,10 +24131,6 @@ ${counts}
         .map(entry => ({ name: entry.name || "", count: Number(entry.count || 1), amount: Number(entry.amount || 0) })),
       availableBalance,
       availablePoints,
-      coupon,
-      couponCode: coupon?.code || "",
-      couponDiscount,
-      couponError,
       totalAmount,
       balance,
       points,
@@ -24108,7 +24143,6 @@ ${counts}
       paidAmount,
       amountDue: balanceSufficient ? 0 : Math.max(0, Math.round(Number(order.totalAmount || totalAmount))),
       earnedPoints,
-      stampDelta: 0
     };
   }
 
@@ -24209,12 +24243,10 @@ ${counts}
         <h3>会員カード払いの確認</h3>
         <p style="text-align:center;"><strong>${member.name ? `${escapeHtml(member.name)} 様` : "会員"}</strong>（${escapeHtml(member.memberCode)}）<br>
         <span class="feature-muted">${[storeData.balanceCardEnabled ? `残高 ${yen(preview.balance)}` : "", storeData.pointCardEnabled ? `ポイント ${pointsText(preview.points)}` : ""].filter(Boolean).join(" / ")}</span></p>
-        ${preview.couponError ? `<p style="color:var(--red); font-weight:bold; margin-top:10px;">クーポンは使えませんでした：${escapeHtml(preview.couponError)}</p>` : ""}
         <div class="customer-payment-summary">
           <div class="row"><span>番号発行時の合計</span><strong>${yen(preview.originalTotal)}</strong></div>
           ${preview.subtotal !== preview.originalSubtotal ? `<div class="row"><span>会員価格になりました</span><strong>${yen(preview.originalSubtotal)} → ${yen(preview.subtotal)}</strong></div>` : ""}
           ${preview.autoDiscountAmount ? `<div class="row" style="color:var(--red);"><span>自動割引</span><strong>-${yen(preview.autoDiscountAmount)}</strong></div>` : ""}
-          ${preview.couponDiscount ? `<div class="row"><span>クーポン</span><strong>-${yen(preview.couponDiscount)}</strong></div>` : ""}
           <div class="row" style="font-size:18px;"><span>お支払い合計</span><strong>${yen(preview.totalAmount)}</strong></div>
           ${storeData.balanceCardEnabled ? `<div class="row"><span>カード残高で支払う</span><strong id="customer-balance-use-amount">${yen(preview.balanceUsed)}</strong></div>` : ""}
           ${storeData.pointCardEnabled ? `<div class="row"><span>ポイントで支払う</span><strong id="customer-points-use-amount">${preview.pointsUsed.toLocaleString()} pt</strong></div>` : ""}
@@ -24453,20 +24485,13 @@ ${counts}
         }
 
         const now = new Date().toISOString();
-        const memberCoupons = Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [];
-        if (preview.coupon?.issued) {
-          const idx = memberCoupons.findIndex(c =>
-            String(c.code || "").toUpperCase() === preview.coupon.code && !c.used);
-          if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: now, reservedOrderId: order.id };
-        }
         // Commit expiry now: otherwise the reserved amount protects
         // the oldest (already expired) lots and that money revives
         // at settlement.
         const v76ExpiredState = expireBalanceLots(member, freshStore);
         const memberPatch = {
           reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0))) + preview.balanceUsed,
-          reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))) + preview.pointsUsed,
-          memberCoupons
+          reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))) + preview.pointsUsed
         };
         // v91: 失効が無い時は balance / balanceLots を書き換えない。
         // お客様端末からの更新はルールで制限されており、同じ値でも
@@ -24505,15 +24530,11 @@ ${counts}
           autoDiscountMessages: preview.autoDiscountMessages,
           autoDiscountEntries: preview.autoDiscountEntries || [],
           totalAmount: preview.totalAmount,
-          couponCode: preview.couponCode,
-          couponDiscount: preview.couponDiscount,
-          couponPending: false,
           memberId: member.id,
           memberCode: member.memberCode,
           balanceUsed: preview.balanceUsed,
           pointsUsed: preview.pointsUsed,
           earnedPoints: preview.earnedPoints,
-          stampAwarded: preview.stampDelta > 0,
           paymentStatus: "paid",
           paymentMethodChoice: "member",
           paidAmount: preview.paidAmount,
@@ -24763,17 +24784,7 @@ ${counts}
             const validated = validateOrderItems(freshStore, custCart, null);
             const autoDiscount = calculateAutoDiscountForItems(validated.items, freshStore);
             const autoDiscountAmount = autoDiscount.autoDiscountTotal;
-            const coupon = isEdit && existing?.couponCode
-              ? { code: existing.couponCode,
-                  discountAmount: Math.max(0, Math.round(Number(
-                    existing.couponDiscountMax ?? existing.couponDiscount ?? 0))) }
-              : null;
-            const couponPending = false;
-            const couponDiscount = coupon
-              ? Math.min(Math.max(0, validated.subtotal - autoDiscountAmount),
-                  coupon.discountAmount)
-              : 0;
-            const totalAmount = Math.max(0, validated.subtotal - autoDiscountAmount - couponDiscount);
+            const totalAmount = Math.max(0, validated.subtotal - autoDiscountAmount);
             const now = new Date().toISOString();
             const orderData = {
               orderCode,
@@ -24789,10 +24800,6 @@ ${counts}
               balanceUsed: 0,
               pointsUsed: 0,
               earnedPoints: 0,
-              stampAwarded: false,
-              couponCode: coupon?.code || (couponPending ? customerCouponCode : ""),
-              couponDiscount,
-              couponPending,
               autoDiscountAmount,
               autoDiscountMessages: autoDiscount.appliedAutoMessages,
               autoDiscountEntries: (autoDiscount.autoDiscountEntries || [])
@@ -24843,8 +24850,6 @@ ${counts}
       customerPaymentChoice = "local";
       customerBalanceUse = 0;
       customerPointsUse = 0;
-      customerCouponCode = "";
-      customerPreservedCoupon = null;
       customerOrderNote = String(result.note || "");
       customerCommentDraft = customerOrderNote;
       customerCommentEditorOpen = false;
@@ -24927,8 +24932,7 @@ ${counts}
     byId("completed-order-items-preview").innerHTML = (submittedOrderItems || [])
       .map(i => `<div style="display:flex; justify-content:space-between; padding:3px 0;"><span>${escapeHtml(i.name)} ×${i.qty}${cartItemOptionText(i) ? `<br><small>${escapeHtml(cartItemOptionText(i))}</small>` : ""}</span><span>¥${(Math.round(Number(i.price || 0)) * Math.round(Number(i.qty || 0))).toLocaleString()}</span></div>`)
       .join("")
-      + (order.autoDiscountAmount ? `<div style="display:flex; justify-content:space-between; color:var(--red);"><span>自動割引</span><span>-¥${Number(order.autoDiscountAmount).toLocaleString()}</span></div>` : "")
-      + (order.couponDiscount ? `<div style="display:flex; justify-content:space-between;"><span>クーポン</span><span>-¥${Number(order.couponDiscount).toLocaleString()}</span></div>` : "");
+      + (order.autoDiscountAmount ? `<div style="display:flex; justify-content:space-between; color:var(--red);"><span>自動割引</span><span>-¥${Number(order.autoDiscountAmount).toLocaleString()}</span></div>` : "");
     renderCustomerPaymentPanel();
     const canEdit = (!order.status || order.status === "pending")
       && order.paymentStatus === "unpaid"
@@ -25021,14 +25025,6 @@ ${counts}
       return alert("支払い処理が始まった注文は編集できません");
     }
     custCart = JSON.parse(JSON.stringify(submittedOrderItems || []));
-    customerCouponCode = "";
-    // Editing a pre-abolition order keeps its coupon (same order);
-    // only brand-new orders have no coupon.
-    customerPreservedCoupon = order.couponCode
-      ? { code: order.couponCode,
-          discountAmount: Math.max(0, Math.round(Number(
-            order.couponDiscountMax ?? order.couponDiscount ?? 0))) }
-      : null;
     customerOrderNote = order.note || "";
     customerCommentDraft = customerOrderNote;
     customerCommentEditorOpen = false;
@@ -25080,8 +25076,6 @@ ${counts}
     customerPaymentChoice = "local";
     customerBalanceUse = 0;
     customerPointsUse = 0;
-    customerCouponCode = "";
-    customerPreservedCoupon = null;
     customerOrderNote = "";
     customerCommentDraft = "";
     customerCommentEditorOpen = false;
@@ -26155,6 +26149,12 @@ ${counts}
         return;
       }
       const v75eFresh = v75eClaim.fresh;
+      if (v75eFresh.paymentStatus === "paid" && !v75eFresh.saleTransactionId
+          && !v135bOrderPriceCheck(v75eFresh).ok) {
+        alert(`注文番号 ${v75eFresh.orderCode} の金額が現在の商品価格と一致しないため、注文ボードでは精算できません。レジに取り込んで金額を確認してください。`);
+        await refreshOrderBoard();
+        return;
+      }
       if (v75eFresh.paymentStatus === "paid" && !v75eFresh.saleTransactionId) {
         const transactionId = generateTransactionId();
         let member = null;
@@ -26434,7 +26434,7 @@ ${counts}
       if (["completed", "cancelled"].includes(fresh.status)) throw new Error("この注文はすでに完了／キャンセル済みです");
       // The customer may have just paid by member card while the
       // cancel confirmation was open. Cancelling here would strand
-      // the reserved balance/points/coupon forever, so bail out and
+      // the reserved balance/points forever, so bail out and
       // let the paid path (refund / reservation release) handle it.
       const v102ReservedAmount =
         Math.max(0, Math.round(Number(fresh.balanceUsed || 0)))
@@ -26710,7 +26710,7 @@ ${counts}
     const autoDiscountAmount = Math.min(subtotal,
       Math.max(0, Math.round(Number(auto.autoDiscountTotal || 0))));
     // v102: POS発行注文の商品割引・全体割引も引く（計算順は
-    // calculateTotals と同じ 商品→自動→全体→クーポン）。
+    // calculateTotals と同じ 商品→自動→全体）。
     const itemDiscountTotal = Math.min(subtotal,
       Math.max(0, Math.round(Number(auto.itemDiscountTotal || 0))));
     const afterItemAndAuto = Math.max(0,
@@ -26723,19 +26723,11 @@ ${counts}
         ? Math.min(afterItemAndAuto, Math.max(0, v102Val))
         : Math.floor((afterItemAndAuto * Math.max(0, v102Val)) / 100);
     }
-    // v102: クーポンは上限（couponDiscountMax）を保持し、合計
-    // 計算時だけ頭打ちする。減額編集で上限自体を縮めない。
-    const couponDiscountMax = Math.max(0, Math.round(Number(
-      edit.order.couponDiscountMax ?? edit.order.couponDiscount ?? 0)));
-    const couponDiscount = Math.min(
-      Math.max(0, afterItemAndAuto - globalDiscountAmount),
-      couponDiscountMax);
-    const totalAmount = Math.max(0, afterItemAndAuto
-      - globalDiscountAmount - couponDiscount);
+    const totalAmount = Math.max(0, afterItemAndAuto - globalDiscountAmount);
     return { subtotal, auto, autoDiscountAmount, itemDiscountTotal,
-      globalDiscountAmount, couponDiscount, couponDiscountMax,
+      globalDiscountAmount,
       totalDiscount: itemDiscountTotal + autoDiscountAmount
-        + globalDiscountAmount + couponDiscount,
+        + globalDiscountAmount,
       totalAmount };
   }
 
@@ -26828,7 +26820,7 @@ ${counts}
       </label>
       <div class="v107-subtitle">金額</div>
       <div style="margin-top:12px; text-align:right;">
-        小計 ${yen(totals.subtotal)}${totals.itemDiscountTotal ? ` / 商品割引 -${yen(totals.itemDiscountTotal)}` : ""}${totals.autoDiscountAmount ? ` / 自動割引 -${yen(totals.autoDiscountAmount)}` : ""}${totals.globalDiscountAmount ? ` / 全体割引 -${yen(totals.globalDiscountAmount)}` : ""}${totals.couponDiscount ? ` / クーポン -${yen(totals.couponDiscount)}` : ""}
+        小計 ${yen(totals.subtotal)}${totals.itemDiscountTotal ? ` / 商品割引 -${yen(totals.itemDiscountTotal)}` : ""}${totals.autoDiscountAmount ? ` / 自動割引 -${yen(totals.autoDiscountAmount)}` : ""}${totals.globalDiscountAmount ? ` / 全体割引 -${yen(totals.globalDiscountAmount)}` : ""}
         <br><strong>合計 ${yen(totals.totalAmount)}</strong>
         ${paidAmount ? `<br>事前支払い済み ${yen(paidAmount)}${due ? ` / 追加で現地払い ${yen(due)}` : ""}${release ? ` / 予約を解除して戻す ${yen(release)}` : ""}` : ""}
       </div>
@@ -27066,8 +27058,6 @@ ${counts}
             .map(entry => ({ name: entry.name || "",
               count: Number(entry.count || 1),
               amount: Number(entry.amount || 0) })),
-          couponDiscount: totals.couponDiscount,
-          couponDiscountMax: totals.couponDiscountMax,
           itemDiscountTotal: totals.itemDiscountTotal,
           globalDiscountAmount: totals.globalDiscountAmount,
           totalDiscount: totals.totalDiscount,
@@ -27339,8 +27329,7 @@ ${counts}
     showDisplayControlsTemporarily();
   };
 
-  async function applyCheckoutMemberUpdate({ member, balanceUsed, pointsUsed, earnedPoints, stampDelta: _v77StampDelta, couponCode, logEntry, v75aIdempotencyKey = "", visitDelta = 1 }) {
-    const stampDelta = 0;
+  async function applyCheckoutMemberUpdate({ member, balanceUsed, pointsUsed, earnedPoints, logEntry, v75aIdempotencyKey = "", visitDelta = 1 }) {
     return runTransaction(db, async (tx) => {
       const ref = doc(db, "stores", storeId, "members", member.id);
       const snap = await tx.get(ref);
@@ -27366,28 +27355,10 @@ ${counts}
         points - Math.round(Number(data.reservedPoints || 0)))) {
         throw new Error("ポイント残高が不足しています");
       }
-      let stamps = Math.max(0, Math.round(Number(data.stamps || 0))) + stampDelta;
-      const memberCoupons = Array.isArray(data.memberCoupons) ? [...data.memberCoupons] : [];
-      if (couponCode) {
-        const idx = memberCoupons.findIndex(c => String(c.code || "").toUpperCase() === String(couponCode).toUpperCase() && !c.used);
-        if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: true, usedAt: new Date().toISOString() };
-      }
-      if (stampDelta && stamps >= Math.max(1, Number(storeData.stampRequired || 10))) {
-        stamps -= Math.max(1, Number(storeData.stampRequired || 10));
-        memberCoupons.push({
-          code: `STAMP${randomToken(8).toUpperCase()}`,
-          name: "スタンプ特典", type: "yen",
-          value: Math.max(0, Number(storeData.stampRewardYen || 0)),
-          used: false, issuedAt: new Date().toISOString(),
-          sourceSaleId: v75aIdempotencyKey || "" 
-        });
-      }
       const patch = {
         balance: balance - balanceUsed,
         balanceLots: consumeBalanceLots(expiredState.lots, balanceUsed),
         points: points - pointsUsed + earnedPoints,
-        stamps,
-        memberCoupons,
         visitCount: Math.max(0, Number(data.visitCount || 0)) + Math.max(0, Math.round(Number(visitDelta ?? 1))),
         lastVisitAt: new Date().toISOString()
       };
@@ -27410,7 +27381,7 @@ ${counts}
     });
   }
 
-  async function applyMemberRefundAdjustment({ memberId, memberCode, balanceReturn, pointsReturn, earnedPointsToClawBack, stampDelta = 0, couponCode = "", couponCodes = [], stampSourceSaleIds = [], detail, v75bSaleStepRef = null, v75bSaleStepKey = "member" }) {
+  async function applyMemberRefundAdjustment({ memberId, memberCode, balanceReturn, pointsReturn, earnedPointsToClawBack, detail, v75bSaleStepRef = null, v75bSaleStepKey = "member" }) {
     let resolvedId = memberId;
     if (!resolvedId && memberCode) {
       const snap = await getDocs(query(collection(db, "stores", storeId, "members"), where("memberCode", "==", memberCode)));
@@ -27442,26 +27413,6 @@ ${counts}
         }
       }
       const pointsDelta = Math.round(Number(pointsReturn || 0)) - Math.round(Number(earnedPointsToClawBack || 0));
-      let memberCoupons = Array.isArray(data.memberCoupons) ? [...data.memberCoupons] : [];
-      const v76RestoreCodes = [...new Set([
-        ...(couponCode ? [couponCode] : []), ...(couponCodes || [])
-      ].map(c => String(c || "").toUpperCase()).filter(Boolean))];
-      v76RestoreCodes.forEach(v76Code => {
-        const idx = memberCoupons.findIndex(c => String(c.code || "").toUpperCase() === v76Code && c.used);
-        if (idx >= 0) memberCoupons[idx] = { ...memberCoupons[idx], used: false, usedAt: "", reservedOrderId: "", restoredAt: new Date().toISOString() };
-      });
-      // Revoke an unused stamp-reward coupon issued by this sale, and
-      // put the stamp count back to where it was before the sale
-      // (crossing the threshold had wrapped it to near zero).
-      const v76StampSources = (stampSourceSaleIds || []).filter(Boolean);
-      let v76RevokedStampCoupons = 0;
-      if (v76StampSources.length) {
-        memberCoupons = memberCoupons.filter(c => {
-          const v76Revoke = !c.used && v76StampSources.includes(c.sourceSaleId);
-          if (v76Revoke) v76RevokedStampCoupons += 1;
-          return !v76Revoke;
-        });
-      }
       const expiredState = expireBalanceLots(data);
       const patch = {
         balance: expiredState.balance + Math.max(0, Math.round(Number(balanceReturn || 0))),
@@ -27469,10 +27420,6 @@ ${counts}
         // Earned points are clawed back even if they were already spent;
         // a negative balance is the accurate ledger state.
         points: Math.round(Number(data.points || 0)) + pointsDelta,
-        stamps: Math.max(0, Math.round(Number(data.stamps || 0))
-          - Math.max(0, Math.round(Number(stampDelta || 0)))
-          + v76RevokedStampCoupons * Math.max(1, Number(storeData.stampRequired || 10))),
-        memberCoupons,
         ...(v82RefundKey
           ? { appliedOfflineTaskIds: v75aWithAppliedTaskId(data, v82RefundKey) }
           : {})
@@ -27596,8 +27543,6 @@ ${counts}
       memberName: memberAfter?.name || order.memberName || "",
       orderIds: [order.id],
       orderCodes: [order.orderCode],
-      couponCode: order.couponCode || "",
-      couponCodes: order.couponCode ? [order.couponCode] : [],
       memberAllocations: (() => {
         const allocMap = new Map();
         const allocFor = (memberId, memberCode, memberName) => {
@@ -27606,7 +27551,7 @@ ${counts}
           if (!allocMap.has(key)) allocMap.set(key, {
             memberId: memberId || "", memberCode: memberCode || "",
             memberName: memberName || "", balanceUsed: 0, pointsUsed: 0,
-            earnedPoints: 0, stampDelta: 0, couponCodes: [] });
+            earnedPoints: 0 });
           return allocMap.get(key);
         };
         if (order.memberId && (Number(order.balanceUsed || 0) > 0
@@ -27615,7 +27560,6 @@ ${counts}
           alloc.balanceUsed += Math.max(0, Math.round(Number(order.balanceUsed || 0)));
           alloc.pointsUsed += Math.max(0, Math.round(Number(order.pointsUsed || 0)));
           alloc.earnedPoints += Math.max(0, Math.round(Number(order.earnedPoints || 0)));
-          if (order.couponCode) alloc.couponCodes.push(order.couponCode);
         }
         // 未精算の会員分はまだ引かれていないため、払い戻しで
         // 戻さない（戻すと残高が増えてしまう）。
@@ -27635,7 +27579,6 @@ ${counts}
         ? Object.fromEntries((order.items || []).filter(i => i.productId)
             .map(i => [i.productId, Number(i.qty || 0)]))
         : {},
-      couponDiscount: order.couponDiscount || 0,
       globalDiscount: order.globalDiscount || null,
       globalDiscountAmount: Math.round(Number(order.globalDiscountAmount || 0)),
       autoDiscountAmount: order.autoDiscountAmount || 0,
@@ -27649,7 +27592,6 @@ ${counts}
       totalBalanceAfter: Math.round(Number(memberAfter?.balance || 0)),
       prepaidBalanceUsed: Math.round(Number(order.balanceUsed || 0)),
       prepaidPointsUsed: Math.round(Number(order.pointsUsed || 0)),
-      stampDelta: 0,
       cashier: getActiveCashierName(),
       isTest: false,
       addressee: "上様",
@@ -27660,9 +27602,6 @@ ${counts}
   }
 
   async function settleReservedOrdersAndSaveSale({ saleRecord, orderUpdates, orders, activeMemberSettlement = null }) {
-    saleRecord.stampDelta = 0;
-    (Array.isArray(saleRecord.memberAllocations)
-      ? saleRecord.memberAllocations : []).forEach(a => { a.stampDelta = 0; });
     const v75aSaleId = v75aSaleDocIdFor(saleRecord);
     const v75aLegacySaleId = await v75aFindLegacySaleId(saleRecord);
     const v75aEffectiveSaleId = v75aLegacySaleId || v75aSaleId;
@@ -27756,8 +27695,6 @@ ${counts}
             points: Math.round(Number(member.points || 0)),
             reservedBalance: Math.max(0, Math.round(Number(member.reservedBalance || 0))),
             reservedPoints: Math.max(0, Math.round(Number(member.reservedPoints || 0))),
-            stamps: Math.max(0, Math.round(Number(member.stamps || 0))),
-            memberCoupons: Array.isArray(member.memberCoupons) ? [...member.memberCoupons] : [],
             visitCount: Math.max(0, Number(member.visitCount || 0)),
             lastVisitAt: member.lastVisitAt || "",
             appliedOfflineTaskIds: v75aWithAppliedTaskId(member, v75aEffectiveSaleId)
@@ -27766,24 +27703,6 @@ ${counts}
         }
         return memberPatches.get(memberId);
       };
-      const awardStamp = (patch, v76MemberId = "") => {}; // スタンプ廃止: 旧注文の精算でも付与しない
-      const _v77AwardStampRemoved = (patch, v76MemberId = "") => {
-        patch.stamps += 1;
-        const required = Math.max(1, Number(storeData.stampRequired || 10));
-        if (patch.stamps >= required) {
-          patch.stamps -= required;
-          patch.memberCoupons.push({
-            code: `STAMP${randomToken(8).toUpperCase()}`,
-            name: "スタンプ特典",
-            type: "yen",
-            value: Math.max(0, Number(storeData.stampRewardYen || 0)),
-            used: false,
-            issuedAt: now,
-            sourceSaleId: v75aEffectiveSaleId
-          });
-        }
-      };
-
       for (const order of freshOrders) {
         if (!isReservedMemberPayment(order)) continue;
         if (!order.memberId || !members.has(order.memberId)) throw new Error("会員が見つかりません");
@@ -27798,7 +27717,6 @@ ${counts}
         patch.points = patch.points - pointsUsed + earnedPoints;
         patch.reservedBalance = Math.max(0, patch.reservedBalance - balanceUsed);
         patch.reservedPoints = Math.max(0, patch.reservedPoints - pointsUsed);
-        if (order.stampAwarded) awardStamp(patch, order.memberId);
         patch.visitCount += 1;
         patch.lastVisitAt = now;
         const log = memberLogs.get(order.memberId);
@@ -27826,12 +27744,6 @@ ${counts}
           patch.balance -= balanceUsed;
           patch.balanceLots = consumeBalanceLots(patch.balanceLots, balanceUsed);
           patch.points = patch.points - pointsUsed + earnedPoints;
-          if (activeMemberSettlement.stampDelta) awardStamp(patch, activeMemberSettlement.memberId);
-          if (activeMemberSettlement.couponCode) {
-            const idx = patch.memberCoupons.findIndex(c =>
-              String(c.code || "").toUpperCase() === String(activeMemberSettlement.couponCode).toUpperCase() && !c.used);
-            if (idx >= 0) patch.memberCoupons[idx] = { ...patch.memberCoupons[idx], used: true, usedAt: now };
-          }
           const log = memberLogs.get(activeMemberSettlement.memberId);
           log.balanceDelta -= balanceUsed;
           log.pointsDelta += earnedPoints - pointsUsed;
@@ -27918,23 +27830,18 @@ ${counts}
       acc.balance += Math.max(0, Math.round(Number(order.balanceUsed || 0)));
       acc.points += Math.max(0, Math.round(Number(order.pointsUsed || 0)));
       acc.earnedPoints += Math.max(0, Math.round(Number(order.earnedPoints || 0)));
-      acc.stampAwarded = acc.stampAwarded || Boolean(order.stampAwarded);
-      acc.stampCount += order.stampAwarded ? 1 : 0;
       if (isReservedMemberPayment(order)) {
         acc.reservedBalance += Math.max(0, Math.round(Number(order.balanceUsed || 0)));
         acc.reservedPoints += Math.max(0, Math.round(Number(order.pointsUsed || 0)));
         acc.reservedEarnedPoints += Math.max(0, Math.round(Number(order.earnedPoints || 0)));
-        acc.reservedStampCount += order.stampAwarded ? 1 : 0;
         acc.reservedOrderIds.push(order.id);
       }
-      acc.couponCode = acc.couponCode || order.couponCode || "";
-      acc.couponDiscount += Math.max(0, Math.round(Number(order.couponDiscount || 0)));
       acc.v103Amount += (order.v103PrepaidPayments || [])
         .reduce((sum, p) => sum + Math.max(0, Math.round(Number(p.amount || 0))), 0);
       return acc;
-    }, { balance: 0, points: 0, earnedPoints: 0, stampAwarded: false, stampCount: 0, v103Amount: 0,
+    }, { balance: 0, points: 0, earnedPoints: 0, v103Amount: 0,
       reservedBalance: 0, reservedPoints: 0, reservedEarnedPoints: 0,
-      reservedStampCount: 0, reservedOrderIds: [], couponCode: "", couponDiscount: 0 });
+      reservedOrderIds: [] });
   }
 
   function loadedPrepaidSplitPayments() {
@@ -28312,8 +28219,6 @@ ${counts}
         .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")))
         .slice(0, 100);
       const actionLabels = {
-        coupon_add: "クーポン追加", coupon_delete: "クーポン削除",
-        coupon_stamp_settings: "クーポン・スタンプ設定",
         daily_report_print: "日報印刷", feature_settings: "機能設定",
         item_return: "返品", item_refund: "返品",
         member_card_settings: "会員カード設定",
@@ -28552,7 +28457,6 @@ ${counts}
       disabledAutoDiscountIds: [...disabledAutoDiscountIds],
       loadedOrderDocIds: [...loadedOrderDocIds],
       loadedOrdersMeta: JSON.parse(JSON.stringify(loadedOrdersMeta || {})),
-      appliedCoupon: appliedCoupon ? JSON.parse(JSON.stringify(appliedCoupon)) : null,
       splitPayments: JSON.parse(JSON.stringify(splitPayments || [])),
       splitBillPersonPayments: JSON.parse(JSON.stringify(splitBillPersonPayments || [])),
       splitBillSplitPaymentOpen: Boolean(splitBillSplitPaymentOpen),
@@ -28574,7 +28478,6 @@ ${counts}
     disabledAutoDiscountIds = new Set(state.disabledAutoDiscountIds || []);
     loadedOrderDocIds = state.loadedOrderDocIds || [];
     loadedOrdersMeta = state.loadedOrdersMeta || {};
-    appliedCoupon = state.appliedCoupon || null;
     splitPayments = state.splitPayments || [];
     splitBillPersonPayments = state.splitBillPersonPayments || [];
     splitBillSplitPaymentOpen = Boolean(state.splitBillSplitPaymentOpen);
@@ -29463,6 +29366,10 @@ ${counts}
         reader.onload = () => {
           const img = new Image();
           img.onload = () => {
+            if (!img.naturalWidth || !img.naturalHeight) {
+              reject(new Error("image size"));
+              return;
+            }
             // ボタン表示に十分な大きさまで縮小し、公開データの
             // 容量を圧迫しないようにする（v135: 1商品あたり約45KB以下）。
             let maxSide = 256;
